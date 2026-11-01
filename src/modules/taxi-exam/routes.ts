@@ -4,8 +4,10 @@ import { z } from "zod";
 import { db } from "../../core/database/index.js";
 import { taxiExamSets } from "../../core/database/schema.js";
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js";
-import { TAXI_EXAM_MODELS, generateTaxiExamSet } from "./service.js";
+import { finalizeLocalTaxiExamSet, generateTaxiExamSet, prepareLocalTaxiExamPlan } from "./service.js";
+import { LLM_MODELS, LLM_PROVIDERS } from "../../core/llm/models.js";
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "./questions.js";
+import { getUserSettings } from "../settings/service.js";
 import {
   generateTaxiExamSchema,
   startTaxiExamAttemptSchema,
@@ -25,11 +27,14 @@ import {
 const router = Router();
 const setIdSchema = z.string().uuid();
 
-router.get("/options", requireAuth, requireAdmin, (_req: AuthRequest, res: Response) => {
+router.get("/options", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const settings = await getUserSettings(req.user!.id);
   res.json({
-    providers: [{ id: "openrouter", name: "OpenRouter" }],
-    models: TAXI_EXAM_MODELS,
+    providers: LLM_PROVIDERS,
+    models: LLM_MODELS,
     sections: TAXI_EXAM_SECTIONS,
+    defaultProvider: settings.defaultProvider,
+    defaultModel: settings.defaultModel,
   });
 });
 
@@ -39,6 +44,122 @@ router.get("/sets", requireAuth, requireAdmin, async (req: AuthRequest, res: Res
   } catch (error) {
     console.error("List taxi exam sets failed:", error);
     res.status(500).json({ error: "Could not load taxi exam tests.", code: "INTERNAL_ERROR" });
+  }
+});
+
+const localPlanRequestSchema = z.object({
+  model: z.string().min(1).max(200),
+  questionCount: z.number().int().min(5).max(60).multipleOf(5).optional(),
+  difficulty: z.enum(["normal", "hard"]).optional(),
+  customPrompt: z.string().max(1200).optional(),
+  sourceSetId: z.string().uuid().optional(),
+}).refine(
+  (input) => Boolean(input.sourceSetId || (input.questionCount !== undefined && input.difficulty !== undefined)),
+  "Question count and difficulty are required for a new local test.",
+);
+
+async function resolveLocalGeneration(req: AuthRequest, body: z.infer<typeof localPlanRequestSchema>) {
+  const sourceSet = body.sourceSetId
+    ? await getTaxiExamSet(body.sourceSetId, req.user!.id)
+    : null;
+  const parsed = generateTaxiExamSchema.parse({
+    questionCount: sourceSet?.questionCount ?? body.questionCount,
+    difficulty: sourceSet?.difficulty ?? body.difficulty,
+    provider: "ollama",
+    model: body.model,
+    customPrompt: body.customPrompt ?? sourceSet?.customPrompt ?? "",
+  });
+  const existingQuestions = await getRecentTaxiQuestions(req.user!.id, body.sourceSetId);
+  return {
+    input: parsed,
+    sourceSetId: body.sourceSetId,
+    blueprint: sourceSet?.questions as TaxiExamQuestion[] | undefined,
+    existingQuestions,
+  };
+}
+
+router.post("/local/plan", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const parsed = localPlanRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid local generation settings.", code: "VALIDATION_ERROR" });
+  }
+  try {
+    const local = await resolveLocalGeneration(req, parsed.data);
+    res.json({
+      input: local.input,
+      sourceSetId: local.sourceSetId,
+      plan: prepareLocalTaxiExamPlan(local.input, local.existingQuestions, local.blueprint),
+    });
+  } catch (error) {
+    if (error instanceof TaxiExamError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+    } else {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Could not prepare local generation.", code: "INVALID_INPUT" });
+    }
+  }
+});
+
+const localFinalizeSchema = z.object({
+  input: generateTaxiExamSchema,
+  sourceSetId: z.string().uuid().optional(),
+  batches: z.array(z.object({
+    sectionId: z.enum([
+      "passenger-assistance-safety",
+      "special-passenger-needs",
+      "customer-service",
+      "driver-rights-obligations",
+      "transport-traffic-safety",
+    ]),
+    questions: z.unknown(),
+  })).max(60),
+});
+
+router.post("/local/finalize", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const parsed = localFinalizeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid local generation result.", code: "VALIDATION_ERROR" });
+  }
+  if (parsed.data.input.provider !== "ollama") {
+    return res.status(400).json({ error: "Local generation requires the Ollama provider.", code: "VALIDATION_ERROR" });
+  }
+
+  try {
+    const sourceSet = parsed.data.sourceSetId
+      ? await getTaxiExamSet(parsed.data.sourceSetId, req.user!.id)
+      : null;
+    if (sourceSet && (sourceSet.questionCount !== parsed.data.input.questionCount || sourceSet.difficulty !== parsed.data.input.difficulty)) {
+      return res.status(400).json({ error: "Reword settings must match the source draft.", code: "VALIDATION_ERROR" });
+    }
+    const existingQuestions = await getRecentTaxiQuestions(req.user!.id, parsed.data.sourceSetId);
+    const generated = await finalizeLocalTaxiExamSet(
+      parsed.data.input,
+      parsed.data.batches,
+      existingQuestions,
+      sourceSet?.questions as TaxiExamQuestion[] | undefined,
+    );
+    const draft = await saveDraft(req.user!.id, generated, parsed.data.sourceSetId);
+    res.status(201).json({
+      set: {
+        id: draft.id,
+        title: draft.title,
+        difficulty: draft.difficulty,
+        provider: draft.provider,
+        model: draft.model,
+        questionCount: draft.questionCount,
+        status: draft.status,
+        createdAt: draft.createdAt,
+        acceptedAt: draft.acceptedAt,
+        duplicateWarnings: draft.duplicateWarnings,
+        semanticDuplicateCheck: draft.semanticDuplicateCheck,
+        latestAttempt: null,
+      },
+    });
+  } catch (error) {
+    if (error instanceof TaxiExamError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+    } else {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Could not validate the local generation.", code: "INVALID_GENERATION" });
+    }
   }
 });
 
@@ -63,20 +184,7 @@ async function streamDraft(
       sendEvent({ type: "progress", ...progress });
     }, previousQuestions, blueprint);
 
-    const [draft] = await db.insert(taxiExamSets).values({
-      userId: req.user!.id,
-      title: generated.title,
-      difficulty: generated.difficulty,
-      provider: generated.provider,
-      model: generated.model,
-      questionCount: generated.questionCount,
-      customPrompt: generated.customPrompt || null,
-      status: "draft",
-      sourceSetId: sourceSetId ?? null,
-      questions: generated.questions,
-      duplicateWarnings: generated.duplicateWarnings,
-      semanticDuplicateCheck: generated.semanticDuplicateCheck,
-    }).returning();
+    const draft = await saveDraft(req.user!.id, generated, sourceSetId);
 
     sendEvent({ type: "complete", set: draft });
   } catch (error) {
@@ -90,10 +198,35 @@ async function streamDraft(
   }
 }
 
+async function saveDraft(
+  userId: string,
+  generated: Awaited<ReturnType<typeof generateTaxiExamSet>> | Awaited<ReturnType<typeof finalizeLocalTaxiExamSet>>,
+  sourceSetId?: string,
+) {
+  const [draft] = await db.insert(taxiExamSets).values({
+    userId,
+    title: generated.title,
+    difficulty: generated.difficulty,
+    provider: generated.provider,
+    model: generated.model,
+    questionCount: generated.questionCount,
+    customPrompt: generated.customPrompt || null,
+    status: "draft",
+    sourceSetId: sourceSetId ?? null,
+    questions: generated.questions,
+    duplicateWarnings: generated.duplicateWarnings,
+    semanticDuplicateCheck: generated.semanticDuplicateCheck,
+  }).returning();
+  return draft;
+}
+
 router.post("/generate", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   const parsed = generateTaxiExamSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid settings.", code: "VALIDATION_ERROR" });
+  }
+  if (parsed.data.provider !== "openrouter") {
+    return res.status(400).json({ error: "Use the local generation flow for Ollama.", code: "LOCAL_PROVIDER_REQUIRED" });
   }
   await streamDraft(req, res, parsed.data);
 });
@@ -108,6 +241,9 @@ router.post("/sets/:id/reword", requireAuth, requireAdmin, async (req: AuthReque
 
   try {
     const original = await getTaxiExamSet(id.data, req.user!.id);
+    if (original.provider === "ollama") {
+      return res.status(409).json({ error: "Use local Ollama generation to reword this draft.", code: "LOCAL_PROVIDER_REQUIRED" });
+    }
     const parsed = generateTaxiExamSchema.parse({
       questionCount: original.questionCount,
       difficulty: original.difficulty,

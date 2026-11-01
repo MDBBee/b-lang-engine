@@ -1,47 +1,39 @@
-export const ALLOWED_MODELS = [
-  "openai/gpt-4o-mini",
-  "qwen/qwen3.7-flash",
-  "nvidia/nemotron-3.5-super-vl:free",
-  "cohere/north-mini-code:free",
-  "google/gemma-4-26b-a4b-it:free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "openrouter/free",
+export const LLM_MODELS = [
+  { value: "openai/gpt-4o-mini", label: "GPT-4o Mini", provider: "OpenAI", contextWindow: 128_000 },
+  { value: "qwen/qwen3.7-flash", label: "Qwen 3.7 Flash", provider: "Qwen", contextWindow: 1_000_000 },
+  { value: "nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super VL", provider: "NVIDIA", contextWindow: 1_000_000 },
+  { value: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", label: "Nemotron 3 Nano 30b", provider: "NVIDIA", contextWindow: 256_000 },
+  { value: "google/gemma-4-26b-a4b-it:free", label: "Google Gemma 4 26b", provider: "GOOGLE", contextWindow: 256_000 },
+  { value: "cohere/north-mini-code:free", label: "Cohere Mini Code", provider: "COHERE", contextWindow: 256_000 },
+  { value: "openrouter/free", label: "Openrouter Free", provider: "OPENROUTER", contextWindow: 128_000 },
 ] as const
 
-export type AllowedModel = (typeof ALLOWED_MODELS)[number]
+export const LLM_PROVIDERS = [
+  { value: "openrouter", label: "OpenRouter (Cloud)" },
+  {
+    value: "ollama",
+    label: "Ollama (Local)",
+    disabledReason: "Ollama is only available in local development (HTTP)",
+  },
+] as const
+
+export type AllowedModel = (typeof LLM_MODELS)[number]["value"]
+export type LLMProvider = (typeof LLM_PROVIDERS)[number]["value"]
+
+export const ALLOWED_MODELS: AllowedModel[] = LLM_MODELS.map((model) => model.value)
 
 export const FREE_MODELS: AllowedModel[] = ALLOWED_MODELS.filter(
-  (m) => m.includes(":free") || m === "openrouter/free"
+  (model) => model.includes(":free") || model === "openrouter/free",
 )
 
 export const PAID_MODELS: AllowedModel[] = ALLOWED_MODELS.filter(
-  (m) => !FREE_MODELS.includes(m as AllowedModel)
+  (model) => !FREE_MODELS.includes(model),
 )
 
-export const TUTORIAL_MODELS: AllowedModel[] = [
-  ...FREE_MODELS,
-  ...PAID_MODELS,
-]
-
-export const EVALUATION_MODELS: AllowedModel[] = [
-  ...FREE_MODELS,
-  ...PAID_MODELS,
-]
-
-export const CHATBOT_MODELS: AllowedModel[] = [
-  "openrouter/free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "google/gemma-4-26b-a4b-it:free",
-  "cohere/north-mini-code:free",
-  "openai/gpt-4o-mini",
-  "qwen/qwen3.7-flash",
-]
-
-export const TAXI_EXAM_MODELS = [
-  "openai/gpt-4o-mini",
-  "qwen/qwen3.7-flash",
-  "google/gemma-4-26b-a4b-it:free",
-] as const
+export const TUTORIAL_MODELS: AllowedModel[] = [...FREE_MODELS, ...PAID_MODELS]
+export const EVALUATION_MODELS: AllowedModel[] = [...FREE_MODELS, ...PAID_MODELS]
+export const CHATBOT_MODELS = ALLOWED_MODELS
+export const TAXI_EXAM_MODELS = ALLOWED_MODELS
 
 export function isRateLimitError(error: unknown): boolean {
   if (error && typeof error === "object") {

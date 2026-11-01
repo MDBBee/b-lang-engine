@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TAXI_EXAM_MODELS } from "../../core/llm/models.js";
+import { LLM_MODELS } from "../../core/llm/models.js";
 
 const pieceSchema = z.object({
   finnish: z.string().min(1).max(300),
@@ -49,9 +49,13 @@ const questionCountSchema = z.number().int().min(5).max(60).multipleOf(5);
 export const generateTaxiExamSchema = z.object({
   questionCount: questionCountSchema,
   difficulty: z.enum(["normal", "hard"]),
-  provider: z.literal("openrouter"),
-  model: z.enum(TAXI_EXAM_MODELS),
+  provider: z.enum(["openrouter", "ollama"]),
+  model: z.string().min(1).max(200),
   customPrompt: z.string().max(1200).default(""),
+}).superRefine((input, context) => {
+  if (input.provider === "openrouter" && !LLM_MODELS.some((model) => model.value === input.model)) {
+    context.addIssue({ code: "custom", path: ["model"], message: "Choose a supported OpenRouter model." });
+  }
 });
 
 export const startTaxiExamAttemptSchema = z.object({

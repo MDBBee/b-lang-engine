@@ -2,7 +2,6 @@ import { randomInt, randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { createLLMClient } from "../../core/llm/client.js";
 import { env } from "../../core/config.js";
-import { TAXI_EXAM_MODELS } from "../../core/llm/models.js";
 import { TAXI_EXAM_SECTIONS, type TaxiExamDuplicateWarning, type TaxiExamQuestion } from "./questions.js";
 import type { GenerateTaxiExamInput } from "./validation.js";
 
@@ -150,37 +149,11 @@ function userPrompt(
   return `Generate exactly ${batchCount} questions for “${sectionTitle}”. Return JSON matching this structure; replace all sample strings with original content and do not copy them:\n${JSON.stringify(shape)}${objectiveText}${avoidText}${customText}`;
 }
 
-async function generateBatch(
-  input: GenerateTaxiExamInput,
+function shapeGeneratedBatch(
   sectionId: (typeof TAXI_EXAM_SECTIONS)[number]["id"],
   batchCount: number,
-  avoid: string[],
-  objectives: string[],
-): Promise<TaxiExamQuestion[]> {
-  const section = TAXI_EXAM_SECTIONS.find((item) => item.id === sectionId)!;
-  const completion = await createLLMClient().chat.completions.create({
-    model: input.model,
-    response_format: { type: "json_object" },
-    temperature: input.difficulty === "hard" ? 0.5 : 0.3,
-    max_tokens: 10000,
-    messages: [
-      { role: "system", content: systemPrompt(input.difficulty) },
-      { role: "user", content: userPrompt(input, section.title, batchCount, avoid.slice(0, 80), objectives) },
-    ],
-  });
-
-  const content = completion.choices[0]?.message?.content;
-  if (!content || completion.choices[0]?.finish_reason === "length") {
-    throw new Error("The selected model did not finish this batch. Choose another model and try again.");
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content.replace(/```json\s*|```/g, "").trim());
-  } catch {
-    throw new Error("The model returned invalid JSON. Choose another model and try again.");
-  }
-
+  parsed: unknown,
+): TaxiExamQuestion[] {
   const result = batchSchema.safeParse(parsed);
   if (!result.success || result.data.questions.length !== batchCount) {
     throw new Error("The model did not return the required question and breakdown format. Please try again.");
@@ -220,6 +193,91 @@ async function generateBatch(
   });
 }
 
+function createBatchPlan(
+  input: GenerateTaxiExamInput,
+  existing: ExistingQuestion[],
+  blueprint?: TaxiExamQuestion[],
+) {
+  const counts = blueprint
+    ? Object.fromEntries(TAXI_EXAM_SECTIONS.map((section) => [section.id, blueprint.filter((question) => question.topic === section.id).length])) as Record<TaxiExamQuestion["topic"], number>
+    : allocateTaxiSectionCounts(input.questionCount);
+  const batches: {
+    sectionId: TaxiExamQuestion["topic"];
+    batchCount: number;
+    userPrompt: string;
+  }[] = [];
+
+  for (const section of TAXI_EXAM_SECTIONS) {
+    let remaining = counts[section.id];
+    let sectionGenerated = 0;
+    const objectives = blueprint?.filter((question) => question.topic === section.id).map((question) => question.learningObjective) ?? [];
+    const avoid = existing
+      .filter((question) => question.topic === section.id)
+      .map((question) => question.finnish)
+      .concat(existing.filter((question) => question.topic !== section.id).map((question) => question.finnish));
+
+    while (remaining > 0) {
+      const batchCount = Math.min(remaining, 5);
+      const batchObjectives = objectives.slice(sectionGenerated, sectionGenerated + batchCount);
+      batches.push({
+        sectionId: section.id,
+        batchCount,
+        userPrompt: userPrompt(input, section.title, batchCount, avoid.slice(0, 80), batchObjectives),
+      });
+      remaining -= batchCount;
+      sectionGenerated += batchCount;
+    }
+  }
+
+  return batches;
+}
+
+export function prepareLocalTaxiExamPlan(
+  input: GenerateTaxiExamInput,
+  existing: ExistingQuestion[],
+  blueprint?: TaxiExamQuestion[],
+) {
+  return {
+    systemPrompt: systemPrompt(input.difficulty),
+    existingStems: existing.map((question) => question.finnish),
+    batches: createBatchPlan(input, existing, blueprint),
+  };
+}
+
+async function generateBatch(
+  input: GenerateTaxiExamInput,
+  sectionId: (typeof TAXI_EXAM_SECTIONS)[number]["id"],
+  batchCount: number,
+  avoid: string[],
+  objectives: string[],
+): Promise<TaxiExamQuestion[]> {
+  const section = TAXI_EXAM_SECTIONS.find((item) => item.id === sectionId)!;
+  const completion = await createLLMClient().chat.completions.create({
+    model: input.model,
+    response_format: { type: "json_object" },
+    temperature: input.difficulty === "hard" ? 0.5 : 0.3,
+    max_tokens: 10000,
+    messages: [
+      { role: "system", content: systemPrompt(input.difficulty) },
+      { role: "user", content: userPrompt(input, section.title, batchCount, avoid.slice(0, 80), objectives) },
+    ],
+  });
+
+  const content = completion.choices[0]?.message?.content;
+  if (!content || completion.choices[0]?.finish_reason === "length") {
+    throw new Error("The selected model did not finish this batch. Choose another model and try again.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content.replace(/```json\s*|```/g, "").trim());
+  } catch {
+    throw new Error("The model returned invalid JSON. Choose another model and try again.");
+  }
+
+  return shapeGeneratedBatch(sectionId, batchCount, parsed);
+}
+
 function cosineSimilarity(left: number[], right: number[]) {
   let dot = 0;
   let leftMagnitude = 0;
@@ -257,7 +315,7 @@ async function createEmbeddings(texts: string[]): Promise<number[][] | null> {
   }
 }
 
-async function findDuplicateWarnings(questions: TaxiExamQuestion[], existing: ExistingQuestion[]) {
+async function findDuplicateWarnings(questions: TaxiExamQuestion[], existing: ExistingQuestion[], useSemanticCheck = true) {
   const oldByHash = new Map(existing.map((question) => [
     createHash("sha256").update(`${question.topic}:${normalizeStem(question.finnish)}`).digest("hex"),
     question,
@@ -292,7 +350,9 @@ async function findDuplicateWarnings(questions: TaxiExamQuestion[], existing: Ex
     text: `${question.topic}. ${question.finnish}\n${question.english}\n${question.learningObjective}`,
     question,
   }));
-  const vectors = await createEmbeddings([...inputQuestions.map((item) => item.text), ...existingTexts.map((item) => item.text)]);
+  const vectors = useSemanticCheck
+    ? await createEmbeddings([...inputQuestions.map((item) => item.text), ...existingTexts.map((item) => item.text)])
+    : null;
 
   if (vectors) {
     const newVectors = vectors.slice(0, questions.length);
@@ -324,6 +384,51 @@ async function findDuplicateWarnings(questions: TaxiExamQuestion[], existing: Ex
   }
 
   return { warnings, semanticChecked: vectors !== null };
+}
+
+export async function finalizeLocalTaxiExamSet(
+  input: GenerateTaxiExamInput,
+  batches: { sectionId: TaxiExamQuestion["topic"]; questions: unknown }[],
+  existing: ExistingQuestion[],
+  blueprint?: TaxiExamQuestion[],
+) {
+  const expected = createBatchPlan(input, existing, blueprint);
+  if (batches.length !== expected.length) {
+    throw new Error("The locally generated question set is incomplete. Please try again.");
+  }
+
+  const questions: TaxiExamQuestion[] = [];
+  for (const [index, task] of expected.entries()) {
+    const batch = batches[index];
+    if (batch.sectionId !== task.sectionId) {
+      throw new Error("The locally generated question sections do not match the requested exam.");
+    }
+    const generated = shapeGeneratedBatch(task.sectionId, task.batchCount, { questions: batch.questions });
+    const usedStems = new Set([...existing, ...questions].map((question) => normalizeStem(question.finnish)));
+    const batchStems = new Set<string>();
+    if (generated.some((question) => {
+      const stem = normalizeStem(question.finnish);
+      if (usedStems.has(stem) || batchStems.has(stem)) return true;
+      batchStems.add(stem);
+      return false;
+    })) {
+      throw new Error("Ollama generated an exact repeat. Please generate the set again.");
+    }
+    questions.push(...generated);
+  }
+
+  const { warnings: duplicateWarnings, semanticChecked } = await findDuplicateWarnings(questions, existing, false);
+  return {
+    title: `Taxi practice · ${input.questionCount} questions`,
+    difficulty: input.difficulty,
+    provider: "ollama" as const,
+    model: input.model,
+    questionCount: input.questionCount,
+    customPrompt: input.customPrompt,
+    questions,
+    duplicateWarnings,
+    semanticDuplicateCheck: semanticChecked,
+  };
 }
 
 export async function generateTaxiExamSet(
@@ -394,5 +499,3 @@ export async function generateTaxiExamSet(
     semanticDuplicateCheck: semanticChecked,
   };
 }
-
-export { TAXI_EXAM_MODELS };

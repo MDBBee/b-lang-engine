@@ -26,6 +26,7 @@ export function createApp() {
 
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
+  app.use('/api/taxi-exam/local/finalize', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/health', (req, res) => {

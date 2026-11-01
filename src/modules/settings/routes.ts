@@ -3,14 +3,14 @@ import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateSettingsSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, SettingsError } from "./service.js"
-import { CHATBOT_MODELS } from "../../core/llm/models.js"
+import { LLM_MODELS, LLM_PROVIDERS } from "../../core/llm/models.js"
 
 const router = Router()
 
 router.get("/chatbot-options", requireAuth, (_req: AuthRequest, res: Response) => {
   res.json({
-    providers: [{ id: "openrouter", name: "OpenRouter" }],
-    models: CHATBOT_MODELS,
+    providers: LLM_PROVIDERS,
+    models: LLM_MODELS,
   })
 })
 

@@ -8,7 +8,7 @@ export const TAXI_EXAM_SECTIONS = [
 
 export type TaxiExamSectionId = (typeof TAXI_EXAM_SECTIONS)[number]["id"];
 export type TaxiExamDifficulty = "normal" | "hard";
-export type TaxiExamProvider = "openrouter";
+export type TaxiExamProvider = "openrouter" | "ollama";
 export type TaxiExamSetStatus = "draft" | "ready";
 export type TaxiExamAttemptStatus = "in_progress" | "completed";
 

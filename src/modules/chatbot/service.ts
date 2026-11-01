@@ -244,6 +244,36 @@ export async function streamChatMessage(
   res.end()
 }
 
+export async function prepareLocalChat(
+  userId: string,
+  input: SendMessageInput,
+) {
+  const settings = await getUserSettings(userId)
+  if (settings.defaultProvider !== "ollama") {
+    throw new ChatbotError("Ollama is not the selected provider", "PROVIDER_NOT_OLLAMA")
+  }
+
+  const context = await buildContext(input, userId)
+  const history = input.history.slice(-100)
+  let estimatedTokens = history.reduce((sum, message) => sum + message.content.length / 4, 0)
+  while (estimatedTokens > 100000 && history.length > 0) {
+    estimatedTokens -= history[0].content.length / 4
+    history.shift()
+  }
+
+  return {
+    model: settings.defaultModel,
+    messages: [
+      { role: "system" as const, content: buildChatbotSystemPrompt(context) },
+      ...history.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+      { role: "user" as const, content: input.content },
+    ],
+  }
+}
+
 function isTransientError(error: unknown): boolean {
   if (error && typeof error === "object") {
     const status = (error as { status?: number }).status
