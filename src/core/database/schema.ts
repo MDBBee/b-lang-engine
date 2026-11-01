@@ -1,0 +1,278 @@
+import { pgTable, uuid, text, integer, timestamp, jsonb, numeric, index, boolean, date } from "drizzle-orm/pg-core"
+import { relations } from "drizzle-orm"
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
+  image: text("image"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+})
+
+export const session = pgTable("session", {
+  id: text("id").primaryKey(),
+  expiresAt: timestamp("expires_at").notNull(),
+  token: text("token").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").$onUpdate(() => new Date()).notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+})
+
+export const account = pgTable("account", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at"),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").$onUpdate(() => new Date()).notNull(),
+})
+
+export const verification = pgTable("verification", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+})
+
+export const userRelations = relations(user, ({ many }) => ({
+  sessions: many(session),
+  accounts: many(account),
+}))
+
+export const sessionRelations = relations(session, ({ one }) => ({
+  user: one(user, { fields: [session.userId], references: [user.id] }),
+}))
+
+export const accountRelations = relations(account, ({ one }) => ({
+  user: one(user, { fields: [account.userId], references: [user.id] }),
+}))
+
+export const lectures = pgTable("lectures", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull(),
+  name: text().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const lectureFiles = pgTable("lecture_files", {
+  id: uuid().defaultRandom().primaryKey(),
+  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  title: text().notNull(),
+  storageKey: text().notNull(),
+  status: text().notNull().default("uploading"),
+  extractionStatus: text().notNull().default("pending"),
+  fileUrls: text().array().notNull().default([]),
+  pageCount: integer().notNull(),
+  extractedText: text(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("lecture_files_lecture_id_idx").on(t.lectureId)
+])
+
+export const lectureChunks = pgTable("lecture_chunks", {
+  id: uuid().defaultRandom().primaryKey(),
+  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  chunkIndex: integer().notNull(),
+  text: text().notNull(),
+  tokenCount: integer().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("lecture_chunks_lecture_id_idx").on(t.lectureId)
+])
+
+export const lectureImages = pgTable("lecture_images", {
+  id: uuid().defaultRandom().primaryKey(),
+  lectureFileId: uuid().notNull().references(() => lectureFiles.id, { onDelete: "cascade" }),
+  imageUrl: text().notNull(),
+  ocrText: text(),
+  visionDescription: text(),
+  pageNumber: integer().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("lecture_images_lecture_file_id_idx").on(t.lectureFileId)
+])
+
+export const tutorials = pgTable("tutorials", {
+  id: uuid().defaultRandom().primaryKey(),
+  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }).unique(),
+  content: text().notNull(),
+  previousContent: text(),
+  generatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const notes = pgTable("notes", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull(),
+  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
+  title: text().notNull(),
+  content: text().notNull(),
+  type: text().notNull().default("custom"),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const testSessions = pgTable("test_sessions", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull(),
+  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  level: text().notNull(),
+  subtest: text().notNull(),
+  status: text().notNull().default("pending"),
+  startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp({ withTimezone: true }),
+  score: integer(),
+})
+
+export const testQuestions = pgTable("test_questions", {
+  id: uuid().defaultRandom().primaryKey(),
+  sessionId: uuid().notNull().references(() => testSessions.id, { onDelete: "cascade" }),
+  questionType: text().notNull(),
+  question: text().notNull(),
+  passage: text(),
+  options: jsonb(),
+  correctAnswer: text().notNull(),
+  userAnswer: text(),
+  score: integer(),
+  feedback: text(),
+}, (t) => [
+  index("test_questions_session_id_idx").on(t.sessionId)
+])
+
+export const chatbotConversations = pgTable("chatbot_conversations", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const chatbotMessages = pgTable("chatbot_messages", {
+  id: uuid().defaultRandom().primaryKey(),
+  conversationId: uuid().notNull().references(() => chatbotConversations.id, { onDelete: "cascade" }),
+  role: text().notNull(),
+  content: text().notNull(),
+  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("chatbot_messages_conversation_id_idx").on(t.conversationId)
+])
+
+export const vocabulary = pgTable("vocabulary", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull(),
+  word: text().notNull(),
+  context: text().notNull(),
+  translation: text().notNull(),
+  repetitions: integer().default(0).notNull(),
+  easeFactor: numeric().default("2.5").notNull(),
+  interval: integer().default(0).notNull(),
+  nextReview: timestamp({ withTimezone: true }).notNull(),
+  lastReviewed: timestamp({ withTimezone: true }),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("vocabulary_user_id_idx").on(t.userId),
+  index("vocabulary_next_review_idx").on(t.nextReview)
+])
+
+export const progressSummary = pgTable("progress_summary", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull().unique(),
+  xp: integer().default(0).notNull(),
+  streak: integer().default(0).notNull(),
+  lastActiveDate: date(),
+  readingLevel: integer().default(1).notNull(),
+  writingLevel: integer().default(1).notNull(),
+  listeningLevel: integer().default(1).notNull(),
+  speakingLevel: integer().default(1).notNull(),
+  spellingLevel: integer().default(1).notNull(),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const appSettings = pgTable("app_settings", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull().unique(),
+  defaultProvider: text().notNull().default("openrouter"),
+  defaultModel: text().notNull().default("openrouter/free"),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
+export const appSettingsRelations = relations(appSettings, ({ one }) => ({
+  user: one(user, { fields: [appSettings.userId], references: [user.id] }),
+}))
+
+export const lecturesRelations = relations(lectures, ({ many, one }) => ({
+  files: many(lectureFiles),
+  chunks: many(lectureChunks),
+  tutorial: one(tutorials),
+  notes: many(notes),
+}))
+
+export const notesRelations = relations(notes, ({ one }) => ({
+  lecture: one(lectures, {
+    fields: [notes.lectureId],
+    references: [lectures.id],
+  }),
+}))
+
+export const lectureFilesRelations = relations(lectureFiles, ({ one, many }) => ({
+  lecture: one(lectures, {
+    fields: [lectureFiles.lectureId],
+    references: [lectures.id],
+  }),
+  images: many(lectureImages),
+}))
+
+export const lectureChunksRelations = relations(lectureChunks, ({ one }) => ({
+  lecture: one(lectures, {
+    fields: [lectureChunks.lectureId],
+    references: [lectures.id],
+  }),
+}))
+
+export const lectureImagesRelations = relations(lectureImages, ({ one }) => ({
+  file: one(lectureFiles, {
+    fields: [lectureImages.lectureFileId],
+    references: [lectureFiles.id],
+  }),
+}))
+
+export const tutorialsRelations = relations(tutorials, ({ one }) => ({
+  lecture: one(lectures, {
+    fields: [tutorials.lectureId],
+    references: [lectures.id],
+  }),
+}))
+
+export const testSessionsRelations = relations(testSessions, ({ many }) => ({
+  questions: many(testQuestions),
+}))
+
+export const testQuestionsRelations = relations(testQuestions, ({ one }) => ({
+  session: one(testSessions, {
+    fields: [testQuestions.sessionId],
+    references: [testSessions.id],
+  }),
+}))
+
+export const chatbotConversationsRelations = relations(chatbotConversations, ({ many }) => ({
+  messages: many(chatbotMessages),
+}))
+
+export const chatbotMessagesRelations = relations(chatbotMessages, ({ one }) => ({
+  conversation: one(chatbotConversations, {
+    fields: [chatbotMessages.conversationId],
+    references: [chatbotConversations.id],
+  }),
+}))

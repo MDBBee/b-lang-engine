@@ -1,0 +1,242 @@
+import { eq } from "drizzle-orm"
+import { db } from "../../core/database/index.js"
+import { lectures, lectureFiles, lectureImages } from "../../core/database/schema.js"
+import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFileUrl } from "../../core/storage/s3.js"
+import { parsePdf } from "../../core/pdf/parser.js"
+import { recognizeText } from "../../core/ocr/tesseract.js"
+import { describeImage } from "../../core/vision/llm.js"
+import crypto from "node:crypto"
+import sharp from "sharp"
+
+function safeFilename(name: string): string {
+  const base = name.replace(/[^a-zA-Z0-9._-]/g, "_")
+  return `${crypto.randomUUID().slice(0, 8)}-${base}`
+}
+
+export async function createLecture(userId: string, name: string) {
+  const [lecture] = await db.insert(lectures).values({ userId, name }).returning()
+  return lecture
+}
+
+export async function getUserLectures(userId: string) {
+  return db.select().from(lectures).where(eq(lectures.userId, userId))
+}
+
+export async function getLectureWithFiles(userId: string, lectureId: string) {
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+
+  if (!lecture || lecture.userId !== userId) return null
+
+  const files = await db
+    .select()
+    .from(lectureFiles)
+    .where(eq(lectureFiles.lectureId, lectureId))
+
+  const filesWithImages = await Promise.all(
+    files.map(async (file) => {
+      const images = await db
+        .select()
+        .from(lectureImages)
+        .where(eq(lectureImages.lectureFileId, file.id))
+
+      const imagesWithUrls = await Promise.all(
+        images.map(async (img) => ({
+          ...img,
+          imageUrl: await getFileUrl(img.imageUrl),
+        }))
+      )
+
+      return { ...file, images: imagesWithUrls }
+    })
+  )
+
+  return { ...lecture, files: filesWithImages }
+}
+
+export async function verifyLectureOwnership(userId: string, lectureId: string) {
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+
+  return lecture?.userId === userId
+}
+
+export async function createFileRecord(
+  lectureId: string,
+  title: string,
+  storageKey: string,
+  pageCount: number
+) {
+  const [file] = await db
+    .insert(lectureFiles)
+    .values({
+      lectureId,
+      title,
+      storageKey,
+      status: "uploading",
+      fileUrls: [],
+      pageCount,
+    })
+    .returning()
+  return file
+}
+
+export async function getFileRecord(lectureId: string, fileId: string) {
+  const [file] = await db
+    .select()
+    .from(lectureFiles)
+    .where(eq(lectureFiles.id, fileId))
+    .limit(1)
+
+  if (!file || file.lectureId !== lectureId) return null
+  return file
+}
+
+export async function completeFileRecord(fileId: string, fileUrl: string) {
+  const [file] = await db
+    .update(lectureFiles)
+    .set({ status: "completed", fileUrls: [fileUrl] })
+    .where(eq(lectureFiles.id, fileId))
+    .returning()
+  return file
+}
+
+export async function deleteLecture(userId: string, lectureId: string) {
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+
+  if (!lecture || lecture.userId !== userId) return false
+
+  const files = await db
+    .select()
+    .from(lectureFiles)
+    .where(eq(lectureFiles.lectureId, lectureId))
+
+  for (const file of files) {
+    await s3Delete(file.storageKey).catch(() => {})
+
+    const images = await db
+      .select()
+      .from(lectureImages)
+      .where(eq(lectureImages.lectureFileId, file.id))
+
+    for (const img of images) {
+      await s3Delete(img.imageUrl).catch(() => {})
+    }
+  }
+
+  await db.delete(lectures).where(eq(lectures.id, lectureId))
+  return true
+}
+
+export async function deleteFile(
+  userId: string,
+  lectureId: string,
+  fileId: string
+) {
+  const file = await getFileRecord(lectureId, fileId)
+  if (!file) return false
+
+  const owned = await verifyLectureOwnership(userId, lectureId)
+  if (!owned) return false
+
+  const images = await db
+    .select()
+    .from(lectureImages)
+    .where(eq(lectureImages.lectureFileId, fileId))
+
+  await s3Delete(file.storageKey).catch(() => {})
+  for (const img of images) {
+    await s3Delete(img.imageUrl).catch(() => {})
+  }
+  await db.delete(lectureFiles).where(eq(lectureFiles.id, fileId))
+  return true
+}
+
+export function generateStorageKey(userId: string, lectureId: string, originalName: string) {
+  return buildKey(userId, lectureId, safeFilename(originalName))
+}
+
+export async function updateExtractionStatus(fileId: string, status: "pending" | "processing" | "completed" | "failed") {
+  await db
+    .update(lectureFiles)
+    .set({ extractionStatus: status })
+    .where(eq(lectureFiles.id, fileId))
+}
+
+export async function updateExtractedText(fileId: string, extractedText: string) {
+  await db
+    .update(lectureFiles)
+    .set({ extractedText })
+    .where(eq(lectureFiles.id, fileId))
+}
+
+export async function storeImage(
+  lectureFileId: string,
+  imageUrl: string,
+  ocrText: string,
+  visionDescription: string,
+  pageNumber: number
+) {
+  await db.insert(lectureImages).values({
+    lectureFileId,
+    imageUrl,
+    ocrText,
+    visionDescription,
+    pageNumber,
+  })
+}
+
+export async function extractFileContent(
+  lectureId: string,
+  fileId: string,
+  storageKey: string,
+  title: string,
+): Promise<void> {
+  await updateExtractionStatus(fileId, "processing")
+
+  try {
+    const buffer = await downloadBuffer(storageKey)
+
+    if (/\.(png|jpe?g|webp)$/i.test(title)) {
+      const ocrText = await recognizeText(buffer)
+      const pngBuffer = await sharp(buffer).png().toBuffer()
+      const visionDescription = await describeImage(pngBuffer)
+      const extractedText = ocrText.trim() || visionDescription.trim()
+
+      await updateExtractedText(fileId, extractedText)
+      await storeImage(fileId, storageKey, ocrText, visionDescription, 1)
+      await updateExtractionStatus(fileId, "completed")
+      return
+    }
+
+    const parsed = await parsePdf(buffer)
+
+    await updateExtractedText(fileId, parsed.markdown)
+
+    for (const image of parsed.images) {
+      const imageStorageKey = `${storageKey}/images/${crypto.randomUUID().slice(0, 8)}.png`
+      await uploadBuffer(imageStorageKey, image.imageData, "image/png")
+
+      const ocrText = await recognizeText(image.imageData)
+      const visionDescription = await describeImage(image.imageData)
+
+      await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.pageNumber)
+    }
+
+    await updateExtractionStatus(fileId, "completed")
+  } catch (error) {
+    console.error("Extraction failed:", error)
+    await updateExtractionStatus(fileId, "failed")
+    throw error
+  }
+}

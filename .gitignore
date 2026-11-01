@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.log*
+*.md
+!README.md
+!readme.md
+!AGENTS.md
+.DS_Store

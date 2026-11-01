@@ -1,0 +1,425 @@
+import { eq, and, desc } from "drizzle-orm"
+import type { Response } from "express"
+import { db } from "../../core/database/index.js"
+import { testSessions, testQuestions, tutorials, lectures } from "../../core/database/schema.js"
+import { createLLMClient } from "../../core/llm/client.js"
+import { getModelList, isRateLimitError } from "../../core/llm/models.js"
+import type { AllowedModel } from "../../core/llm/models.js"
+import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
+import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
+import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
+
+export class TestError extends Error {
+  constructor(
+    message: string,
+    public code: string,
+    public status: number = 400
+  ) {
+    super(message)
+    this.name = "TestError"
+  }
+}
+
+interface GeneratedQuestion {
+  type: "multiple_choice" | "true_false" | "open_ended" | "fill_blank"
+  passage?: string
+  question: string
+  options?: string[]
+  correctAnswer: string
+}
+
+export async function getLectureContent(lectureId: string): Promise<string> {
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+
+  if (!lecture) {
+    throw new TestError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  }
+
+  const [tutorial] = await db
+    .select()
+    .from(tutorials)
+    .where(eq(tutorials.lectureId, lectureId))
+    .limit(1)
+
+  if (!tutorial) {
+    throw new TestError(
+      "Tutorial must be generated before creating tests",
+      "TEST_TUTORIAL_REQUIRED",
+      400
+    )
+  }
+
+  return tutorial.content
+}
+
+export async function generateTest(
+  userId: string,
+  lectureId: string,
+  subtest: Subtest,
+  level: YKILevel,
+  questionCount: number
+) {
+  // Verify lecture and get content
+  const content = await getLectureContent(lectureId)
+
+  // Build prompt
+  const promptBuilder = getPromptBuilder(subtest)
+  const prompt = promptBuilder(content, level, questionCount)
+
+  // Generate questions via LLM
+  const openai = createLLMClient()
+  const completion = await openai.chat.completions.create({
+    model: "openrouter/free",
+    messages: [
+      {
+        role: "system",
+        content: "You are a Finnish language test generator. Always respond with valid JSON only, no markdown formatting.",
+      },
+      {
+        role: "user",
+        content: prompt,
+      },
+    ],
+    temperature: 0.7,
+  })
+
+  const response = completion.choices[0]?.message?.content
+  if (!response) {
+    throw new TestError("Failed to generate test questions", "TEST_GENERATION_FAILED", 500)
+  }
+
+  // Parse JSON response
+  let questions: GeneratedQuestion[]
+  try {
+    // Remove markdown code blocks if present
+    const cleanedResponse = response.replace(/```json\n?|\n?```/g, "").trim()
+    questions = JSON.parse(cleanedResponse)
+  } catch (error) {
+    throw new TestError("Failed to parse test questions", "TEST_PARSE_FAILED", 500)
+  }
+
+  if (!Array.isArray(questions) || questions.length === 0) {
+    throw new TestError("Generated questions are invalid", "TEST_INVALID_QUESTIONS", 500)
+  }
+
+  // Create test session
+  const [testSession] = await db
+    .insert(testSessions)
+    .values({
+      userId,
+      lectureId,
+      subtest,
+      level,
+      status: "in_progress",
+    })
+    .returning()
+
+  // Insert questions
+  const insertedQuestions = await db
+    .insert(testQuestions)
+    .values(
+      questions.map((q) => ({
+        sessionId: testSession.id,
+        questionType: q.type,
+        question: q.question,
+        passage: q.passage || null,
+        options: q.options || null,
+        correctAnswer: q.correctAnswer,
+      }))
+    )
+    .returning()
+
+  return {
+    test: testSession,
+    questions: insertedQuestions,
+  }
+}
+
+export async function getTestWithQuestions(testId: string, userId: string) {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  const questions = await db
+    .select()
+    .from(testQuestions)
+    .where(eq(testQuestions.sessionId, testId))
+
+  return { test, questions }
+}
+
+export async function saveAnswers(
+  testId: string,
+  userId: string,
+  answers: Array<{ questionId: string; answer: string }>
+) {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  // Update each answer
+  for (const { questionId, answer } of answers) {
+    await db
+      .update(testQuestions)
+      .set({ userAnswer: answer })
+      .where(
+        and(
+          eq(testQuestions.id, questionId),
+          eq(testQuestions.sessionId, testId)
+        )
+      )
+  }
+
+  return { success: true }
+}
+
+export async function getUserTests(userId: string, lectureId?: string) {
+  const condition = lectureId
+    ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
+    : eq(testSessions.userId, userId)
+
+  const tests = await db
+    .select()
+    .from(testSessions)
+    .where(condition)
+    .orderBy(desc(testSessions.startedAt))
+
+  return tests
+}
+
+function scoreQuestion(questionType: string, correctAnswer: string, userAnswer: string | null): number {
+  if (!userAnswer) return 0
+
+  switch (questionType) {
+    case "multiple_choice":
+    case "true_false":
+      return userAnswer.trim() === correctAnswer.trim() ? 1 : 0
+    case "fill_blank":
+      return userAnswer.trim().toLowerCase() === correctAnswer.trim().toLowerCase() ? 1 : 0
+    case "open_ended":
+      return 0
+    default:
+      return 0
+  }
+}
+
+export async function completeTest(testId: string, userId: string) {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  if (test.status === "completed") {
+    throw new TestError("Test already completed", "TEST_ALREADY_COMPLETED", 400)
+  }
+
+  const questions = await db
+    .select()
+    .from(testQuestions)
+    .where(eq(testQuestions.sessionId, testId))
+
+  const hasAnswers = questions.some((q) => q.userAnswer !== null)
+  if (!hasAnswers) {
+    throw new TestError("No answers saved", "TEST_NO_ANSWERS", 400)
+  }
+
+  let totalScore = 0
+
+  for (const question of questions) {
+    const score = scoreQuestion(question.questionType, question.correctAnswer, question.userAnswer)
+    totalScore += score
+
+    await db
+      .update(testQuestions)
+      .set({ score })
+      .where(eq(testQuestions.id, question.id))
+  }
+
+  const [completed] = await db
+    .update(testSessions)
+    .set({
+      status: "completed",
+      completedAt: new Date(),
+      score: totalScore,
+    })
+    .where(eq(testSessions.id, testId))
+    .returning()
+
+  const correctCount = questions.filter((q) => q.score === 1).length
+  await addXP(userId, 50 + (completed.score! * 10))
+  await addXP(userId, correctCount * 10)
+  await recordActivity(userId)
+  await updateSkillLevel(userId, test.subtest as Subtest)
+
+  return { success: true, score: completed.score! }
+}
+
+export async function evaluateTestStream(
+  testId: string,
+  userId: string,
+  res: Response
+): Promise<void> {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  if (test.status !== "completed") {
+    throw new TestError("Test must be completed first", "TEST_NOT_COMPLETED", 400)
+  }
+
+  const questions = await db
+    .select()
+    .from(testQuestions)
+    .where(
+      and(
+        eq(testQuestions.sessionId, testId),
+        eq(testQuestions.questionType, "open_ended")
+      )
+    )
+
+  if (questions.length === 0) {
+    throw new TestError("No evaluable questions", "TEST_NO_EVALUABLE_QUESTIONS", 400)
+  }
+
+  res.setHeader("Content-Type", "text/event-stream")
+  res.setHeader("Cache-Control", "no-cache")
+  res.setHeader("Connection", "keep-alive")
+
+  const models = getModelList("evaluation")
+  const client = createLLMClient()
+
+  for (let i = 0; i < questions.length; i++) {
+    const question = questions[i]
+
+    res.write(
+      `event: progress\ndata: ${JSON.stringify({
+        questionIndex: i,
+        total: questions.length,
+        questionId: question.id,
+      })}\n\n`
+    )
+
+    let feedback = ""
+
+    for (const model of models) {
+      try {
+        feedback = await streamEvaluation(
+          client,
+          model,
+          test.subtest as Subtest,
+          test.level as YKILevel,
+          question.question,
+          question.userAnswer || "",
+          res
+        )
+
+        await db
+          .update(testQuestions)
+          .set({ feedback })
+          .where(eq(testQuestions.id, question.id))
+
+        break
+      } catch (error) {
+        if (isRateLimitError(error)) {
+          res.write(
+            `event: warning\ndata: ${JSON.stringify({
+              message: `Model ${model} rate limited, trying next...`,
+            })}\n\n`
+          )
+          continue
+        }
+        throw error
+      }
+    }
+
+    if (!feedback) {
+      throw new TestError("All models failed to evaluate", "TEST_EVALUATION_FAILED", 500)
+    }
+  }
+
+  res.write(`event: done\ndata: ${JSON.stringify({ success: true })}\n\n`)
+  res.end()
+}
+
+async function streamEvaluation(
+  client: ReturnType<typeof createLLMClient>,
+  model: AllowedModel,
+  subtest: Subtest,
+  level: YKILevel,
+  question: string,
+  userAnswer: string,
+  res: Response
+): Promise<string> {
+  const stream = await client.chat.completions.create({
+    model,
+    messages: [
+      {
+        role: "system",
+        content: buildEvaluationSystemPrompt(subtest),
+      },
+      {
+        role: "user",
+        content: buildEvaluationPrompt(subtest, level, question, userAnswer),
+      },
+    ],
+    stream: true,
+    max_tokens: 1000,
+  })
+
+  let feedback = ""
+
+  for await (const chunk of stream) {
+    const content = chunk.choices[0]?.delta?.content
+    if (content) {
+      feedback += content
+      res.write(
+        `event: feedback\ndata: ${JSON.stringify({ chunk: content })}\n\n`
+      )
+    }
+  }
+
+  return feedback
+}
