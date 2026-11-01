@@ -1,6 +1,6 @@
-import { eq, and, desc, asc, lte, ilike, sql } from "drizzle-orm"
+import { eq, and, desc, asc, lte, ilike, sql, isNull } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { vocabulary } from "../../core/database/schema.js"
+import { vocabulary, vocabularyCollections } from "../../core/database/schema.js"
 import { Card, Scheduler } from "@open-spaced-repetition/sm-2"
 import type { ListVocabularyQuery } from "./validation.js"
 
@@ -19,12 +19,15 @@ export async function createVocabulary(
   userId: string,
   word: string,
   context: string,
-  translation: string
+  translation: string,
+  collectionId?: string | null,
 ) {
+  if (collectionId) await getVocabularyCollection(collectionId, userId)
   const [entry] = await db
     .insert(vocabulary)
     .values({
       userId,
+      collectionId: collectionId ?? null,
       word,
       context,
       translation,
@@ -46,6 +49,13 @@ export async function getUserVocabulary(userId: string, filters: ListVocabularyQ
 
   if (filters.due) {
     conditions.push(lte(vocabulary.nextReview, new Date()))
+  }
+
+  if (filters.collectionId) {
+    await getVocabularyCollection(filters.collectionId, userId)
+    conditions.push(eq(vocabulary.collectionId, filters.collectionId))
+  } else if (filters.unsorted) {
+    conditions.push(isNull(vocabulary.collectionId))
   }
 
   const orderCol = filters.sort === "word" ? vocabulary.word
@@ -82,9 +92,10 @@ export async function getVocabulary(id: string, userId: string) {
 export async function updateVocabulary(
   id: string,
   userId: string,
-  updates: { word?: string; context?: string; translation?: string }
+  updates: { word?: string; context?: string; translation?: string; collectionId?: string | null }
 ) {
   const existing = await getVocabulary(id, userId)
+  if (updates.collectionId) await getVocabularyCollection(updates.collectionId, userId)
 
   const [updated] = await db
     .update(vocabulary)
@@ -92,11 +103,57 @@ export async function updateVocabulary(
       ...(updates.word !== undefined && { word: updates.word }),
       ...(updates.context !== undefined && { context: updates.context }),
       ...(updates.translation !== undefined && { translation: updates.translation }),
+      ...(updates.collectionId !== undefined && { collectionId: updates.collectionId }),
     })
     .where(eq(vocabulary.id, existing.id))
     .returning()
 
   return updated
+}
+
+export async function getUserVocabularyCollections(userId: string) {
+  return db.select().from(vocabularyCollections)
+    .where(eq(vocabularyCollections.userId, userId))
+    .orderBy(asc(vocabularyCollections.name))
+}
+
+export async function getVocabularyCollection(id: string, userId: string) {
+  const [collection] = await db.select().from(vocabularyCollections)
+    .where(and(eq(vocabularyCollections.id, id), eq(vocabularyCollections.userId, userId)))
+    .limit(1)
+
+  if (!collection) throw new VocabularyError("Vocabulary folder not found", "COLLECTION_NOT_FOUND", 404)
+  return collection
+}
+
+export async function createVocabularyCollection(userId: string, name: string) {
+  const [duplicate] = await db.select({ id: vocabularyCollections.id }).from(vocabularyCollections)
+    .where(and(eq(vocabularyCollections.userId, userId), sql`lower(${vocabularyCollections.name}) = lower(${name})`))
+    .limit(1)
+  if (duplicate) throw new VocabularyError("A folder with this name already exists", "COLLECTION_EXISTS", 409)
+
+  const [collection] = await db.insert(vocabularyCollections)
+    .values({ userId, name })
+    .returning()
+  return collection
+}
+
+export async function updateVocabularyCollection(id: string, userId: string, name: string) {
+  const existing = await getVocabularyCollection(id, userId)
+  const [duplicate] = await db.select({ id: vocabularyCollections.id }).from(vocabularyCollections)
+    .where(and(eq(vocabularyCollections.userId, userId), sql`lower(${vocabularyCollections.name}) = lower(${name})`, sql`${vocabularyCollections.id} <> ${id}`))
+    .limit(1)
+  if (duplicate) throw new VocabularyError("A folder with this name already exists", "COLLECTION_EXISTS", 409)
+
+  const [collection] = await db.update(vocabularyCollections).set({ name })
+    .where(eq(vocabularyCollections.id, existing.id))
+    .returning()
+  return collection
+}
+
+export async function deleteVocabularyCollection(id: string, userId: string) {
+  const existing = await getVocabularyCollection(id, userId)
+  await db.delete(vocabularyCollections).where(eq(vocabularyCollections.id, existing.id))
 }
 
 export async function deleteVocabulary(id: string, userId: string) {

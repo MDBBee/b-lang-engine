@@ -37,6 +37,12 @@ export const CHATBOT_MODELS: AllowedModel[] = [
   "qwen/qwen3.7-flash",
 ]
 
+export const TAXI_EXAM_MODELS = [
+  "openai/gpt-4o-mini",
+  "qwen/qwen3.7-flash",
+  "google/gemma-4-26b-a4b-it:free",
+] as const
+
 export function isRateLimitError(error: unknown): boolean {
   if (error && typeof error === "object") {
     const status = (error as { status?: number }).status

@@ -7,6 +7,7 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
+  role: text("role").default("user").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
 })
@@ -169,9 +170,19 @@ export const chatbotMessages = pgTable("chatbot_messages", {
   index("chatbot_messages_conversation_id_idx").on(t.conversationId)
 ])
 
+export const vocabularyCollections = pgTable("vocabulary_collections", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  name: text().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("vocabulary_collections_user_id_idx").on(t.userId),
+])
+
 export const vocabulary = pgTable("vocabulary", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull(),
+  collectionId: uuid("collection_id").references(() => vocabularyCollections.id, { onDelete: "set null" }),
   word: text().notNull(),
   context: text().notNull(),
   translation: text().notNull(),
@@ -207,6 +218,47 @@ export const appSettings = pgTable("app_settings", {
   defaultModel: text().notNull().default("openrouter/free"),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
+
+export const taxiExamSets = pgTable("taxi_exam_sets", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  title: text().notNull(),
+  difficulty: text().notNull(),
+  provider: text().notNull().default("openrouter"),
+  model: text().notNull(),
+  questionCount: integer("question_count").notNull(),
+  customPrompt: text("custom_prompt"),
+  status: text().notNull().default("draft"),
+  sourceSetId: uuid("source_set_id"),
+  questions: jsonb().notNull(),
+  duplicateWarnings: jsonb("duplicate_warnings"),
+  semanticDuplicateCheck: boolean("semantic_duplicate_check").notNull().default(false),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  acceptedAt: timestamp({ withTimezone: true }),
+}, (t) => [
+  index("taxi_exam_sets_user_created_idx").on(t.userId, t.createdAt),
+  index("taxi_exam_sets_user_status_idx").on(t.userId, t.status),
+])
+
+export const taxiExamAttempts = pgTable("taxi_exam_attempts", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  setId: uuid("set_id").notNull().references(() => taxiExamSets.id, { onDelete: "cascade" }),
+  status: text().notNull().default("in_progress"),
+  timeLimitMinutes: integer("time_limit_minutes").notNull().default(0),
+  currentQuestionIndex: integer("current_question_index").notNull().default(0),
+  answers: jsonb().notNull(),
+  startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  deadlineAt: timestamp({ withTimezone: true }),
+  pausedAt: timestamp({ withTimezone: true }),
+  remainingSeconds: integer("remaining_seconds"),
+  finishedAt: timestamp({ withTimezone: true }),
+  correctCount: integer("correct_count"),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("taxi_exam_attempts_user_status_idx").on(t.userId, t.status),
+  index("taxi_exam_attempts_set_id_idx").on(t.setId),
+])
 
 export const appSettingsRelations = relations(appSettings, ({ one }) => ({
   user: one(user, { fields: [appSettings.userId], references: [user.id] }),

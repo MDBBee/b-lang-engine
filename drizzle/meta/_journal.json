@@ -15,6 +15,13 @@
       "when": 1793341090163,
       "tag": "0001_better_auth_user_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793516252119,
+      "tag": "0002_damp_trauma",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,7 @@ export interface AuthRequest extends Request {
     email: string;
     name?: string | null;
     image?: string | null;
+    role?: string;
   };
 }
 
@@ -24,5 +25,16 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   }
 
   req.user = session.user;
+  next();
+}
+
+export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.user?.role !== "admin") {
+    return res.status(403).json({
+      error: "Admin access required",
+      code: "FORBIDDEN",
+    });
+  }
+
   next();
 }

@@ -6,6 +6,8 @@ import {
   updateVocabularySchema,
   listVocabularyQuerySchema,
   reviewVocabularySchema,
+  createVocabularyCollectionSchema,
+  updateVocabularyCollectionSchema,
 } from "./validation.js"
 import {
   createVocabulary,
@@ -15,11 +17,75 @@ import {
   deleteVocabulary,
   getDueWords,
   reviewVocabulary,
+  getUserVocabularyCollections,
+  createVocabularyCollection,
+  updateVocabularyCollection,
+  deleteVocabularyCollection,
   VocabularyError,
 } from "./service.js"
 import { addXP, recordActivity } from "../progress/service.js"
 
 const router = Router()
+
+router.get("/collections", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const collections = await getUserVocabularyCollections(req.user!.id)
+    res.json({ collections })
+  } catch (error) {
+    console.error("Get vocabulary collections error:", error)
+    res.status(500).json({ error: "Could not load vocabulary folders.", code: "INTERNAL_ERROR" })
+  }
+})
+
+router.post("/collections", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const input = createVocabularyCollectionSchema.parse(req.body)
+    const collection = await createVocabularyCollection(req.user!.id, input.name)
+    res.status(201).json({ collection })
+  } catch (error) {
+    if (error instanceof VocabularyError) {
+      res.status(error.status).json({ error: error.message, code: error.code })
+    } else if (error instanceof Error && error.name === "ZodError") {
+      const zodError = error as any
+      res.status(400).json({ error: zodError.errors?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else {
+      console.error("Create vocabulary collection error:", error)
+      res.status(500).json({ error: "Could not create this folder.", code: "INTERNAL_ERROR" })
+    }
+  }
+})
+
+router.put("/collections/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const input = updateVocabularyCollectionSchema.parse(req.body)
+    const collection = await updateVocabularyCollection(req.params.id as string, req.user!.id, input.name)
+    res.json({ collection })
+  } catch (error) {
+    if (error instanceof VocabularyError) {
+      res.status(error.status).json({ error: error.message, code: error.code })
+    } else if (error instanceof Error && error.name === "ZodError") {
+      const zodError = error as any
+      res.status(400).json({ error: zodError.errors?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else {
+      console.error("Rename vocabulary collection error:", error)
+      res.status(500).json({ error: "Could not rename this folder.", code: "INTERNAL_ERROR" })
+    }
+  }
+})
+
+router.delete("/collections/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await deleteVocabularyCollection(req.params.id as string, req.user!.id)
+    res.json({ success: true })
+  } catch (error) {
+    if (error instanceof VocabularyError) {
+      res.status(error.status).json({ error: error.message, code: error.code })
+    } else {
+      console.error("Delete vocabulary collection error:", error)
+      res.status(500).json({ error: "Could not delete this folder.", code: "INTERNAL_ERROR" })
+    }
+  }
+})
 
 // GET /api/vocabulary/due - Get vocabulary due for review
 router.get("/due", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -65,7 +131,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.id
     const input = createVocabularySchema.parse(req.body)
-    const entry = await createVocabulary(userId, input.word, input.context, input.translation)
+    const entry = await createVocabulary(userId, input.word, input.context, input.translation, input.collectionId)
     res.status(201).json({ vocabulary: entry })
   } catch (error) {
     if (error instanceof Error && error.name === "ZodError") {

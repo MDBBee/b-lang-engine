@@ -21,8 +21,8 @@
     "@open-spaced-repetition/sm-2": "^0.2.1",
     "better-auth": "^1.7.14",
     "cors": "^2.8.6",
-    "drizzle-orm": "^0.45.4",
     "dotenv": "^16.6.1",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "openai": "^7.45.1",
     "pdf-lib": "^1.17.1",
@@ -36,7 +36,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
-    "drizzle-kit": "^0.30.6",
+    "drizzle-kit": "^0.31.7",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

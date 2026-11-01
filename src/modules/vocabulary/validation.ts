@@ -4,12 +4,14 @@ export const createVocabularySchema = z.object({
   word: z.string().min(1, "Word is required").max(200, "Word too long"),
   context: z.string().max(2000, "Context too long").optional().default(""),
   translation: z.string().min(1, "Translation is required").max(500, "Translation too long"),
+  collectionId: z.string().uuid().nullable().optional(),
 })
 
 export const updateVocabularySchema = z.object({
   word: z.string().min(1, "Word is required").max(200, "Word too long").optional(),
   context: z.string().max(2000, "Context too long").optional(),
   translation: z.string().min(1, "Translation is required").max(500, "Translation too long").optional(),
+  collectionId: z.string().uuid().nullable().optional(),
 })
 
 export const listVocabularyQuerySchema = z.object({
@@ -17,7 +19,15 @@ export const listVocabularyQuerySchema = z.object({
   sort: z.enum(["word", "created", "nextReview"]).default("created"),
   order: z.enum(["asc", "desc"]).default("desc"),
   due: z.coerce.boolean().optional(),
+  collectionId: z.string().uuid().optional(),
+  unsorted: z.coerce.boolean().optional(),
 })
+
+export const createVocabularyCollectionSchema = z.object({
+  name: z.string().trim().min(1, "Folder name is required").max(80, "Folder name too long"),
+})
+
+export const updateVocabularyCollectionSchema = createVocabularyCollectionSchema
 
 export const reviewVocabularySchema = z.object({
   vocabularyId: z.string().uuid("Invalid vocabulary ID"),
