@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, ne } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank } from "../../../core/database/schema.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
@@ -53,7 +53,9 @@ export class TaxiExamBankService {
         eq(taxiExamQuestionBank.status, "published"),
         ...(difficulty ? [eq(taxiExamQuestionBank.difficulty, difficulty)] : []),
       ))
-      .orderBy(desc(taxiExamQuestionBank.acceptedAt));
+      // A batch save stamps every question with one acceptedAt, so the id breaks
+      // the tie and keeps the review order stable across reloads.
+      .orderBy(desc(taxiExamQuestionBank.acceptedAt), asc(taxiExamQuestionBank.questionId));
 
     return rows.map((row) => toBankQuestion(row));
   }
