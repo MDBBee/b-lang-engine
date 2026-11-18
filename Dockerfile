@@ -35,6 +35,7 @@ ENV NODE_ENV=production PORT=3001 HOSTNAME="0.0.0.0"
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/corpus2/corpus2 ./corpus2/corpus2
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \

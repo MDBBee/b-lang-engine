@@ -92,6 +92,9 @@ export const auth = betterAuth({
     }),
   },
   advanced: {
+    ipAddress: {
+      ipAddressHeaders: ["x-forwarded-for"],
+    },
     useSecureCookies: env.NODE_ENV === "production",
     defaultCookieAttributes: {
       httpOnly: true,

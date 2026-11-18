@@ -1,0 +1,1 @@
+CREATE INDEX "taxi_exam_question_bank_section_status_accepted_idx" ON "taxi_exam_question_bank" USING btree ("section_id","status","accepted_at");

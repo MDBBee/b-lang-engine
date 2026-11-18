@@ -7,6 +7,7 @@ import {
   isRateLimitError,
 } from "../../core/llm/models.js"
 import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/prompts.js"
+import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
 import type { SendMessageInput } from "./validation.js"
 import { getUserSettings } from "../settings/service.js"
@@ -134,7 +135,9 @@ export async function streamChatMessage(
 
   for (const model of models) {
     accumulatedContent = ""
-    let actualModel = model
+    let actualModel: string = model
+    let responseId: string | null = null
+    let finishReason: string | null = null
     let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
 
     try {
@@ -161,7 +164,9 @@ export async function streamChatMessage(
       for await (const chunk of stream) {
         if (aborted) break
 
+        responseId = chunk.id || responseId
         if (chunk.model) actualModel = chunk.model
+        finishReason = chunk.choices[0]?.finish_reason ?? finishReason
         if (chunk.usage) {
           usage = {
             inputTokens: chunk.usage.prompt_tokens,
@@ -178,6 +183,16 @@ export async function streamChatMessage(
           )
         }
       }
+
+      logLLMResponse({
+        operation: "chatbot.send_message",
+        model: actualModel,
+        responseId,
+        finishReason,
+        usage,
+        content: accumulatedContent,
+        partial: aborted,
+      })
 
       if (aborted) {
         res.removeListener("close", onClose)
@@ -206,6 +221,21 @@ export async function streamChatMessage(
       return
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
+      logLLMResponse({
+        operation: "chatbot.send_message",
+        model: actualModel,
+        responseId,
+        finishReason,
+        usage,
+        content: accumulatedContent,
+        partial: true,
+        error: lastError.message,
+      })
+      logDevelopmentEvent("llm.request_failed", {
+        operation: "chatbot.send_message",
+        model,
+        error: lastError.message,
+      })
 
       if (isRateLimitError(error)) {
         res.write(

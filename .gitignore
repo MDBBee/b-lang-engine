@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+logs/
 .env
 .env.*
 !.env.example
@@ -9,5 +10,24 @@ coverage/
 *.md
 !README.md
 !readme.md
-!AGENTS.md
 .DS_Store
+
+# AI development tooling.
+# Ignored for security (these files can carry internal context, paths and
+# credentials), not to hide that AI was used in this project.
+CLAUDE.md
+AGENTS.md
+.claude/
+.claude-code/
+.cursor/
+.cursorrules
+.cursorignore
+.windsurfrules
+.aider*
+.continue/
+.codeium/
+.github/copilot-instructions.md
+opencode.json
+.opencode/
+.mcp.json
+.playwright-mcp/

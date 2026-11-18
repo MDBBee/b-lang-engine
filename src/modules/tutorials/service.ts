@@ -7,6 +7,7 @@ import {
   tutorials,
 } from "../../core/database/schema.js"
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
+import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { getModelList, isRateLimitError, type AllowedModel } from "../../core/llm/models.js"
 import type { Response } from "express"
 
@@ -225,6 +226,11 @@ export async function generateTutorialWithFallback(
       return
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
+      logDevelopmentEvent("llm.request_failed", {
+        operation: "tutorial.generate",
+        model,
+        error: lastError.message,
+      })
 
       if (isRateLimitError(error)) {
         res.write(
@@ -285,16 +291,41 @@ async function streamTutorialGeneration(
   })
 
   let fullContent = ""
+  let responseId: string | null = null
+  let finishReason: string | null = null
 
-  for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content
-    if (content) {
-      fullContent += content
-      res.write(
-        `event: content\ndata: ${JSON.stringify({ chunk: content })}\n\n`
-      )
+  try {
+    for await (const chunk of stream) {
+      responseId = chunk.id || responseId
+      finishReason = chunk.choices[0]?.finish_reason ?? finishReason
+      const content = chunk.choices[0]?.delta?.content
+      if (content) {
+        fullContent += content
+        res.write(
+          `event: content\ndata: ${JSON.stringify({ chunk: content })}\n\n`
+        )
+      }
     }
+  } catch (error) {
+    logLLMResponse({
+      operation: "tutorial.generate",
+      model,
+      responseId,
+      finishReason,
+      content: fullContent,
+      partial: true,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
   }
+
+  logLLMResponse({
+    operation: "tutorial.generate",
+    model,
+    responseId,
+    finishReason,
+    content: fullContent,
+  })
 
   if (!fullContent) {
     throw new LLMError("No content generated", "TUTORIAL_EMPTY_RESPONSE")

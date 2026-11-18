@@ -8,7 +8,7 @@ export interface AuthRequest extends Request {
     email: string;
     name?: string | null;
     image?: string | null;
-    role?: string;
+    role?: string | null;
   };
 }
 

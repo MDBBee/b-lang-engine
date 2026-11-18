@@ -1,4 +1,5 @@
 import { createLLMClient, VisionError } from "../llm/client.js"
+import { logDevelopmentEvent, logLLMResponse } from "../logging.js"
 
 const VISION_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
@@ -29,8 +30,22 @@ export async function describeImage(imageBuffer: Buffer): Promise<string> {
       max_tokens: 500,
     })
 
-    return response.choices[0]?.message?.content || "No description available"
+    const content = response.choices[0]?.message?.content ?? null
+    logLLMResponse({
+      operation: "vision.describe_image",
+      model: response.model,
+      responseId: response.id,
+      finishReason: response.choices[0]?.finish_reason ?? null,
+      usage: response.usage,
+      content,
+    })
+    return content || "No description available"
   } catch (error) {
+    logDevelopmentEvent("llm.request_failed", {
+      operation: "vision.describe_image",
+      model: VISION_MODEL,
+      error: error instanceof Error ? error.message : String(error),
+    })
     throw new VisionError(
       `Vision API failed: ${error instanceof Error ? error.message : "Unknown error"}`,
       "VISION_API_FAILED"

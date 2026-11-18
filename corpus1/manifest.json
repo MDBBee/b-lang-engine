@@ -1,0 +1,96 @@
+{
+ "built": "2026-11-03",
+ "sources": [
+  {
+   "folder": "laki_320-2017",
+   "source": "Laki liikenteen palveluista",
+   "id": "320/2017",
+   "original": "laki_320-2017.html",
+   "version_date": "2026-06-26",
+   "sections_kept": 14,
+   "sha256": "972db65fbe78e4aae0b6c50b25f91459b5b14cb9fed0925d278a757978ee811a"
+  },
+  {
+   "folder": "tieliikennelaki_729-2018",
+   "source": "Tieliikennelaki",
+   "id": "729/2018",
+   "original": "tieliikennelaki_729-2018.html",
+   "version_date": "2026-04-17",
+   "sections_kept": 38,
+   "sha256": "b8e4ce6433603959cd52c74066825a1906d3b039a9f5c1c76680cf16b379c23a"
+  },
+  {
+   "folder": "rikoslaki_39-1889",
+   "source": "Rikoslaki",
+   "id": "39/1889",
+   "original": "rikoslaki_39-1889.html",
+   "version_date": "2026-09-04",
+   "sections_kept": 3,
+   "sha256": "22d3d341831174b1e84e7c9c2a3c27864123eb2fce792bb840b5b13e2ebf4b38"
+  },
+  {
+   "folder": "tyosopimuslaki_55-2001",
+   "source": "Työsopimuslaki",
+   "id": "55/2001",
+   "original": "tyosopimuslaki_55-2001.html",
+   "version_date": "2026-05-29",
+   "sections_kept": 15,
+   "sha256": "0396632e2740c122adb4cfea5178d5adf09bc1974c1ee63bbe9d14e820acc9b3"
+  },
+  {
+   "folder": "tyoaikalaki_872-2019",
+   "source": "Työaikalaki",
+   "id": "872/2019",
+   "original": "tyoaikalaki_872-2019_1.html",
+   "version_date": "2025-06-27",
+   "sections_kept": 11,
+   "sha256": "a91db337206faf7e3deb7937f97d162a051812ff8c8ba9da080017de4f2baf80"
+  },
+  {
+   "folder": "vuosilomalaki_162-2005",
+   "source": "Vuosilomalaki",
+   "id": "162/2005",
+   "original": "vuosilomalaki_162-2005.html",
+   "version_date": "2025-06-27",
+   "sections_kept": 4,
+   "sha256": "adfaeb2e10048ff9b19d2eff273d7c334c1a02068c3b027b90e8a485b270e787"
+  },
+  {
+   "folder": "tyoterveyshuoltolaki_1383-2001",
+   "source": "Työterveyshuoltolaki",
+   "id": "1383/2001",
+   "original": "tyoterveyshuoltolaki_1383-2001.html",
+   "version_date": "2025-10-24",
+   "sections_kept": 4,
+   "sha256": "977704df5a738ebca6223701df116e80237095bca22e7bba317a004ccb46f59c"
+  },
+  {
+   "folder": "tyoturvallisuuslaki_738-2002",
+   "source": "Työturvallisuuslaki",
+   "id": "738/2002",
+   "original": "tyoturvallisuuslaki_738-2002.html",
+   "version_date": "2025-11-14",
+   "sections_kept": 18,
+   "sha256": "3592a26cf0e65de006180c7f15684afd421ac539591a62dddc6c6e2cf6c07df3"
+  },
+  {
+   "folder": "yhdenvertaisuuslaki_1325-2014",
+   "source": "Yhdenvertaisuuslaki",
+   "id": "1325/2014",
+   "original": "yhdenvertaisuuslaki_1325-2014.html",
+   "version_date": "2026-09-04",
+   "sections_kept": 7,
+   "sha256": "a2d8747c54e491ad3e5802244a3f1621f9a7d631fb25418a08806016b2e79f94"
+  },
+  {
+   "folder": "pelastuslaki_379-2011",
+   "source": "Pelastuslaki",
+   "id": "379/2011",
+   "original": "pelastuslaki_379-2011.html",
+   "version_date": "2026-09-04",
+   "sections_kept": 3,
+   "sha256": "56c9d39b6b5153944f4b8a7d1d77080f2335de20193932748811a214aa5f2ada"
+  }
+ ],
+ "files": 167
+}

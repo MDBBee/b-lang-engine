@@ -1,0 +1,59 @@
+import { Router } from "express";
+import { z } from "zod";
+import { requireAdmin, requireAuth, type AuthRequest } from "../../../core/auth/middleware.js";
+import { TaxiExamError } from "../errors.js";
+import { GenerationController } from "../controllers/generation.controller.js";
+import { AttemptController } from "../controllers/attempt.controller.js";
+import { getOrGenerateTaxiExamQuestionHelp } from "../services/question-help.service.js";
+
+const router = Router();
+const generationController = new GenerationController();
+const attemptController = new AttemptController();
+
+// Admin-only routes for generation and bank management
+router.get("/options", requireAuth, requireAdmin, (req, res) => generationController.getOptions(req, res));
+router.get("/bank/questions", requireAuth, requireAdmin, (req, res) => generationController.listBankQuestions(req, res));
+router.post("/bank/questions/save", requireAuth, requireAdmin, (req, res) => generationController.saveGeneratedQuestions(req, res));
+router.delete("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => generationController.deleteBankQuestion(req, res));
+router.get("/bank/sections", requireAuth, (req, res) => attemptController.listBankSections(req, res));
+router.get("/bank/summary", requireAuth, requireAdmin, (req, res) => attemptController.listBankSummary(req, res));
+router.post("/generate", requireAuth, requireAdmin, (req, res) => generationController.generate(req, res));
+router.post("/local/plan", requireAuth, requireAdmin, (req, res) => generationController.planLocal(req, res));
+router.post("/local/question", requireAuth, requireAdmin, (req, res) => generationController.appendLocalQuestion(req, res));
+router.post("/local/finalize", requireAuth, requireAdmin, (req, res) => generationController.finalizeLocal(req, res));
+
+// Help endpoint - available to all authenticated users
+router.post("/sets/:setId/questions/:questionId/help", requireAuth, async (req: AuthRequest, res) => {
+  const setId = z.string().uuid().safeParse(req.params.setId);
+  const questionId = z.string().uuid().safeParse(req.params.questionId);
+  if (!setId.success || !questionId.success) {
+    return res.status(404).json({ error: "Question not found.", code: "NOT_FOUND" });
+  }
+
+  try {
+    const help = await getOrGenerateTaxiExamQuestionHelp(req.user!.id, setId.data, questionId.data);
+    res.json({ help });
+  } catch (error) {
+    if (error instanceof TaxiExamError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    console.error("Generate taxi exam question help failed:", error);
+    res.status(500).json({ error: "Could not generate English help for this question.", code: "INTERNAL_ERROR" });
+  }
+});
+
+// Learner routes for attempts
+router.post("/bank/sections/:sectionId/start", requireAuth, (req, res) => attemptController.startBankSection(req, res));
+router.post("/bank/exams", requireAuth, (req, res) => attemptController.startBankExam(req, res));
+router.get("/sets", requireAuth, (req, res) => attemptController.listSets(req, res));
+router.get("/sets/:id", requireAuth, (req, res) => attemptController.getSet(req, res));
+router.post("/sets/:id/start", requireAuth, (req, res) => attemptController.startAttempt(req, res));
+router.patch("/attempts/:id", requireAuth, (req, res) => attemptController.updateAttempt(req, res));
+
+// Admin routes for draft management
+router.post("/sets/:id/questions/:questionId/accept", requireAuth, requireAdmin, (req, res) => attemptController.acceptQuestion(req, res));
+router.delete("/sets/:id", requireAuth, requireAdmin, (req, res) => attemptController.deleteSet(req, res));
+router.post("/sets/:id/reword", requireAuth, requireAdmin, (req, res) => generationController.reword(req, res));
+
+export default router;

@@ -1,0 +1,212 @@
+import { z } from "zod";
+import { taxiExamModelRejection } from "../../../core/llm/models.js";
+import { MAX_ALL_SECTION_QUESTIONS } from "../questions.js";
+
+export const taxiExamPieceSchema = z.object({
+  finnish: z.string().min(1).max(300),
+  baseForm: z.string().min(1).max(300),
+  english: z.string().min(1).max(500),
+  grammar: z.string().min(1).max(1200),
+  exampleFinnish: z.string().min(1).max(300),
+  exampleEnglish: z.string().min(1).max(500),
+});
+
+/**
+ * What generation asks the model for: the Finnish option and why it is right or
+ * wrong. English help and phrase breakdowns are produced on demand by
+ * question-help.service.ts, so they are not generated inline any more.
+ */
+export const taxiExamOptionSchema = z.object({
+  id: z.enum(["A", "B", "C", "D"]),
+  finnish: z.string().min(1).max(700),
+  rationale: z.string().min(1).max(1000),
+});
+
+/** A stored option may additionally carry help generated later. */
+export const taxiExamSavedOptionSchema = taxiExamOptionSchema.extend({
+  english: z.string().min(1).max(1000).optional(),
+  breakdown: z.array(taxiExamPieceSchema).min(2).max(12).optional(),
+});
+
+const sourceTypeSchema = z.enum(["law", "regulation", "supporting_not_law", "official_guidance", "general_knowledge"]);
+
+export const taxiExamQuestionSourceReferenceSchema = z.object({
+  type: z.enum(["corpus", "official_external", "general_knowledge"]),
+  sourceType: sourceTypeSchema.nullable(),
+  path: z.string().max(300).nullable(),
+  title: z.string().min(1).max(300),
+  url: z.string().nullable(),
+  /** A short supporting statement: a faithful paraphrase is fine. */
+  quote: z.string().min(1).max(300),
+  versionDate: z.string().max(40).nullable(),
+  effectiveFrom: z.string().max(80).nullable(),
+});
+
+export const generatedTaxiExamQuestionSchema = z.object({
+  learningObjective: z.string().min(1).max(300),
+  finnish: z.string().min(1).max(1200),
+  options: z.array(taxiExamOptionSchema).length(4),
+  correctOption: z.enum(["A", "B", "C", "D"]),
+  sourceReferences: z.array(taxiExamQuestionSourceReferenceSchema).min(1).max(4),
+}).superRefine((question, context) => {
+  if (new Set(question.options.map((option) => option.id)).size !== 4) {
+    context.addIssue({ code: "custom", message: "Each option must have a unique A–D label." });
+  }
+  if (new Set(question.options.map((option) => option.finnish.trim().toLocaleLowerCase())).size !== 4) {
+    context.addIssue({ code: "custom", message: "Answer choices must be distinct." });
+  }
+});
+
+export const taxiExamGeneratedResponseSchema = z.object({
+  questions: z.array(generatedTaxiExamQuestionSchema),
+  sourceGap: z.object({
+    topic: z.string().min(1).max(300),
+    missing: z.string().min(1).max(1000),
+  }).nullable(),
+});
+
+export const taxiExamSectionIdSchema = z.enum([
+  "passenger-assistance-safety",
+  "special-passenger-needs",
+  "customer-service",
+  "driver-rights-obligations",
+  "transport-traffic-safety",
+]);
+
+const taxiExamSavedSourceSchema = z.object({
+  type: z.enum(["corpus", "official_external", "general_knowledge"]),
+  sourceType: sourceTypeSchema.optional(),
+  path: z.string().nullable(),
+  title: z.string().min(1).max(300),
+  url: z.string().nullable(),
+  quote: z.string().max(300),
+  /** The corpus passage that verifyEvidence matched, for admin review. */
+  supportingPassage: z.string().max(1400).nullable().optional(),
+  versionDate: z.string().max(40).nullable(),
+  lastAmendments: z.string().nullable().optional(),
+  effectiveFrom: z.string().max(80).nullable(),
+});
+
+export const taxiExamSavedQuestionSchema = z.object({
+  id: z.string().uuid(),
+  topic: taxiExamSectionIdSchema,
+  learningObjective: z.string().min(1).max(300),
+  finnish: z.string().min(1).max(1200),
+  english: z.string().min(1).max(1600).optional(),
+  questionBreakdown: z.array(taxiExamPieceSchema).min(2).max(12).optional(),
+  options: z.array(taxiExamSavedOptionSchema).length(4),
+  correctOption: z.enum(["A", "B", "C", "D"]),
+  sourceTitle: z.string().min(1).max(300),
+  sourceUrl: z.string().nullable(),
+  sources: z.array(taxiExamSavedSourceSchema).min(1).max(4),
+  needsReview: z.boolean().optional(),
+}).superRefine((question, context) => {
+  if (new Set(question.options.map((option) => option.id)).size !== 4) {
+    context.addIssue({ code: "custom", message: "Each option must have a unique A–D label." });
+  }
+  if (new Set(question.options.map((option) => option.finnish.trim().toLocaleLowerCase())).size !== 4) {
+    context.addIssue({ code: "custom", message: "Answer choices must be distinct." });
+  }
+  const primarySource = question.sources[0];
+  if (primarySource && question.sourceTitle !== primarySource.title) {
+    context.addIssue({ code: "custom", path: ["sourceTitle"], message: "The question source title must match its primary source." });
+  }
+  if (primarySource && question.sourceUrl !== primarySource.url) {
+    context.addIssue({ code: "custom", path: ["sourceUrl"], message: "The question source URL must match its primary source." });
+  }
+});
+
+export const saveTaxiExamQuestionsSchema = z.object({
+  difficulty: z.enum(["normal", "hard"]),
+  questions: z.array(taxiExamSavedQuestionSchema).min(1).max(60),
+}).superRefine(({ questions }, context) => {
+  const seenIds = new Set<string>();
+  questions.forEach((question, index) => {
+    if (seenIds.has(question.id)) {
+      context.addIssue({ code: "custom", path: ["questions", index, "id"], message: "Question IDs must be unique in a save batch." });
+    }
+    seenIds.add(question.id);
+  });
+});
+
+export const taxiExamGenerationSelectionSchema = z.union([
+  z.literal("all"),
+  taxiExamSectionIdSchema,
+]);
+
+export const taxiExamQuestionSchema = generatedTaxiExamQuestionSchema.extend({
+  id: z.string().min(1).max(100),
+  topic: taxiExamSectionIdSchema,
+  sourceTitle: z.string().min(1).max(300),
+  sourceUrl: z.string().url().nullable(),
+});
+
+const questionCountSchema = z.number().int().min(1).max(60);
+
+export const generateTaxiExamSchema = z.object({
+  questionCount: questionCountSchema,
+  sectionId: taxiExamGenerationSelectionSchema.default("all"),
+  difficulty: z.enum(["normal", "hard"]),
+  provider: z.enum(["openrouter", "ollama"]),
+  model: z.string().min(1).max(200),
+  customPrompt: z.string().max(1200).default(""),
+}).superRefine((input, context) => {
+  if (input.sectionId === "all" && input.questionCount > MAX_ALL_SECTION_QUESTIONS) {
+    context.addIssue({
+      code: "custom",
+      path: ["questionCount"],
+      message: `All sections supports up to ${MAX_ALL_SECTION_QUESTIONS} questions per section.`,
+    });
+  }
+  // Ollama model names are the user's own, so only the cloud list is checked.
+  if (input.provider === "openrouter") {
+    const rejection = taxiExamModelRejection(input.model);
+    if (rejection) context.addIssue({ code: "custom", path: ["model"], message: rejection });
+  }
+});
+
+export const startTaxiExamAttemptSchema = z.object({
+  timeLimitMinutes: z.number().int().min(0).max(60).default(0),
+});
+
+export const startBankExamSchema = z.object({
+  totalQuestions: z.number().int().min(1).max(60),
+  sectionCounts: z.object({
+    "passenger-assistance-safety": z.number().int().min(0).max(60),
+    "special-passenger-needs": z.number().int().min(0).max(60),
+    "customer-service": z.number().int().min(0).max(60),
+    "driver-rights-obligations": z.number().int().min(0).max(60),
+    "transport-traffic-safety": z.number().int().min(0).max(60),
+  }).partial().optional(),
+  difficulty: z.enum(["any", "normal", "hard"]).default("any"),
+  timeLimitMinutes: z.number().int().min(0).max(60).default(45),
+  allowPartial: z.boolean().default(false),
+}).superRefine((input, context) => {
+  if (!input.sectionCounts) return;
+  const total = Object.values(input.sectionCounts).reduce((sum, count) => sum + count, 0);
+  if (total !== input.totalQuestions) {
+    context.addIssue({
+      code: "custom",
+      path: ["sectionCounts"],
+      message: `Section counts add up to ${total}, but the exam asks for ${input.totalQuestions}.`,
+    });
+  }
+});
+
+export const updateTaxiExamAttemptSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("answer"),
+    questionId: z.string().uuid(),
+    optionId: z.enum(["A", "B", "C", "D"]),
+    checked: z.boolean(),
+    currentQuestionIndex: z.number().int().min(0).max(59),
+  }),
+  z.object({ action: z.literal("position"), currentQuestionIndex: z.number().int().min(0).max(59) }),
+  z.object({ action: z.literal("pause") }),
+  z.object({ action: z.literal("resume") }),
+  z.object({ action: z.literal("finish") }),
+]);
+
+export type GenerateTaxiExamInput = z.infer<typeof generateTaxiExamSchema>;
+export type StartTaxiExamAttemptInput = z.infer<typeof startTaxiExamAttemptSchema>;
+export type UpdateTaxiExamAttemptInput = z.infer<typeof updateTaxiExamAttemptSchema>;

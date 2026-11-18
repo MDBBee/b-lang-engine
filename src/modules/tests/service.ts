@@ -3,6 +3,7 @@ import type { Response } from "express"
 import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions, tutorials, lectures } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
+import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { getModelList, isRateLimitError } from "../../core/llm/models.js"
 import type { AllowedModel } from "../../core/llm/models.js"
 import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
@@ -85,9 +86,25 @@ export async function generateTest(
       },
     ],
     temperature: 0.7,
+  }).catch((error: unknown) => {
+    logDevelopmentEvent("llm.request_failed", {
+      operation: "tests.generate",
+      model: "openrouter/free",
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
   })
 
-  const response = completion.choices[0]?.message?.content
+  const choice = completion.choices[0]
+  const response = choice?.message?.content ?? null
+  logLLMResponse({
+    operation: "tests.generate",
+    model: completion.model,
+    responseId: completion.id,
+    finishReason: choice?.finish_reason ?? null,
+    usage: completion.usage,
+    content: response,
+  })
   if (!response) {
     throw new TestError("Failed to generate test questions", "TEST_GENERATION_FAILED", 500)
   }
@@ -407,19 +424,46 @@ async function streamEvaluation(
     ],
     stream: true,
     max_tokens: 1000,
+  }).catch((error: unknown) => {
+    logDevelopmentEvent("llm.request_failed", {
+      operation: "tests.evaluate",
+      model,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
   })
 
   let feedback = ""
+  let finishReason: string | null = null
 
-  for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content
-    if (content) {
-      feedback += content
-      res.write(
-        `event: feedback\ndata: ${JSON.stringify({ chunk: content })}\n\n`
-      )
+  try {
+    for await (const chunk of stream) {
+      finishReason = chunk.choices[0]?.finish_reason ?? finishReason
+      const content = chunk.choices[0]?.delta?.content
+      if (content) {
+        feedback += content
+        res.write(
+          `event: feedback\ndata: ${JSON.stringify({ chunk: content })}\n\n`
+        )
+      }
     }
+  } catch (error) {
+    logLLMResponse({
+      operation: "tests.evaluate",
+      model,
+      finishReason,
+      content: feedback,
+      partial: true,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
   }
 
+  logLLMResponse({
+    operation: "tests.evaluate",
+    model,
+    finishReason,
+    content: feedback,
+  })
   return feedback
 }

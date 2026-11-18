@@ -6,27 +6,34 @@ export const TAXI_EXAM_SECTIONS = [
   { id: "transport-traffic-safety", title: "Transport and traffic safety factors", examQuestions: 10, minimumCorrect: 7 },
 ] as const;
 
+export const MAX_ALL_SECTION_QUESTIONS = 12;
+
 export type TaxiExamSectionId = (typeof TAXI_EXAM_SECTIONS)[number]["id"];
 export type TaxiExamDifficulty = "normal" | "hard";
-export type TaxiExamProvider = "openrouter" | "ollama";
+export type TaxiExamProvider = "openrouter" | "ollama" | "question_bank";
 export type TaxiExamSetStatus = "draft" | "ready";
 export type TaxiExamAttemptStatus = "in_progress" | "completed";
-
-export type TaxiExamPiece = {
-  finnish: string;
-  baseForm: string;
-  english: string;
-  grammar: string;
-  exampleFinnish: string;
-  exampleEnglish: string;
-};
 
 export type TaxiExamOption = {
   id: "A" | "B" | "C" | "D";
   finnish: string;
-  english: string;
-  rationale: string;
-  breakdown: TaxiExamPiece[];
+  english?: string;
+  rationale?: string;
+  breakdown?: TaxiExamQuestionHelp["questionBreakdown"];
+};
+
+export type TaxiExamQuestionSource = {
+  type: "corpus" | "official_external" | "general_knowledge";
+  sourceType?: "law" | "regulation" | "supporting_not_law" | "official_guidance" | "general_knowledge";
+  path: string | null;
+  title: string;
+  url: string | null;
+  quote: string;
+  /** The corpus passage verifyEvidence matched, shown to the admin for review. */
+  supportingPassage?: string | null;
+  versionDate: string | null;
+  lastAmendments?: string | null;
+  effectiveFrom: string | null;
 };
 
 export type TaxiExamQuestion = {
@@ -34,12 +41,40 @@ export type TaxiExamQuestion = {
   topic: TaxiExamSectionId;
   learningObjective: string;
   finnish: string;
-  english: string;
-  questionBreakdown: TaxiExamPiece[];
-  options: [TaxiExamOption, TaxiExamOption, TaxiExamOption, TaxiExamOption];
+  english?: string;
+  questionBreakdown?: TaxiExamQuestionHelp["questionBreakdown"];
+  options: TaxiExamOption[];
   correctOption: TaxiExamOption["id"];
   sourceTitle: string;
-  sourceUrl: string;
+  sourceUrl: string | null;
+  sources?: TaxiExamQuestionSource[];
+  needsReview?: boolean;
+};
+
+export type TaxiExamQuestionHelp = {
+  questionId: string;
+  englishTranslation: string;
+  questionBreakdown: {
+    finnish: string;
+    baseForm: string;
+    english: string;
+    grammar: string;
+    exampleFinnish: string;
+    exampleEnglish: string;
+  }[];
+  optionBreakdowns: {
+    optionId: string;
+    english: string;
+    rationale: string;
+    breakdown: {
+      finnish: string;
+      baseForm: string;
+      english: string;
+      grammar: string;
+      exampleFinnish: string;
+      exampleEnglish: string;
+    }[];
+  }[];
 };
 
 export type TaxiExamDuplicateWarning = {

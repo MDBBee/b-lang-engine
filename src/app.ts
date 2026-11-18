@@ -3,6 +3,7 @@ import cors from 'cors';
 import { toNodeHandler } from 'better-auth/node';
 import { auth } from './core/auth/auth.js';
 import { env } from './core/config.js';
+import { requestLogger } from './core/logging.js';
 import { requireAuth, AuthRequest } from './core/auth/middleware.js';
 import lectureRoutes from './modules/lectures/routes.js';
 import tutorialRoutes from './modules/tutorials/routes.js';
@@ -11,10 +12,13 @@ import settingsRoutes from './modules/settings/routes.js';
 import vocabularyRoutes from './modules/vocabulary/routes.js';
 import chatbotRoutes from './modules/chatbot/routes.js';
 import progressRoutes from './modules/progress/routes.js';
-import taxiExamRoutes from './modules/taxi-exam/routes.js';
+import taxiExamRoutes from './modules/taxi-exam/routes/index.js';
 
 export function createApp() {
   const app = express();
+  const authHandler = toNodeHandler(auth);
+
+  app.use(requestLogger);
 
   app.use(
     cors({
@@ -24,9 +28,14 @@ export function createApp() {
     }),
   );
 
-  app.all('/api/auth/*splat', toNodeHandler(auth));
+  app.all('/api/auth/*splat', (req, res) => {
+    const clientAddress = req.ip ?? req.socket.remoteAddress;
+    if (clientAddress) req.headers['x-forwarded-for'] = clientAddress;
+    return authHandler(req, res);
+  });
 
   app.use('/api/taxi-exam/local/finalize', express.json({ limit: '10mb' }));
+  app.use('/api/taxi-exam/bank/questions/save', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/health', (req, res) => {

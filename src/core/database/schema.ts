@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, timestamp, jsonb, numeric, index, boolean, date } from "drizzle-orm/pg-core"
+import { pgTable, uuid, text, integer, timestamp, jsonb, numeric, index, uniqueIndex, boolean, date } from "drizzle-orm/pg-core"
 import { relations } from "drizzle-orm"
 
 export const user = pgTable("user", {
@@ -233,11 +233,45 @@ export const taxiExamSets = pgTable("taxi_exam_sets", {
   questions: jsonb().notNull(),
   duplicateWarnings: jsonb("duplicate_warnings"),
   semanticDuplicateCheck: boolean("semantic_duplicate_check").notNull().default(false),
+  generationStatus: text("generation_status").notNull().default("generating"), // generating, complete, partial, failed
+  bankSectionId: text("bank_section_id"),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   acceptedAt: timestamp({ withTimezone: true }),
 }, (t) => [
   index("taxi_exam_sets_user_created_idx").on(t.userId, t.createdAt),
   index("taxi_exam_sets_user_status_idx").on(t.userId, t.status),
+  index("taxi_exam_sets_user_bank_section_idx").on(t.userId, t.bankSectionId, t.createdAt),
+])
+
+export const taxiExamQuestionBank = pgTable("taxi_exam_question_bank", {
+  id: uuid().defaultRandom().primaryKey(),
+  sectionId: text("section_id").notNull(),
+  difficulty: text().notNull().default("normal"),
+  questionId: text("question_id").notNull(),
+  question: jsonb().notNull(),
+  sourceSetId: uuid("source_set_id"), // Nullable for direct-to-bank generation
+  sourceQuestionId: text("source_question_id").notNull(),
+  createdBy: text("created_by").notNull().references(() => user.id, { onDelete: "restrict" }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
+  status: text().notNull().default("published"),
+}, (t) => [
+  uniqueIndex("taxi_exam_question_bank_source_question_uq").on(t.sourceSetId, t.sourceQuestionId),
+  index("taxi_exam_question_bank_section_status_idx").on(t.sectionId, t.status),
+  index("taxi_exam_question_bank_section_status_accepted_idx").on(t.sectionId, t.status, t.acceptedAt),
+  index("taxi_exam_question_bank_section_difficulty_status_idx").on(t.sectionId, t.difficulty, t.status),
+  index("taxi_exam_question_bank_accepted_at_idx").on(t.acceptedAt),
+])
+
+export const taxiExamQuestionHelp = pgTable("taxi_exam_question_help", {
+  id: uuid().defaultRandom().primaryKey(),
+  setId: uuid("set_id").notNull().references(() => taxiExamSets.id, { onDelete: "cascade" }),
+  questionId: text("question_id").notNull(),
+  englishTranslation: text("english_translation"),
+  questionBreakdown: jsonb("question_breakdown"),
+  optionBreakdowns: jsonb("option_breakdowns"),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("taxi_exam_question_help_set_question_idx").on(t.setId, t.questionId),
 ])
 
 export const taxiExamAttempts = pgTable("taxi_exam_attempts", {
