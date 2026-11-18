@@ -252,24 +252,6 @@ export class GenerationController {
     }
   }
 
-  /**
-   * GET /api/taxi-exam/bank/questions - List admin's bank questions
-   */
-  async listBankQuestions(req: AuthRequest, res: Response) {
-    try {
-      const userId = req.user!.id;
-      const questions = await this.attemptService.getBankQuestionsByUser(userId);
-      res.json({ questions });
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-      } else {
-        console.error("List bank questions failed:", error);
-        res.status(500).json({ error: "Could not load bank questions.", code: "INTERNAL_ERROR" });
-      }
-    }
-  }
-
   async saveGeneratedQuestions(req: AuthRequest, res: Response) {
     const parsed = saveTaxiExamQuestionsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -347,25 +329,6 @@ export class GenerationController {
           // Can't write to closed connection
         }
         res.end();
-      }
-    }
-  }
-
-  /**
-   * DELETE /api/taxi-exam/bank/questions/:id - Delete a bank question
-   */
-  async deleteBankQuestion(req: AuthRequest, res: Response) {
-    try {
-      const questionId = req.params.id as string;
-      const userId = req.user!.id;
-      await this.attemptService.deleteBankQuestion(questionId, userId);
-      res.status(204).send();
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-      } else {
-        console.error("Delete bank question failed:", error);
-        res.status(500).json({ error: "Could not delete question.", code: "INTERNAL_ERROR" });
       }
     }
   }

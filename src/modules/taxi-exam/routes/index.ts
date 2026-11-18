@@ -4,17 +4,21 @@ import { requireAdmin, requireAuth, type AuthRequest } from "../../../core/auth/
 import { TaxiExamError } from "../errors.js";
 import { GenerationController } from "../controllers/generation.controller.js";
 import { AttemptController } from "../controllers/attempt.controller.js";
+import { BankController } from "../controllers/bank.controller.js";
 import { getOrGenerateTaxiExamQuestionHelp } from "../services/question-help.service.js";
 
 const router = Router();
 const generationController = new GenerationController();
 const attemptController = new AttemptController();
+const bankController = new BankController();
 
 // Admin-only routes for generation and bank management
 router.get("/options", requireAuth, requireAdmin, (req, res) => generationController.getOptions(req, res));
-router.get("/bank/questions", requireAuth, requireAdmin, (req, res) => generationController.listBankQuestions(req, res));
+router.get("/bank/questions", requireAuth, requireAdmin, (req, res) => bankController.listQuestions(req, res));
 router.post("/bank/questions/save", requireAuth, requireAdmin, (req, res) => generationController.saveGeneratedQuestions(req, res));
-router.delete("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => generationController.deleteBankQuestion(req, res));
+router.post("/bank/questions/generate", requireAuth, requireAdmin, (req, res) => bankController.generateQuestions(req, res));
+router.patch("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => bankController.updateQuestion(req, res));
+router.delete("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => bankController.deleteQuestion(req, res));
 router.get("/bank/sections", requireAuth, (req, res) => attemptController.listBankSections(req, res));
 router.get("/bank/summary", requireAuth, requireAdmin, (req, res) => attemptController.listBankSummary(req, res));
 router.post("/generate", requireAuth, requireAdmin, (req, res) => generationController.generate(req, res));

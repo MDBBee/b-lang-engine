@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { taxiExamModelRejection } from "../../../core/llm/models.js";
+import { DEFAULT_TAXI_EXAM_MODEL, taxiExamModelRejection } from "../../../core/llm/models.js";
 import { MAX_ALL_SECTION_QUESTIONS } from "../questions.js";
 
 export const taxiExamPieceSchema = z.object({
@@ -210,3 +210,39 @@ export const updateTaxiExamAttemptSchema = z.discriminatedUnion("action", [
 export type GenerateTaxiExamInput = z.infer<typeof generateTaxiExamSchema>;
 export type StartTaxiExamAttemptInput = z.infer<typeof startTaxiExamAttemptSchema>;
 export type UpdateTaxiExamAttemptInput = z.infer<typeof updateTaxiExamAttemptSchema>;
+
+export const bankQuestionListQuerySchema = z.object({
+  sectionId: taxiExamSectionIdSchema,
+  difficulty: z.enum(["normal", "hard"]).optional(),
+});
+
+/**
+ * Fields an admin may change on a question already in the bank.
+ *
+ * The section, the id and the cited sources stay fixed: an edit corrects the
+ * wording, it does not re-ground the question on different law.
+ */
+export const updateBankQuestionSchema = z.object({
+  difficulty: z.enum(["normal", "hard"]).optional(),
+  learningObjective: z.string().min(1).max(300).optional(),
+  finnish: z.string().min(1).max(1200).optional(),
+  options: z.array(taxiExamOptionSchema).length(4).optional(),
+  correctOption: z.enum(["A", "B", "C", "D"]).optional(),
+  needsReview: z.boolean().optional(),
+}).refine((input) => Object.values(input).some((value) => value !== undefined), {
+  message: "An edit must change at least one field.",
+});
+
+export const generateBankQuestionsSchema = z.object({
+  sectionId: taxiExamSectionIdSchema,
+  difficulty: z.enum(["normal", "hard"]),
+  count: z.number().int().min(1).max(10),
+  model: z.string().min(1).max(200).default(DEFAULT_TAXI_EXAM_MODEL),
+}).superRefine((input, context) => {
+  const rejection = taxiExamModelRejection(input.model);
+  if (rejection) context.addIssue({ code: "custom", path: ["model"], message: rejection });
+});
+
+export type BankQuestionListQuery = z.infer<typeof bankQuestionListQuerySchema>;
+export type UpdateBankQuestionInput = z.infer<typeof updateBankQuestionSchema>;
+export type GenerateBankQuestionsInput = z.infer<typeof generateBankQuestionsSchema>;

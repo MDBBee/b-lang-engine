@@ -7,7 +7,8 @@ import {
   passagesOf,
   type TaxiExamCorpusSource,
 } from "./services/knowledge-base.service.js";
-import { TAXI_EXAM_SECTIONS } from "./questions.js";
+import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "./questions.js";
+import { mergeQuestionEdit } from "./services/bank.service.js";
 
 const kb = new TaxiExamKnowledgeBaseService();
 
@@ -199,5 +200,73 @@ describe("verifyEvidence", () => {
 
   it("rejects a citation to a file outside the corpus", async () => {
     await expect(kb.verifyEvidence("made/up.md", "mitä tahansa", { semantic: false })).rejects.toThrow(/not in the knowledge base/);
+  });
+});
+
+describe("bank question edits", () => {
+  function storedQuestion(): TaxiExamQuestion {
+    return {
+      id: "11111111-1111-4111-8111-111111111111",
+      topic: "customer-service",
+      learningObjective: "Tunnistaa asiakaspalvelun perusvelvollisuudet",
+      finnish: "Mitä kuljettajan on tehtävä ennen matkan alkua?",
+      english: "What must the driver do before the trip starts?",
+      questionBreakdown: [
+        { finnish: "kuljettajan", baseForm: "kuljettaja", english: "driver", grammar: "genitive", exampleFinnish: "kuljettajan tehtävä", exampleEnglish: "the driver's task" },
+        { finnish: "matkan", baseForm: "matka", english: "trip", grammar: "genitive", exampleFinnish: "matkan hinta", exampleEnglish: "the price of the trip" },
+      ],
+      options: [
+        { id: "A", finnish: "Ilmoittaa hinta-arvio", english: "State a price estimate", rationale: "Oikein.", breakdown: [] },
+        { id: "B", finnish: "Pestä auto", english: "Wash the car", rationale: "Väärin.", breakdown: [] },
+        { id: "C", finnish: "Soittaa verohallintoon", english: "Call the tax office", rationale: "Väärin." },
+        { id: "D", finnish: "Punnita matkustaja", english: "Weigh the passenger", rationale: "Väärin." },
+      ],
+      correctOption: "A",
+      sourceTitle: "Taksiliikennettä koskevat velvollisuudet",
+      sourceUrl: "https://example.invalid/320",
+      sources: [],
+      needsReview: false,
+    };
+  }
+
+  it("drops the English help when the Finnish stem is reworded", () => {
+    const merged = mergeQuestionEdit(storedQuestion(), { finnish: "Mitä kuljettajan on kerrottava ennen matkaa?" });
+    expect(merged.finnish).toBe("Mitä kuljettajan on kerrottava ennen matkaa?");
+    expect(merged.english).toBeUndefined();
+    expect(merged.questionBreakdown).toBeUndefined();
+  });
+
+  it("keeps the English help when the stem is submitted unchanged", () => {
+    const stored = storedQuestion();
+    const merged = mergeQuestionEdit(stored, { finnish: stored.finnish, needsReview: true });
+    expect(merged.english).toBe(stored.english);
+    expect(merged.questionBreakdown).toHaveLength(2);
+    expect(merged.needsReview).toBe(true);
+  });
+
+  it("drops help only for the options whose text changed", () => {
+    const stored = storedQuestion();
+    const merged = mergeQuestionEdit(stored, {
+      options: [
+        { id: "A", finnish: "Antaa hinta-arvio matkasta", rationale: "Oikein." },
+        { id: "B", finnish: stored.options[1].finnish, rationale: "Uusi perustelu." },
+        { id: "C", finnish: stored.options[2].finnish, rationale: "Väärin." },
+        { id: "D", finnish: stored.options[3].finnish, rationale: "Väärin." },
+      ],
+    });
+    expect(merged.options[0].finnish).toBe("Antaa hinta-arvio matkasta");
+    expect(merged.options[0].english).toBeUndefined();
+    expect(merged.options[0].breakdown).toBeUndefined();
+    expect(merged.options[1].english).toBe("Wash the car");
+    expect(merged.options[1].rationale).toBe("Uusi perustelu.");
+  });
+
+  it("leaves the sources and the section untouched", () => {
+    const stored = storedQuestion();
+    const merged = mergeQuestionEdit(stored, { learningObjective: "Uusi tavoite" });
+    expect(merged.learningObjective).toBe("Uusi tavoite");
+    expect(merged.topic).toBe(stored.topic);
+    expect(merged.sourceTitle).toBe(stored.sourceTitle);
+    expect(merged.correctOption).toBe("A");
   });
 });
