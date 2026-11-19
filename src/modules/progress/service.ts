@@ -39,30 +39,13 @@ export async function getProgress(userId: string) {
 }
 
 export async function addXP(userId: string, amount: number): Promise<void> {
-  const [existing] = await db
-    .select()
-    .from(progressSummary)
-    .where(eq(progressSummary.userId, userId))
-    .limit(1)
-
-  if (!existing) {
-    await db.insert(progressSummary).values({
-      userId,
-      xp: amount,
-      streak: 0,
-      readingLevel: 1,
-      writingLevel: 1,
-      listeningLevel: 1,
-      speakingLevel: 1,
-      spellingLevel: 1,
-    })
-    return
-  }
-
   await db
-    .update(progressSummary)
-    .set({ xp: sql`${progressSummary.xp} + ${amount}` })
-    .where(eq(progressSummary.userId, userId))
+    .insert(progressSummary)
+    .values({ userId, xp: amount })
+    .onConflictDoUpdate({
+      target: progressSummary.userId,
+      set: { xp: sql`${progressSummary.xp} + ${amount}` },
+    })
 }
 
 export async function recordActivity(userId: string): Promise<void> {
@@ -75,37 +58,21 @@ export async function recordActivity(userId: string): Promise<void> {
     .where(eq(progressSummary.userId, userId))
     .limit(1)
 
-  if (!existing) {
-    await db.insert(progressSummary).values({
-      userId,
-      xp: 0,
-      streak: 1,
-      lastActiveDate: today,
-      readingLevel: 1,
-      writingLevel: 1,
-      listeningLevel: 1,
-      speakingLevel: 1,
-      spellingLevel: 1,
-    })
+  if (existing && existing.lastActiveDate === today) {
     return
   }
 
-  if (existing.lastActiveDate === today) {
-    return
-  }
-
-  let newStreak: number
-
-  if (existing.lastActiveDate === yesterday) {
-    newStreak = existing.streak + 1
-  } else {
-    newStreak = 1
-  }
+  const newStreak = existing
+    ? existing.lastActiveDate === yesterday ? existing.streak + 1 : 1
+    : 1
 
   await db
-    .update(progressSummary)
-    .set({ streak: newStreak, lastActiveDate: today })
-    .where(eq(progressSummary.userId, userId))
+    .insert(progressSummary)
+    .values({ userId, streak: newStreak, lastActiveDate: today })
+    .onConflictDoUpdate({
+      target: progressSummary.userId,
+      set: { streak: newStreak, lastActiveDate: today },
+    })
 }
 
 export async function updateSkillLevel(userId: string, subtest: Subtest): Promise<void> {

@@ -18,9 +18,9 @@ export const listVocabularyQuerySchema = z.object({
   q: z.string().max(200, "Search query too long").optional(),
   sort: z.enum(["word", "created", "nextReview"]).default("created"),
   order: z.enum(["asc", "desc"]).default("desc"),
-  due: z.coerce.boolean().optional(),
+  due: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
   collectionId: z.string().uuid().optional(),
-  unsorted: z.coerce.boolean().optional(),
+  unsorted: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
 })
 
 export const createVocabularyCollectionSchema = z.object({

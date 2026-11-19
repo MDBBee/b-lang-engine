@@ -59,7 +59,7 @@ router.patch("/", requireAuth, async (req: AuthRequest, res: Response) => {
     } else if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
       res.status(400).json({
-        error: zodError.errors?.[0]?.message || "Validation failed",
+        error: zodError.issues?.[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {

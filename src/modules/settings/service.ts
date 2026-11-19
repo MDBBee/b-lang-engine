@@ -39,36 +39,14 @@ export async function updateUserSettings(
     throw new SettingsError("Choose a supported chat model", "UNSUPPORTED_MODEL")
   }
 
-  const existing = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, userId))
-    .limit(1)
+  const [row] = await db
+    .insert(appSettings)
+    .values({ userId, defaultProvider, defaultModel })
+    .onConflictDoUpdate({
+      target: appSettings.userId,
+      set: { defaultProvider, defaultModel, updatedAt: new Date() },
+    })
+    .returning()
 
-  if (existing.length > 0) {
-    // Update existing settings
-    const [updated] = await db
-      .update(appSettings)
-      .set({
-        defaultProvider,
-        defaultModel,
-        updatedAt: new Date(),
-      })
-      .where(eq(appSettings.userId, userId))
-      .returning()
-
-    return updated
-  } else {
-    // Create new settings
-    const [created] = await db
-      .insert(appSettings)
-      .values({
-        userId,
-        defaultProvider,
-        defaultModel,
-      })
-      .returning()
-
-    return created
-  }
+  return row
 }

@@ -7,20 +7,15 @@ import {
   listVocabularyQuerySchema,
   reviewVocabularySchema,
   createVocabularyCollectionSchema,
-  updateVocabularyCollectionSchema,
 } from "./validation.js"
 import {
   createVocabulary,
   getUserVocabulary,
-  getVocabulary,
   updateVocabulary,
   deleteVocabulary,
-  getDueWords,
   reviewVocabulary,
   getUserVocabularyCollections,
   createVocabularyCollection,
-  updateVocabularyCollection,
-  deleteVocabularyCollection,
   VocabularyError,
 } from "./service.js"
 import { addXP, recordActivity } from "../progress/service.js"
@@ -47,7 +42,7 @@ router.post("/collections", requireAuth, async (req: AuthRequest, res: Response)
       res.status(error.status).json({ error: error.message, code: error.code })
     } else if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
-      res.status(400).json({ error: zodError.errors?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+      res.status(400).json({ error: zodError.issues?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
     } else {
       console.error("Create vocabulary collection error:", error)
       res.status(500).json({ error: "Could not create this folder.", code: "INTERNAL_ERROR" })
@@ -55,52 +50,11 @@ router.post("/collections", requireAuth, async (req: AuthRequest, res: Response)
   }
 })
 
-router.put("/collections/:id", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const input = updateVocabularyCollectionSchema.parse(req.body)
-    const collection = await updateVocabularyCollection(req.params.id as string, req.user!.id, input.name)
-    res.json({ collection })
-  } catch (error) {
-    if (error instanceof VocabularyError) {
-      res.status(error.status).json({ error: error.message, code: error.code })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({ error: zodError.errors?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
-    } else {
-      console.error("Rename vocabulary collection error:", error)
-      res.status(500).json({ error: "Could not rename this folder.", code: "INTERNAL_ERROR" })
-    }
-  }
-})
+router.put("/collections/:id", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
 
-router.delete("/collections/:id", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    await deleteVocabularyCollection(req.params.id as string, req.user!.id)
-    res.json({ success: true })
-  } catch (error) {
-    if (error instanceof VocabularyError) {
-      res.status(error.status).json({ error: error.message, code: error.code })
-    } else {
-      console.error("Delete vocabulary collection error:", error)
-      res.status(500).json({ error: "Could not delete this folder.", code: "INTERNAL_ERROR" })
-    }
-  }
-})
+router.delete("/collections/:id", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
 
-// GET /api/vocabulary/due - Get vocabulary due for review
-router.get("/due", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const userId = req.user!.id
-    const entries = await getDueWords(userId)
-    res.json({ vocabulary: entries })
-  } catch (error) {
-    console.error("Get due vocabulary error:", error)
-    res.status(500).json({
-      error: "Internal server error",
-      code: "INTERNAL_ERROR",
-    })
-  }
-})
+router.get("/due", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
 
 // GET /api/vocabulary - Get all user vocabulary with filters
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -113,7 +67,7 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
       res.status(400).json({
-        error: zodError.errors?.[0]?.message || "Validation failed",
+        error: zodError.issues?.[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -137,34 +91,11 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
     if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
       res.status(400).json({
-        error: zodError.errors?.[0]?.message || "Validation failed",
+        error: zodError.issues?.[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
       console.error("Create vocabulary error:", error)
-      res.status(500).json({
-        error: "Internal server error",
-        code: "INTERNAL_ERROR",
-      })
-    }
-  }
-})
-
-// GET /api/vocabulary/:id - Get single vocabulary entry
-router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string
-    const userId = req.user!.id
-    const entry = await getVocabulary(id, userId)
-    res.json({ vocabulary: entry })
-  } catch (error) {
-    if (error instanceof VocabularyError) {
-      res.status(error.status).json({
-        error: error.message,
-        code: error.code,
-      })
-    } else {
-      console.error("Get vocabulary entry error:", error)
       res.status(500).json({
         error: "Internal server error",
         code: "INTERNAL_ERROR",
@@ -190,7 +121,7 @@ router.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
     } else if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
       res.status(400).json({
-        error: zodError.errors?.[0]?.message || "Validation failed",
+        error: zodError.issues?.[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -244,7 +175,7 @@ router.post("/review", requireAuth, async (req: AuthRequest, res: Response) => {
     } else if (error instanceof Error && error.name === "ZodError") {
       const zodError = error as any
       res.status(400).json({
-        error: zodError.errors?.[0]?.message || "Validation failed",
+        error: zodError.issues?.[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {

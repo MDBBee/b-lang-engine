@@ -1,10 +1,10 @@
 import express from 'express';
 import cors from 'cors';
+import { ZodError } from 'zod';
 import { toNodeHandler } from 'better-auth/node';
 import { auth } from './core/auth/auth.js';
 import { env } from './core/config.js';
 import { requestLogger } from './core/logging.js';
-import { requireAuth, AuthRequest } from './core/auth/middleware.js';
 import lectureRoutes from './modules/lectures/routes.js';
 import tutorialRoutes from './modules/tutorials/routes.js';
 import testRoutes from './modules/tests/routes.js';
@@ -14,37 +14,39 @@ import chatbotRoutes from './modules/chatbot/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import taxiExamRoutes from './modules/taxi-exam/routes/index.js';
 import llmModelRoutes from './modules/llm-models/routes.js';
+import historyRoutes from './modules/history/routes.js';
 
 export function createApp() {
   const app = express();
   const authHandler = toNodeHandler(auth);
 
+  if (env.TRUST_PROXY) app.set('trust proxy', 1);
+
   app.use(requestLogger);
 
+  const extraOrigins = env.CORS_EXTRA_ORIGINS
+    ? env.CORS_EXTRA_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
   app.use(
     cors({
-      origin: [env.FRONTEND_URL, 'http://localhost:3002'],
+      origin: [env.FRONTEND_URL, ...extraOrigins],
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
       credentials: true,
     }),
   );
 
   app.all('/api/auth/*splat', (req, res) => {
-    const clientAddress = req.ip ?? req.socket.remoteAddress;
-    if (clientAddress) req.headers['x-forwarded-for'] = clientAddress;
     return authHandler(req, res);
   });
 
-  app.use('/api/taxi-exam/local/finalize', express.json({ limit: '10mb' }));
-  app.use('/api/taxi-exam/bank/questions/save', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/health', (req, res) => {
     res.json({ status: 'ok' });
   });
 
-  app.get('/api/test-auth', requireAuth, (req: AuthRequest, res) => {
-    res.json({ user: req.user });
+  app.get('/api/test-auth', (_req, res) => {
+    res.status(410).json({ error: 'Removed', code: 'GONE' });
   });
 
   app.use('/api/lectures', lectureRoutes);
@@ -56,19 +58,34 @@ export function createApp() {
   app.use('/api/progress', progressRoutes);
   app.use('/api/taxi-exam', taxiExamRoutes);
   app.use('/api/llm-models', llmModelRoutes);
+  app.use('/api/history', historyRoutes);
 
   app.use(
     (
       err: Error,
       req: express.Request,
       res: express.Response,
-      next: express.NextFunction,
+      _next: express.NextFunction,
     ) => {
-      const status =
-        'status' in err ? (err as Error & { status: number }).status : 500;
+      if (res.headersSent) return;
+
+      if (err instanceof ZodError) {
+        res.status(400).json({
+          error: err.issues?.[0]?.message || 'Validation failed',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      const anyErr = err as Error & { status?: number; statusCode?: number; code?: string };
+      const status = anyErr.status ?? anyErr.statusCode ?? 500;
+      const code = anyErr.code ?? 'INTERNAL_ERROR';
+      if (status >= 500) {
+        console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err);
+      }
       res.status(status).json({
         error: err.message || 'Internal Server Error',
-        code: 'INTERNAL_ERROR',
+        code,
       });
     },
   );

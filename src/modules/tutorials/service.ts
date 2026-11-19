@@ -15,7 +15,8 @@ import type { Response } from "express"
 export class TutorialError extends Error {
   constructor(
     message: string,
-    public code: string
+    public code: string,
+    public status: number = 400
   ) {
     super(message)
     this.name = "TutorialError"
@@ -55,7 +56,7 @@ export async function updateTutorialContent(
   content: string
 ) {
   const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND")
+  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
 
   const [existing] = await db
     .select()
@@ -63,7 +64,7 @@ export async function updateTutorialContent(
     .where(eq(tutorials.lectureId, lectureId))
     .limit(1)
 
-  if (!existing) throw new TutorialError("Tutorial not found", "TUTORIAL_NOT_FOUND")
+  if (!existing) throw new TutorialError("Tutorial not found", "TUTORIAL_NOT_FOUND", 404)
 
   const [updated] = await db
     .update(tutorials)
@@ -85,7 +86,7 @@ export async function collectLectureContent(lectureId: string): Promise<{
     .where(eq(lectures.id, lectureId))
     .limit(1)
 
-  if (!lecture) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND")
+  if (!lecture) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
 
   const files = await db
     .select()
@@ -93,7 +94,7 @@ export async function collectLectureContent(lectureId: string): Promise<{
     .where(eq(lectureFiles.lectureId, lectureId))
 
   if (files.length === 0) {
-    throw new TutorialError("No files in lecture", "TUTORIAL_NO_FILES")
+    throw new TutorialError("No files in lecture", "TUTORIAL_NO_FILES", 400)
   }
 
   const incomplete = files.filter((f) => f.extractionStatus !== "completed")
@@ -158,7 +159,7 @@ export async function generateTutorialWithFallback(
   res: Response
 ): Promise<void> {
   const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND")
+  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
 
   const content = await collectLectureContent(lectureId)
   const fullContent = buildTutorialPrompt(content)

@@ -21,6 +21,8 @@ const envSchema = z.object({
   AWS_S3_BUCKET: z.string().optional(),
   AWS_S3_PREFIX: z.string().default("my-private-apps"),
   OPENROUTER_API_KEY: z.string().optional(),
+  CORS_EXTRA_ORIGINS: z.string().optional(),
+  TRUST_PROXY: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 })
 
 export type Env = z.infer<typeof envSchema>

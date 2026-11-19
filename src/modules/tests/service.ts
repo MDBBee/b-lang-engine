@@ -1,7 +1,7 @@
 import { eq, and, desc } from "drizzle-orm"
 import type { Response } from "express"
 import { db } from "../../core/database/index.js"
-import { testSessions, testQuestions, tutorials, lectures } from "../../core/database/schema.js"
+import { testSessions, testQuestions, tutorials } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
@@ -9,6 +9,7 @@ import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
 import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
 import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
+import { verifyLectureOwnership } from "../lectures/service.js"
 
 export class TestError extends Error {
   constructor(
@@ -29,14 +30,9 @@ interface GeneratedQuestion {
   correctAnswer: string
 }
 
-export async function getLectureContent(lectureId: string): Promise<string> {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
-
-  if (!lecture) {
+export async function getLectureContent(userId: string, lectureId: string): Promise<string> {
+  const owns = await verifyLectureOwnership(userId, lectureId)
+  if (!owns) {
     throw new TestError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 
@@ -64,8 +60,7 @@ export async function generateTest(
   level: YKILevel,
   questionCount: number
 ) {
-  // Verify lecture and get content
-  const content = await getLectureContent(lectureId)
+  const content = await getLectureContent(userId, lectureId)
 
   // Build prompt
   const promptBuilder = getPromptBuilder(subtest)
@@ -274,10 +269,12 @@ export async function completeTest(testId: string, userId: string) {
   }
 
   let totalScore = 0
+  let correctCount = 0
 
   for (const question of questions) {
     const score = scoreQuestion(question.questionType, question.correctAnswer, question.userAnswer)
     totalScore += score
+    if (score === 1) correctCount++
 
     await db
       .update(testQuestions)
@@ -295,7 +292,6 @@ export async function completeTest(testId: string, userId: string) {
     .where(eq(testSessions.id, testId))
     .returning()
 
-  const correctCount = questions.filter((q) => q.score === 1).length
   await addXP(userId, 50 + (completed.score! * 10))
   await addXP(userId, correctCount * 10)
   await recordActivity(userId)

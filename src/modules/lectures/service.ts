@@ -5,6 +5,15 @@ import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFile
 import { parsePdf } from "../../core/pdf/parser.js"
 import { recognizeText } from "../../core/ocr/tesseract.js"
 import { describeImage } from "../../core/vision/llm.js"
+
+async function describeImageSafe(buffer: Buffer): Promise<string> {
+  try {
+    return await describeImage(buffer)
+  } catch (error) {
+    console.warn("describeImage failed; using empty caption:", error)
+    return ""
+  }
+}
 import crypto from "node:crypto"
 import sharp from "sharp"
 
@@ -210,7 +219,7 @@ export async function extractFileContent(
     if (/\.(png|jpe?g|webp)$/i.test(title)) {
       const ocrText = await recognizeText(buffer)
       const pngBuffer = await sharp(buffer).png().toBuffer()
-      const visionDescription = await describeImage(pngBuffer)
+      const visionDescription = await describeImageSafe(pngBuffer)
       const extractedText = ocrText.trim() || visionDescription.trim()
 
       await updateExtractedText(fileId, extractedText)
@@ -228,7 +237,7 @@ export async function extractFileContent(
       await uploadBuffer(imageStorageKey, image.imageData, "image/png")
 
       const ocrText = await recognizeText(image.imageData)
-      const visionDescription = await describeImage(image.imageData)
+      const visionDescription = await describeImageSafe(image.imageData)
 
       await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.pageNumber)
     }
