@@ -13,9 +13,50 @@
  * Loaded by `server.ts`, which redirects console output to stderr first.
  */
 import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { TAXI_BANK_TOOLS } from "../core/tools/registry.js";
+
+/**
+ * Where the signed-in session survives restarts, so editing this file or
+ * Ctrl+C'ing `mcp:dev` doesn't force the admin to re-approve.
+ * Override with MCP_SESSION_FILE to use a different path (CI, read-only FS).
+ */
+const SESSION_FILE =
+  process.env.MCP_SESSION_FILE ?? join(homedir(), ".b-lang", "mcp-session.json");
+
+type PersistedSession = { token: string; signedInAs: string; engineUrl: string };
+
+function readPersistedSession(): PersistedSession | null {
+  try {
+    const raw = readFileSync(SESSION_FILE, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PersistedSession>;
+    if (!parsed.token || !parsed.engineUrl) return null;
+    return { token: parsed.token, signedInAs: parsed.signedInAs ?? "an admin", engineUrl: parsed.engineUrl };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSession(session: PersistedSession) {
+  try {
+    mkdirSync(dirname(SESSION_FILE), { recursive: true });
+    writeFileSync(SESSION_FILE, JSON.stringify(session), { mode: 0o600 });
+  } catch (error) {
+    console.error(`[mcp] could not persist session: ${(error as Error).message}`);
+  }
+}
+
+function clearPersistedSession() {
+  try {
+    rmSync(SESSION_FILE, { force: true });
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * Open a URL in the host user's default browser, cross-platform.
@@ -149,6 +190,7 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
   if (response.status === 401) {
     token = null;
     signedInAs = null;
+    clearPersistedSession();
     throw new ToolError("The session expired or was revoked. Call the login tool again.", "NOT_SIGNED_IN");
   }
   if (response.status === 204) return null as T;
@@ -187,6 +229,7 @@ async function pollForToken(deviceCode: string, intervalSeconds: number, expires
       lastLoginError = null;
       const session = await api<{ user?: { email?: string } } | null>("/api/auth/get-session").catch(() => null);
       signedInAs = session?.user?.email ?? "an admin";
+      writePersistedSession({ token, signedInAs, engineUrl: ENGINE_URL });
       console.error(`[mcp] signed in as ${signedInAs}`);
       return;
     }
@@ -246,6 +289,7 @@ server.registerTool("logout", {
   await api("/api/auth/sign-out", { method: "POST", body: {} }).catch(() => undefined);
   token = null;
   signedInAs = null;
+  clearPersistedSession();
   return { status: "signed_out" };
 }));
 
@@ -267,6 +311,25 @@ for (const tool of TAXI_BANK_TOOLS) {
       return tool.extract ? tool.extract(payload, args ?? {}) : payload;
     }),
   );
+}
+
+// Restore a signed-in session from a prior run so edits and restarts don't
+// force the admin to re-approve. The token is only trusted if the engine's
+// get-session agrees it is still valid; otherwise the stale file is cleared.
+const persisted = readPersistedSession();
+if (persisted && persisted.engineUrl === ENGINE_URL) {
+  token = persisted.token;
+  signedInAs = persisted.signedInAs;
+  const alive = await api<{ user?: { email?: string } } | null>("/api/auth/get-session").catch(() => null);
+  if (alive?.user) {
+    signedInAs = alive.user.email ?? signedInAs;
+    console.error(`[mcp] restored session for ${signedInAs}`);
+  } else {
+    token = null;
+    signedInAs = null;
+    clearPersistedSession();
+    console.error("[mcp] stored session was rejected; a fresh sign-in will be requested");
+  }
 }
 
 await server.connect(new StdioServerTransport());

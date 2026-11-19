@@ -3,6 +3,7 @@ import cors from 'cors';
 import { ZodError } from 'zod';
 import { toNodeHandler } from 'better-auth/node';
 import { auth } from './core/auth/auth.js';
+import { DEVICE_PAGE_HTML } from './core/auth/device-page.js';
 import { env } from './core/config.js';
 import { requestLogger } from './core/logging.js';
 import lectureRoutes from './modules/lectures/routes.js';
@@ -43,6 +44,15 @@ export function createApp() {
 
   app.get('/health', (req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  // Engine-hosted device-approval page, so the MCP's device flow needs only
+  // the engine — no view app running. Same-origin to /api/auth/*, so the
+  // Better Auth session cookie travels on the inline fetch calls.
+  app.get('/device', (_req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    res.send(DEVICE_PAGE_HTML);
   });
 
   app.get('/api/test-auth', (_req, res) => {

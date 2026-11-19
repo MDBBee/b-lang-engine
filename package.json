@@ -13,7 +13,7 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/seed.ts",
     "mcp": "tsx src/mcp/server.ts",
-    "mcp:dev": "concurrently -k -n engine,view,inspect -c blue,magenta,green \"pnpm dev\" \"pnpm --dir ../b-lang-view dev\" \"wait-on tcp:3001 tcp:3000 && npx -y @modelcontextprotocol/inspector pnpm mcp\"",
+    "mcp:dev": "concurrently -k -n engine,inspect -c blue,green \"pnpm dev\" \"wait-on tcp:3001 && npx -y @modelcontextprotocol/inspector pnpm mcp\"",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run",
     "test:watch": "vitest"

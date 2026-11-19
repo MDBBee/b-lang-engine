@@ -23,6 +23,8 @@ const envSchema = z.object({
   OPENROUTER_API_KEY: z.string().optional(),
   CORS_EXTRA_ORIGINS: z.string().optional(),
   TRUST_PROXY: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  /** Public URL where admins can reach this engine (for the hosted /device page). */
+  ENGINE_PUBLIC_URL: z.string().optional(),
 })
 
 export type Env = z.infer<typeof envSchema>

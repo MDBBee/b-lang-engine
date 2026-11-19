@@ -30,9 +30,13 @@ const socialProviders = {
     : {}),
 };
 
+const engineOrigin = env.ENGINE_PUBLIC_URL ?? `http://localhost:${env.PORT}`;
+
 export const auth = betterAuth({
   baseURL: env.FRONTEND_URL,
-  trustedOrigins: [env.FRONTEND_URL],
+  // Engine origin is in the trusted list so same-origin fetches from the
+  // hosted /device page pass Better Auth's origin check.
+  trustedOrigins: [env.FRONTEND_URL, engineOrigin],
   database: drizzleAdapter(db, {
     provider: "pg",
   }),
@@ -56,9 +60,11 @@ export const auth = betterAuth({
   },
   plugins: [
     // Lets the MCP server sign in as an admin: it shows a code, the admin approves
-    // it at /app/device in the browser, and the server receives a session token.
+    // it at /device in the browser (served by this engine), and the server receives
+    // a session token. The page is engine-hosted so MCP needs only the engine, not
+    // the view app. ENGINE_PUBLIC_URL overrides the default localhost origin.
     deviceAuthorization({
-      verificationUri: new URL("/app/device", env.FRONTEND_URL).toString(),
+      verificationUri: new URL("/device", engineOrigin).toString(),
       expiresIn: "10m",
       interval: "5s",
       validateClient: (clientId) => clientId === MCP_CLIENT_ID,
