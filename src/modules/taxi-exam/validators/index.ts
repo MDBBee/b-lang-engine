@@ -37,16 +37,25 @@ export const taxiExamSavedOptionSchema = taxiExamOptionSchema.extend({
 
 const sourceTypeSchema = z.enum(["law", "regulation", "supporting_not_law", "official_guidance", "general_knowledge"]);
 
+/**
+ * Nullable with a portable JSON Schema export. `z.string().nullable()` would
+ * emit `"type": ["string","null"]`, which some MCP clients (e.g. OpenAPI 3.0
+ * / Gemini function-declaration dialects) refuse or drop. `z.union([_, z.null()])`
+ * emits `anyOf` branches with a single `type` each — same runtime contract,
+ * portable schema.
+ */
+const nullable = <T extends z.ZodTypeAny>(schema: T) => z.union([schema, z.null()]);
+
 export const taxiExamQuestionSourceReferenceSchema = z.object({
   type: z.enum(["corpus", "official_external", "general_knowledge"]),
-  sourceType: sourceTypeSchema.nullable(),
-  path: z.string().max(300).nullable(),
+  sourceType: nullable(sourceTypeSchema),
+  path: nullable(z.string().max(300)),
   title: z.string().min(1).max(300),
-  url: z.string().nullable(),
+  url: nullable(z.string()),
   /** A short supporting statement: a faithful paraphrase is fine. */
   quote: z.string().min(1).max(300),
-  versionDate: z.string().max(40).nullable(),
-  effectiveFrom: z.string().max(80).nullable(),
+  versionDate: nullable(z.string().max(40)),
+  effectiveFrom: nullable(z.string().max(80)),
 });
 
 export const generatedTaxiExamQuestionSchema = z.object({

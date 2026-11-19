@@ -12,9 +12,30 @@
  *
  * Loaded by `server.ts`, which redirects console output to stderr first.
  */
+import { spawn } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { TAXI_BANK_TOOLS } from "../core/tools/registry.js";
+
+/**
+ * Open a URL in the host user's default browser, cross-platform.
+ * Set MCP_OPEN_BROWSER=false to suppress (useful on headless hosts / CI).
+ * Any failure is swallowed — the text instructions in the error message
+ * remain the reliable fallback.
+ */
+function openInBrowser(url: string): void {
+  if (process.env.MCP_OPEN_BROWSER === "false") return;
+  try {
+    const command =
+      process.platform === "win32" ? "cmd" :
+      process.platform === "darwin" ? "open" :
+      "xdg-open";
+    const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+    spawn(command, args, { detached: true, stdio: "ignore" }).unref();
+  } catch {
+    // ignore — stderr from here would corrupt stdout under some SDK versions
+  }
+}
 
 const ENGINE_URL = process.env.B_LANG_ENGINE_URL ?? "http://localhost:3001";
 /** Must match MCP_CLIENT_ID in core/auth/auth.ts; the engine refuses any other. */
@@ -79,6 +100,9 @@ async function startOrResumeDeviceLogin(): Promise<{ url: string; code: string; 
   pending = { userCode: payload.user_code, url: payload.verification_uri_complete, expiresAt };
   lastLoginError = null;
   void pollForToken(payload.device_code, payload.interval ?? 5, expiresAt);
+  // Convenience: pop the Approve page open so admins don't have to copy-paste.
+  // The text instructions still ship in the error message as the fallback.
+  openInBrowser(pending.url);
   return {
     url: pending.url,
     code: pending.userCode,

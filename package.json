@@ -13,6 +13,7 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/seed.ts",
     "mcp": "tsx src/mcp/server.ts",
+    "mcp:dev": "concurrently -k -n engine,view,inspect -c blue,magenta,green \"pnpm dev\" \"pnpm --dir ../b-lang-view dev\" \"wait-on tcp:3001 tcp:3000 && npx -y @modelcontextprotocol/inspector pnpm mcp\"",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -40,10 +41,12 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
+    "concurrently": "^10.0.7",
     "drizzle-kit": "^0.31.7",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "wait-on": "^9.5.1"
   },
   "onlyBuiltDependencies": [
     "esbuild",
