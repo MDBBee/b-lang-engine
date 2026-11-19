@@ -1,6 +1,5 @@
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
-import { env } from "../config.js";
 import { logDevelopmentEvent } from "../logging.js";
 import { LLMError } from "./client.js";
 
@@ -21,13 +20,15 @@ export class LLMClientFactory {
   }
 
   /**
-   * Get or create a cached client for a specific model
+   * Get or create a cached client for one API key (from `catalogue.apiKeyFor`).
+   * Cached by key, not model: a client is model-agnostic, and keying by model would
+   * keep using an old key after an admin changes the model's `apiKeyEnv`.
    */
-  getClient(model: string): OpenAI {
-    if (!this.clients.has(model)) {
-      this.clients.set(model, this.createClient());
+  getClient(apiKey: string): OpenAI {
+    if (!this.clients.has(apiKey)) {
+      this.clients.set(apiKey, this.createClient(apiKey));
     }
-    return this.clients.get(model)!;
+    return this.clients.get(apiKey)!;
   }
 
   /**
@@ -165,13 +166,13 @@ export class LLMClientFactory {
     });
   }
 
-  private createClient(): OpenAI {
-    if (!env.OPENROUTER_API_KEY) {
+  private createClient(apiKey: string): OpenAI {
+    if (!apiKey) {
       throw new LLMError("OPENROUTER_API_KEY not configured", "LLM_NOT_CONFIGURED");
     }
 
     return new OpenAI({
-      apiKey: env.OPENROUTER_API_KEY,
+      apiKey,
       baseURL: "https://openrouter.ai/api/v1",
     });
   }

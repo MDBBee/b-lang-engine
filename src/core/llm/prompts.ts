@@ -194,6 +194,8 @@ export interface ChatbotContext {
   extractedText?: string
   question?: string
   vocabulary?: string[]
+  /** Page-agnostic attachments the student picked, e.g. specific bank questions. */
+  items?: { label: string; body: string }[]
 }
 
 export function buildChatbotSystemPrompt(context?: ChatbotContext): string {
@@ -238,6 +240,13 @@ Response style:
       "Relevant vocabulary words:",
       context.vocabulary.slice(0, 50).join(", "),
     )
+  }
+
+  if (context.items && context.items.length > 0) {
+    parts.push("Attached items the student wants help with:", "")
+    for (const item of context.items) {
+      parts.push(`[${item.label}]`, item.body, "")
+    }
   }
 
   return parts.join("\n")

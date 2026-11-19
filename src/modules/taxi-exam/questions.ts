@@ -11,14 +11,17 @@ export const MAX_ALL_SECTION_QUESTIONS = 12;
 export type TaxiExamSectionId = (typeof TAXI_EXAM_SECTIONS)[number]["id"];
 export type TaxiExamDifficulty = "normal" | "hard";
 export type TaxiExamProvider = "openrouter" | "ollama" | "question_bank";
-export type TaxiExamSetStatus = "draft" | "ready";
+export type TaxiExamSetStatus = "ready";
 export type TaxiExamAttemptStatus = "in_progress" | "completed";
 
 export type TaxiExamOption = {
   id: "A" | "B" | "C" | "D";
   finnish: string;
   english?: string;
+  /** Finnish, generated with the question and reviewed by an admin. */
   rationale?: string;
+  /** English, from the on-demand help; kept apart from the Finnish `rationale`. */
+  englishRationale?: string;
   breakdown?: TaxiExamQuestionHelp["questionBreakdown"];
 };
 
@@ -49,6 +52,8 @@ export type TaxiExamQuestion = {
   sourceUrl: string | null;
   sources?: TaxiExamQuestionSource[];
   needsReview?: boolean;
+  /** Set when the save-time paraphrase guard flagged this as a possible repeat. */
+  similarTo?: { questionId: string; similarity: number };
 };
 
 export type TaxiExamQuestionHelp = {

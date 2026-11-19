@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { z } from "zod";
 import { zodResponseFormat } from "openai/helpers/zod";
 import { LLMClientFactory } from "../../../core/llm/factory.js";
+import { apiKeyFor } from "../../../core/llm/catalogue.js";
 import { logDevelopmentEvent } from "../../../core/logging.js";
 import { TaxiExamSourceEvidenceError } from "../errors.js";
 import type { TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
@@ -46,7 +47,7 @@ export class BatchGeneratorService {
   ): Promise<TaxiExamQuestion> {
     const section = TAXI_EXAM_SECTIONS.find((item) => item.id === sectionId)!;
     const sources = await this.knowledgeBase.getSources(sectionId, input.customPrompt, 1000);
-    const client = this.factory.getClient(input.model);
+    const client = this.factory.getClient(await apiKeyFor(input.model));
     return this.generateOne(
       client,
       input,

@@ -45,9 +45,9 @@ export class LocalGenerationService {
           sectionId: batch.sectionId,
           sectionTitle: TAXI_EXAM_SECTIONS.find((section) => section.id === batch.sectionId)!.title,
           passages: passagesBySection.get(batch.sectionId) ?? [],
-          avoid: existing
-            .filter((question) => question.topic === batch.sectionId && question.difficulty === input.difficulty)
-            .map((question) => question.finnish),
+          // Whole-bank scope: avoid repeating any recent question, not just this section
+          // and difficulty. The 300-row cap stays upstream in getRecentTaxiQuestions.
+          avoid: existing.map((question) => question.finnish),
           objectives: batch.objectives,
         }),
       })),

@@ -1,10 +1,13 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
-import { emailOTP } from "better-auth/plugins";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
 import { db } from "../database/index.js";
 import { sendEmail } from "../email/resend.js";
 import { env } from "../config.js";
+
+/** The only client allowed to start a device login. */
+export const MCP_CLIENT_ID = "b-lang-mcp";
 
 const socialProviders = {
   ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -52,6 +55,17 @@ export const auth = betterAuth({
     autoSignInAfterVerification: true,
   },
   plugins: [
+    // Lets the MCP server sign in as an admin: it shows a code, the admin approves
+    // it at /app/device in the browser, and the server receives a session token.
+    deviceAuthorization({
+      verificationUri: new URL("/app/device", env.FRONTEND_URL).toString(),
+      expiresIn: "10m",
+      interval: "5s",
+      validateClient: (clientId) => clientId === MCP_CLIENT_ID,
+    }),
+    // Accepts that session token as `Authorization: Bearer`. A deliberate,
+    // admin-approved exception to the cookie-only rule (see taxi-bank-plan.md).
+    bearer(),
     emailOTP({
       overrideDefaultEmailVerification: true,
       otpLength: 6,
@@ -72,10 +86,21 @@ export const auth = betterAuth({
     customRules: {
       "/email-otp/send-verification-otp": { window: 60, max: 3 },
       "/email-otp/verify-email": { window: 60, max: 10 },
+      "/device/code": { window: 60, max: 5 },
+      "/device/approve": { window: 60, max: 10 },
     },
   },
   hooks: {
     before: createAuthMiddleware(async (context) => {
+      // Only an admin may approve a device: the token it yields reaches bank data.
+      if (context.path === "/device/approve") {
+        const session = await getSessionFromCtx(context);
+        if ((session?.user as { role?: string } | undefined)?.role !== "admin") {
+          throw new APIError("FORBIDDEN", { message: "Only an admin can approve an agent sign-in." });
+        }
+        return;
+      }
+
       if (
         context.path === "/email-otp/verify-email" ||
         (context.path === "/email-otp/send-verification-otp" &&

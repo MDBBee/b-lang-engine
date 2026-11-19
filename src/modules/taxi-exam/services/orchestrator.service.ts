@@ -4,12 +4,13 @@ import { BatchGeneratorService, correctionForGenerationError } from "./batch-gen
 import { normalizeStem } from "./question-shaper.service.js";
 import { markUnfinishedAsSkipped, progressCounts, type TaxiExamProgressStage, type TaxiExamTaskStatus } from "./progress.service.js";
 import { DuplicateDetectorService, type ExistingTaxiExamQuestion } from "./duplicate-detector.service.js";
+import { AttemptService } from "./attempt.service.js";
 import type { GenerateTaxiExamInput } from "../validators/index.js";
-import type { TaxiExamDifficulty, TaxiExamDuplicateWarning, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
+import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
 import { TAXI_EXAM_SECTIONS } from "../questions.js";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { TaxiExamGenerationError } from "../errors.js";
 import { LLMError } from "../../../core/llm/client.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
@@ -18,32 +19,7 @@ import { env } from "../../../core/config.js";
 export class GenerationOrchestratorService {
   private batchGenerator = new BatchGeneratorService();
   private duplicateDetector = new DuplicateDetectorService();
-
-  /**
-   * Create the draft set a generation run writes into. The draft keeps a long run
-   * recoverable when the browser disconnects, and holds the questions for review.
-   */
-  private async createDraftSet(userId: string, input: GenerateTaxiExamInput, totalQuestions: number, sourceSetId?: string) {
-    const scope = input.sectionId === "all"
-      ? "all sections"
-      : TAXI_EXAM_SECTIONS.find((section) => section.id === input.sectionId)?.title ?? input.sectionId;
-    const [draft] = await db.insert(taxiExamSets).values({
-      userId,
-      title: `Taxi draft · ${scope} · ${totalQuestions} questions`,
-      difficulty: input.difficulty,
-      provider: input.provider,
-      model: input.model,
-      questionCount: 0,
-      customPrompt: input.customPrompt,
-      status: "draft",
-      sourceSetId: sourceSetId ?? null,
-      questions: [],
-      duplicateWarnings: [],
-      semanticDuplicateCheck: false,
-      generationStatus: "generating",
-    }).returning();
-    return { id: draft.id, scope };
-  }
+  private attempts = new AttemptService();
 
   /**
    * Generate questions in parallel and stream validated questions to the preview client.
@@ -121,8 +97,8 @@ export class GenerationOrchestratorService {
         failures.push({ sectionTitle, message });
       }
     };
-    let draft: { id: string; scope: string } | null = null;
-    let draftWrites: Promise<unknown> = Promise.resolve();
+    /** Questions the bank refused as repeats, reported with the final event. */
+    const skipped: { questionId: string; reason: string }[] = [];
 
     /** One progress shape for every event, so the counters always add up. */
     const progressPayload = (stage: TaxiExamProgressStage) => ({
@@ -177,19 +153,7 @@ export class GenerationOrchestratorService {
         state: "pending",
       }));
 
-      // The draft set keeps the run recoverable: questions are stored as they validate,
-      // so a browser disconnect no longer discards a completed generation.
-      const createdDraft = await this.createDraftSet(userId, input, totalQuestions, sourceSetId);
-      draft = createdDraft;
-      const persistDraftQuestions = (questions: TaxiExamQuestion[]) => {
-        draftWrites = draftWrites.then(() => db.update(taxiExamSets)
-          .set({ questions, questionCount: questions.length })
-          .where(eq(taxiExamSets.id, createdDraft.id)));
-        return draftWrites;
-      };
-
       sendEvent("start", {
-        draftId: createdDraft.id,
         sectionCount: activeSections.length,
         ...progressPayload("generating"),
       });
@@ -211,15 +175,18 @@ export class GenerationOrchestratorService {
             // Stems this task already produced and the engine rejected. They stay in the
             // avoid list so the retry asks for something else instead of the same question.
             const rejectedStems: string[] = [];
-            const categoryAvoid = () => [
-              ...rejectedStems,
-              ...generatedQuestions
+            // Same-section questions are the likeliest repeats, so they come first and are
+            // not crowded out of the 120-stem cap by the rest of the (now whole-bank) list.
+            // The exact-duplicate check still uses the full lists, not this capped avoid.
+            const categoryAvoid = () => {
+              const sameSection = [...generatedQuestions, ...existingQuestions]
                 .filter((question) => question.topic === task.section.id)
-                .map((question) => question.finnish),
-              ...existingQuestions
-                .filter((question) => question.topic === task.section.id && question.difficulty === input.difficulty)
-                .map((question) => question.finnish),
-            ].slice(0, 120);
+                .map((question) => question.finnish);
+              const otherSections = [...generatedQuestions, ...existingQuestions]
+                .filter((question) => question.topic !== task.section.id)
+                .map((question) => question.finnish);
+              return [...rejectedStems, ...sameSection, ...otherSections].slice(0, 120);
+            };
 
             // Flaky models fail in recoverable ways (truncated output, wrong question
             // count, an unnecessary source gap). The task is retried with a correction
@@ -285,7 +252,15 @@ export class GenerationOrchestratorService {
             const question = batch[0];
             generatedQuestions.push(question);
             taskStates[taskIndex].state = "succeeded";
-            await persistDraftQuestions([...generatedQuestions]);
+
+            // Saved as it validates: the run needs no review step, and a browser
+            // disconnect leaves every question already in the bank.
+            const saved = await this.attempts.saveGeneratedQuestionsToBank(
+              userId,
+              input.difficulty,
+              [question],
+            );
+            skipped.push(...saved.skipped);
 
             sendEvent("question", { question, ...progressPayload("generating") });
           } catch (error) {
@@ -336,20 +311,15 @@ export class GenerationOrchestratorService {
       // A cancelled or partly skipped run is partial, never "complete".
       const finalCounts = progressCounts(taskStates);
       const generationStatus = finalCounts.failed || finalCounts.skipped || cancelled ? "partial" : "complete";
-      await this.finalizeDraft(
-        draft,
-        generatedQuestions,
-        duplicateWarnings,
-        semanticChecked,
-        draftWrites,
-        generationStatus,
-      );
 
-      logLine(`[taxi-exam] stream.completed ${JSON.stringify({ clientRequestId, draftId: draft?.id, ...finalCounts, totalQuestions, cancelled })}`);
+      logLine(`[taxi-exam] stream.completed ${JSON.stringify({ clientRequestId, ...finalCounts, totalQuestions, cancelled, skipped: skipped.length })}`);
 
       sendEvent("complete", {
         ...progressPayload("finalizing"),
         questionCount: generatedQuestions.length,
+        savedCount: generatedQuestions.length - skipped.length,
+        skippedCount: skipped.length,
+        skipped,
         totalRequested: totalQuestions,
         generationStatus,
         cancelled,
@@ -369,7 +339,6 @@ export class GenerationOrchestratorService {
         error: error instanceof Error ? error.message : String(error),
       });
       logLine(`[taxi-exam] stream.failed ${JSON.stringify({ clientRequestId, error: error instanceof Error ? error.message : String(error) })}`);
-      await this.finalizeDraft(draft, generatedQuestions, [], false, draftWrites, cancelled ? "partial" : "failed");
       sendEvent("error", {
         error: error instanceof Error ? error.message : "Generation failed",
         code: error instanceof TaxiExamGenerationError ? "GENERATION_FAILED" : "INTERNAL_ERROR",
@@ -377,31 +346,6 @@ export class GenerationOrchestratorService {
       });
       res.end();
     }
-  }
-
-  /**
-   * Close a generation draft: store the questions, the duplicate warnings and the
-   * final status so the run can be reviewed later even if the client disconnected.
-   */
-  private async finalizeDraft(
-    draft: { id: string; scope: string } | null,
-    questions: TaxiExamQuestion[],
-    duplicateWarnings: TaxiExamDuplicateWarning[],
-    semanticDuplicateCheck: boolean,
-    pendingWrites: Promise<unknown>,
-    generationStatus?: "complete" | "partial" | "failed",
-  ) {
-    if (!draft) return;
-    await pendingWrites.catch(() => undefined);
-    const status = generationStatus ?? (questions.length ? "complete" : "failed");
-    await db.update(taxiExamSets).set({
-      title: `Taxi draft · ${draft.scope} · ${questions.length} questions`,
-      questions,
-      questionCount: questions.length,
-      duplicateWarnings,
-      semanticDuplicateCheck,
-      generationStatus: status,
-    }).where(eq(taxiExamSets.id, draft.id));
   }
 
   /**
@@ -424,13 +368,11 @@ export class GenerationOrchestratorService {
           .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.difficulty, difficulty)))
           .orderBy(desc(taxiExamSets.createdAt))
           .limit(20),
+        // Whole-bank scope: the save guard refuses a repeat anywhere, so the check here
+        // must see every published question, not just this section and difficulty.
         db.select({ question: taxiExamQuestionBank.question, difficulty: taxiExamQuestionBank.difficulty })
           .from(taxiExamQuestionBank)
-          .where(and(
-            eq(taxiExamQuestionBank.status, "published"),
-            eq(taxiExamQuestionBank.difficulty, difficulty),
-            inArray(taxiExamQuestionBank.sectionId, sectionIds),
-          ))
+          .where(eq(taxiExamQuestionBank.status, "published"))
           .orderBy(desc(taxiExamQuestionBank.acceptedAt)),
       ]);
       

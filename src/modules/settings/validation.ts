@@ -1,15 +1,14 @@
 import { z } from "zod"
-import { LLM_MODELS } from "../../core/llm/models.js"
 
-const chatbotModelSchema = z.string().refine(
-  (model) => LLM_MODELS.some((option) => option.value === model),
-  "Choose a supported chat model",
-)
-
+/**
+ * Shape only. Whether a cloud model exists and is enabled for chat is policy, and
+ * policy needs the catalogue table, which a synchronous zod refine cannot query —
+ * `updateUserSettings` checks it instead. Ollama model names stay the user's own.
+ */
 export const updateSettingsSchema = z.discriminatedUnion("defaultProvider", [
   z.object({
     defaultProvider: z.literal("openrouter"),
-    defaultModel: chatbotModelSchema,
+    defaultModel: z.string().trim().min(1).max(200),
   }),
   z.object({
     defaultProvider: z.literal("ollama"),

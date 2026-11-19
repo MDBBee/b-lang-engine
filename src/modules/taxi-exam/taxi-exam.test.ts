@@ -9,6 +9,8 @@ import {
 } from "./services/knowledge-base.service.js";
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "./questions.js";
 import { mergeQuestionEdit } from "./services/bank.service.js";
+import { stemKey } from "./services/question-uniqueness.service.js";
+import { questionTail, tailKey } from "./services/question-tail.service.js";
 
 const kb = new TaxiExamKnowledgeBaseService();
 
@@ -229,14 +231,65 @@ describe("bank question edits", () => {
     };
   }
 
-  it("drops the English help when the Finnish stem is reworded", () => {
-    const merged = mergeQuestionEdit(storedQuestion(), { finnish: "Mitä kuljettajan on kerrottava ennen matkaa?" });
-    expect(merged.finnish).toBe("Mitä kuljettajan on kerrottava ennen matkaa?");
+  function expectHelpDropped(merged: TaxiExamQuestion) {
     expect(merged.english).toBeUndefined();
     expect(merged.questionBreakdown).toBeUndefined();
+    for (const option of merged.options) {
+      expect(option.english).toBeUndefined();
+      expect(option.englishRationale).toBeUndefined();
+      expect(option.breakdown).toBeUndefined();
+    }
+  }
+
+  it("drops all English help when the Finnish stem is reworded", () => {
+    const merged = mergeQuestionEdit(storedQuestion(), { finnish: "Mitä kuljettajan on kerrottava ennen matkaa?" });
+    expect(merged.finnish).toBe("Mitä kuljettajan on kerrottava ennen matkaa?");
+    expectHelpDropped(merged);
   });
 
-  it("keeps the English help when the stem is submitted unchanged", () => {
+  it("drops all English help when an option's text changes", () => {
+    const stored = storedQuestion();
+    const merged = mergeQuestionEdit(stored, {
+      options: [
+        { id: "A", finnish: "Antaa hinta-arvio matkasta", rationale: "Oikein." },
+        { id: "B", finnish: stored.options[1].finnish, rationale: "Väärin." },
+        { id: "C", finnish: stored.options[2].finnish, rationale: "Väärin." },
+        { id: "D", finnish: stored.options[3].finnish, rationale: "Väärin." },
+      ],
+    });
+    expect(merged.options[0].finnish).toBe("Antaa hinta-arvio matkasta");
+    expectHelpDropped(merged);
+  });
+
+  it("drops all English help when the correct option changes", () => {
+    const merged = mergeQuestionEdit(storedQuestion(), { correctOption: "B" });
+    expect(merged.correctOption).toBe("B");
+    expectHelpDropped(merged);
+  });
+
+  it("drops all English help when the learning objective changes", () => {
+    const merged = mergeQuestionEdit(storedQuestion(), { learningObjective: "Uusi tavoite" });
+    expect(merged.learningObjective).toBe("Uusi tavoite");
+    expectHelpDropped(merged);
+  });
+
+  it("keeps the English help when only a Finnish rationale changes", () => {
+    const stored = storedQuestion();
+    const merged = mergeQuestionEdit(stored, {
+      options: [
+        { id: "A", finnish: stored.options[0].finnish, rationale: "Uusi perustelu." },
+        { id: "B", finnish: stored.options[1].finnish, rationale: "Väärin." },
+        { id: "C", finnish: stored.options[2].finnish, rationale: "Väärin." },
+        { id: "D", finnish: stored.options[3].finnish, rationale: "Väärin." },
+      ],
+    });
+    expect(merged.options[0].rationale).toBe("Uusi perustelu.");
+    expect(merged.english).toBe(stored.english);
+    expect(merged.questionBreakdown).toHaveLength(2);
+    expect(merged.options[1].english).toBe("Wash the car");
+  });
+
+  it("keeps the English help on a no-op edit", () => {
     const stored = storedQuestion();
     const merged = mergeQuestionEdit(stored, { finnish: stored.finnish, needsReview: true });
     expect(merged.english).toBe(stored.english);
@@ -244,29 +297,61 @@ describe("bank question edits", () => {
     expect(merged.needsReview).toBe(true);
   });
 
-  it("drops help only for the options whose text changed", () => {
-    const stored = storedQuestion();
-    const merged = mergeQuestionEdit(stored, {
-      options: [
-        { id: "A", finnish: "Antaa hinta-arvio matkasta", rationale: "Oikein." },
-        { id: "B", finnish: stored.options[1].finnish, rationale: "Uusi perustelu." },
-        { id: "C", finnish: stored.options[2].finnish, rationale: "Väärin." },
-        { id: "D", finnish: stored.options[3].finnish, rationale: "Väärin." },
-      ],
-    });
-    expect(merged.options[0].finnish).toBe("Antaa hinta-arvio matkasta");
-    expect(merged.options[0].english).toBeUndefined();
-    expect(merged.options[0].breakdown).toBeUndefined();
-    expect(merged.options[1].english).toBe("Wash the car");
-    expect(merged.options[1].rationale).toBe("Uusi perustelu.");
-  });
-
   it("leaves the sources and the section untouched", () => {
     const stored = storedQuestion();
     const merged = mergeQuestionEdit(stored, { learningObjective: "Uusi tavoite" });
-    expect(merged.learningObjective).toBe("Uusi tavoite");
     expect(merged.topic).toBe(stored.topic);
     expect(merged.sourceTitle).toBe(stored.sourceTitle);
     expect(merged.correctOption).toBe("A");
+  });
+});
+
+describe("questionTail", () => {
+  const tenWords = "yksi kaksi kolme neljä viisi kuusi seitsemän kahdeksan yhdeksän kymmenen";
+
+  it("ignores case and spacing", () => {
+    expect(questionTail("Mitä Kuljettajan  on   tehtävä")).toBe(questionTail("mitä kuljettajan on tehtävä"));
+  });
+
+  it("keeps only the last ten words, so a different opening is still a repeat", () => {
+    expect(questionTail(`Mikä seuraavista on oikein ${tenWords}`)).toBe(questionTail(`Kerro minulle ${tenWords}`));
+  });
+
+  it("separates stems that differ inside the last ten words", () => {
+    expect(questionTail(`johdanto ${tenWords}`)).not.toBe(questionTail(`johdanto ${tenWords} yksitoista`));
+  });
+
+  it("keeps diacritics, so ä and a stay different words", () => {
+    expect(questionTail("säde")).not.toBe(questionTail("sade"));
+  });
+
+  it("scopes the key by section and difficulty, so difficulties never collide", () => {
+    const tail = questionTail(tenWords);
+    expect(tailKey("safety", "hard", tail)).not.toBe(tailKey("safety", "normal", tail));
+    expect(tailKey("safety", "normal", tail)).not.toBe(tailKey("customer-service", "normal", tail));
+    expect(tailKey("safety", "normal", tail)).toBe(tailKey("safety", "normal", tail));
+  });
+});
+
+describe("stemKey", () => {
+  it("ignores case, spacing and punctuation", () => {
+    expect(stemKey("Mitä kuljettajan on tehtävä?")).toBe(stemKey("mitä   kuljettajan on tehtävä"));
+    expect(stemKey("Onko tämä oikein!!!")).toBe(stemKey("onko tämä oikein"));
+  });
+
+  it("keeps diacritics, so ä and a stay different words", () => {
+    expect(stemKey("säde")).not.toBe(stemKey("sade"));
+  });
+
+  it("collapses in-batch repeats that differ only by punctuation or case", () => {
+    const seen = new Set<string>();
+    const batch = ["Mitä kuljettajan on tehtävä?", "mitä kuljettajan on tehtävä!"];
+    const batchDuplicates = batch.filter((finnish) => {
+      const key = stemKey(finnish);
+      if (seen.has(key)) return true;
+      seen.add(key);
+      return false;
+    });
+    expect(batchDuplicates).toEqual(["mitä kuljettajan on tehtävä!"]);
   });
 });

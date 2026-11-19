@@ -1,4 +1,4 @@
-import { MAX_ALL_SECTION_QUESTIONS, TAXI_EXAM_SECTIONS, type TaxiExamQuestion, type TaxiExamSectionId } from "../questions.js";
+import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion, type TaxiExamSectionId } from "../questions.js";
 
 export type TaxiExamGenerationSelection = "all" | TaxiExamSectionId;
 export type TaxiExamSectionCounts = Record<TaxiExamSectionId, number>;
@@ -63,16 +63,4 @@ export function resolveSectionCounts(
     section.id,
     counts[index],
   ])) as TaxiExamSectionCounts;
-}
-
-export function getGenerationSettingsFromBlueprint(blueprint: TaxiExamQuestion[]) {
-  const counts = allocateSectionCounts(0, "all", blueprint);
-  const activeSections = TAXI_EXAM_SECTIONS.filter((section) => counts[section.id] > 0);
-  const selection: TaxiExamGenerationSelection = activeSections.length === 1 ? activeSections[0].id : "all";
-  const largestSectionCount = Math.max(1, ...Object.values(counts));
-
-  return {
-    sectionId: selection,
-    questionCount: selection === "all" ? Math.min(largestSectionCount, MAX_ALL_SECTION_QUESTIONS) : largestSectionCount,
-  };
 }

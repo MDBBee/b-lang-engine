@@ -8,7 +8,8 @@ import {
 } from "../../core/database/schema.js"
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
-import { getModelList, isRateLimitError, type AllowedModel } from "../../core/llm/models.js"
+import { isRateLimitError } from "../../core/llm/models.js"
+import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
 import type { Response } from "express"
 
 export class TutorialError extends Error {
@@ -170,8 +171,7 @@ export async function generateTutorialWithFallback(
     )
   }
 
-  const models = getModelList("tutorial")
-  const client = createLLMClient()
+  const models = await getModelList("tutorial")
 
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
@@ -187,6 +187,7 @@ export async function generateTutorialWithFallback(
         `event: progress\ndata: ${JSON.stringify({ stage: "generating", model })}\n\n`
       )
 
+      const client = createLLMClient(await apiKeyFor(model))
       const result = await streamTutorialGeneration(client, model, fullContent, res)
 
       const [existing] = await db
@@ -270,7 +271,7 @@ export async function generateTutorialWithFallback(
 
 async function streamTutorialGeneration(
   client: ReturnType<typeof createLLMClient>,
-  model: AllowedModel,
+  model: string,
   userContent: string,
   res: Response
 ): Promise<{ fullContent: string }> {

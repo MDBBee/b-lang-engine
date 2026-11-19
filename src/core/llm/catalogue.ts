@@ -1,0 +1,158 @@
+/**
+ * DB-backed LLM catalogue: the model list an admin maintains at runtime.
+ *
+ * This file is deliberately separate from `models.ts`, which must stay free of any
+ * database import. `modules/taxi-exam/validators` imports `models.ts`, and the MCP
+ * server imports those validators while running with no DATABASE_URL — pulling `db`
+ * into that chain would make `core/config.ts` throw at import time and the MCP
+ * server would not start.
+ *
+ * Where a model may be used is **derived from its capabilities**, never typed in:
+ * each task has a requirement (see TASK_REQUIREMENTS), and an admin can only opt a
+ * capable model *out* of a task via `disabledFor`.
+ *
+ * Queries sort by `sortOrder` then `value`: the seeded rows share one `createdAt`,
+ * so ordering by that would tie and return rows arbitrarily.
+ */
+import { asc, eq } from "drizzle-orm"
+import { db } from "../database/index.js"
+import { llmModels } from "../database/schema.js"
+import { LLMError } from "./client.js"
+import { API_KEY_ENV_PATTERN, LLM_TASKS, type LlmTask } from "./models.js"
+
+export type LlmModel = typeof llmModels.$inferSelect
+export type { LlmTask }
+export type ProbeVerdict = "pass" | "fail" | "inconclusive"
+
+/**
+ * Whether a capability counts. A probe "pass" proves it and a "fail" disproves it.
+ * Until a probe has run — or when it was "inconclusive" — the provider's declared
+ * claim is trusted, so an unverified model keeps working where its claim fits.
+ */
+function capable(declared: boolean, probed: string | null): boolean {
+  if (probed === "pass") return true
+  if (probed === "fail") return false
+  return declared
+}
+
+/** Streaming has no declared column: assumed until a probe disproves it. */
+function streams(model: LlmModel): boolean {
+  return model.probedStreaming !== "fail"
+}
+
+/** What each task needs from a model. */
+const TASK_REQUIREMENTS: Record<LlmTask, (model: LlmModel) => boolean> = {
+  tutorial: streams,
+  evaluation: streams,
+  chatbot: streams,
+  // Generation sends a json_schema response_format; a model that failed the measured
+  // baseline is excluded however capable its parameters look (openrouter/free: 2/10).
+  "taxi-exam": (model) =>
+    capable(model.declaredStructuredOutputs, model.probedStructuredOutputs) &&
+    model.taxiExamBaseline !== "failed",
+  vision: (model) => capable(model.declaredVision, model.probedVision),
+}
+
+/** Tasks the model is able to do, before the admin's opt-outs. */
+export function capableTasks(model: LlmModel): LlmTask[] {
+  return LLM_TASKS.filter((task) => TASK_REQUIREMENTS[task](model))
+}
+
+function isEligible(model: LlmModel, task: LlmTask): boolean {
+  return TASK_REQUIREMENTS[task](model) && !model.disabledFor.includes(task)
+}
+
+/**
+ * Free models are tried first so a fallback chain spends nothing it need not.
+ * Uses the declared pricing when known, else the `:free` naming rule.
+ */
+function isFreeModel(model: LlmModel): boolean {
+  if (model.pricingIn !== null && model.pricingOut !== null) {
+    return Number(model.pricingIn) === 0 && Number(model.pricingOut) === 0
+  }
+  return model.value.includes(":free") || model.value === "openrouter/free"
+}
+
+/**
+ * Tasks whose fallback chain puts free models first.
+ *
+ * Inherited exactly from the old hardcoded lists, which were not uniform:
+ * tutorials and evaluation were free-first, while chat and taxi-exam kept
+ * declaration order, so the paid `openai/gpt-4o-mini` led both. Preserved so the
+ * refactor changed no behaviour; change it deliberately, or via `sortOrder`.
+ */
+const FREE_FIRST_TASKS: LlmTask[] = ["tutorial", "evaluation"]
+
+/** Every model in the catalogue, in fallback-chain order. */
+export async function listModels(): Promise<LlmModel[]> {
+  return db.select().from(llmModels).orderBy(asc(llmModels.sortOrder), asc(llmModels.value))
+}
+
+/** The models able to do one task and not opted out of it, in fallback-chain order. */
+export async function getModelsForTask(task: LlmTask): Promise<LlmModel[]> {
+  const rows = (await listModels()).filter((model) => isEligible(model, task))
+  if (!FREE_FIRST_TASKS.includes(task)) return rows
+  return [...rows.filter(isFreeModel), ...rows.filter((row) => !isFreeModel(row))]
+}
+
+/** Model ids for one task. A query, not a constant: callers must await it. */
+export async function getModelList(task: LlmTask): Promise<string[]> {
+  return (await getModelsForTask(task)).map((model) => model.value)
+}
+
+/**
+ * Chat models that can actually drive a tool loop.
+ *
+ * The tool-calling probe must have **passed**, not merely been declared: increment 2
+ * caught a model that advertises `tools` and then answers in prose, which would make
+ * the loop silently do nothing. So this is the one capability where a declaration is
+ * not good enough.
+ */
+export async function getToolCallingChatModels(): Promise<string[]> {
+  const rows = await getModelsForTask("chatbot")
+  return rows.filter((model) => model.probedToolCalling === "pass").map((model) => model.value)
+}
+
+export async function findModel(value: string): Promise<LlmModel | null> {
+  const [row] = await db.select().from(llmModels).where(eq(llmModels.value, value)).limit(1)
+  return row ?? null
+}
+
+/** True when the model exists, is capable of the task, and is not opted out of it. */
+export async function isModelEnabledFor(value: string, task: LlmTask): Promise<boolean> {
+  const model = await findModel(value)
+  return model !== null && isEligible(model, task)
+}
+
+/**
+ * Why a model cannot be used for taxi-exam generation, or null if it can.
+ * Policy lives here rather than in a zod refine, because only a query knows it.
+ */
+export async function taxiExamModelRejection(value: string): Promise<string | null> {
+  const allowed = await getModelsForTask("taxi-exam")
+  if (allowed.some((model) => model.value === value)) return null
+
+  const names = allowed.map((model) => model.value).join(", ")
+  const known = await findModel(value)
+  if (known?.taxiExamBaseline === "failed") {
+    return `${known.label} failed the taxi-exam generation baseline and is not offered. Pick one of: ${names}.`
+  }
+  if (known) {
+    return `${known.label} is not available for taxi-exam generation, which needs JSON-schema output. Pick one of: ${names}.`
+  }
+  return `"${value}" is not an allowed taxi-exam model. Pick one of: ${names}.`
+}
+
+/**
+ * The API key to call this model with: the value of its `apiKeyEnv` variable.
+ * Models outside the catalogue (e.g. a fallback id) use OPENROUTER_API_KEY.
+ * A missing key throws instead of silently falling back to another account's key.
+ */
+export async function apiKeyFor(value: string): Promise<string> {
+  const name = (await findModel(value))?.apiKeyEnv ?? "OPENROUTER_API_KEY"
+  const key = API_KEY_ENV_PATTERN.test(name) ? process.env[name] : undefined
+  if (!key) {
+    throw new LLMError(`${name} is not set, so ${value} cannot be called.`, "LLM_NOT_CONFIGURED")
+  }
+  return key
+}

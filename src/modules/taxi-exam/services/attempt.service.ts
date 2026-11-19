@@ -1,7 +1,8 @@
 import { randomInt } from "node:crypto";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
-import { normalizeStem } from "./question-shaper.service.js";
+import { lockBank, stemKey } from "./question-uniqueness.service.js";
+import { questionTail, recordTails, tailKey, takenTails } from "./question-tail.service.js";
 import { taxiExamAttempts, taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js";
 import type { TaxiExamAnswer, TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
 import { TAXI_EXAM_SECTIONS } from "../questions.js";
@@ -138,226 +139,89 @@ export class AttemptService {
     return { ...set, latestAttempt: attempt, acceptedQuestionIds, acceptedQuestionCount: acceptedQuestionIds.length };
   }
 
-  async acceptTaxiExamQuestion(setId: string, questionId: string, userId: string) {
-    return db.transaction(async (tx) => {
-      const [set] = await tx.select().from(taxiExamSets)
-        .where(and(eq(taxiExamSets.id, setId), eq(taxiExamSets.userId, userId)))
-        .limit(1);
-      if (!set) throw new TaxiExamError("Taxi exam set not found.", 404, "SET_NOT_FOUND");
-
-      const questions = set.questions as TaxiExamQuestion[];
-      const question = questions.find((item) => item.id === questionId);
-      if (!question) throw new TaxiExamError("Question not found in this draft.", 404, "QUESTION_NOT_FOUND");
-
-      const [alreadyAccepted] = await tx.select({
-        questionId: taxiExamQuestionBank.sourceQuestionId,
-        difficulty: taxiExamQuestionBank.difficulty,
-        acceptedAt: taxiExamQuestionBank.acceptedAt,
-      }).from(taxiExamQuestionBank)
-        .where(and(
-          eq(taxiExamQuestionBank.sourceSetId, setId),
-          eq(taxiExamQuestionBank.sourceQuestionId, questionId),
-        ))
-        .limit(1);
-      if (alreadyAccepted) return { ...alreadyAccepted, alreadyAccepted: true };
-      if (set.status !== "draft") throw new TaxiExamError("Only questions from an unaccepted draft can be accepted.", 409, "SET_NOT_DRAFT");
-      if (!hasCompleteLearningHelp(question)) {
-        throw new TaxiExamError("This question is missing required English help or source evidence.", 409, "QUESTION_CONTENT_INCOMPLETE");
-      }
-
-      const difficulty = set.difficulty === "hard" ? "hard" : "normal";
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${question.topic}), hashtext(${difficulty}))`);
-
-      const matchingRows = await tx.select({ question: taxiExamQuestionBank.question })
-        .from(taxiExamQuestionBank)
-        .where(and(
-          eq(taxiExamQuestionBank.sectionId, question.topic),
-          eq(taxiExamQuestionBank.difficulty, difficulty),
-          eq(taxiExamQuestionBank.status, "published"),
-        ))
-        .orderBy(desc(taxiExamQuestionBank.acceptedAt));
-      const candidateStem = normalizeStem(question.finnish);
-      const duplicate = matchingRows.some((row) => {
-        const bankQuestion = row.question as TaxiExamQuestion;
-        return typeof bankQuestion.finnish === "string" && normalizeStem(bankQuestion.finnish) === candidateStem;
-      });
-      const recentSets = await tx.select({ id: taxiExamSets.id, questions: taxiExamSets.questions })
-        .from(taxiExamSets)
-        .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.difficulty, difficulty)))
-        .orderBy(desc(taxiExamSets.createdAt));
-      const duplicateInDraft = recentSets
-        .filter((recentSet) => recentSet.id !== setId)
-        .some((recentSet) => (recentSet.questions as TaxiExamQuestion[]).some((recentQuestion) =>
-          recentQuestion.topic === question.topic && normalizeStem(recentQuestion.finnish) === candidateStem,
-        ));
-      if (duplicate || duplicateInDraft) {
-        throw new TaxiExamError("This question exactly matches another saved question or a published bank question.", 409, "EXACT_DUPLICATE");
-      }
-
-      const [accepted] = await tx.insert(taxiExamQuestionBank).values({
-        sectionId: question.topic,
-        difficulty,
-        questionId: question.id,
-        question,
-        sourceSetId: setId,
-        sourceQuestionId: question.id,
-        createdBy: userId,
-      }).onConflictDoNothing().returning({
-        questionId: taxiExamQuestionBank.sourceQuestionId,
-        difficulty: taxiExamQuestionBank.difficulty,
-        acceptedAt: taxiExamQuestionBank.acceptedAt,
-      });
-
-      if (accepted) return { ...accepted, alreadyAccepted: false };
-
-      const [conflicted] = await tx.select({
-        questionId: taxiExamQuestionBank.sourceQuestionId,
-        difficulty: taxiExamQuestionBank.difficulty,
-        acceptedAt: taxiExamQuestionBank.acceptedAt,
-      }).from(taxiExamQuestionBank)
-        .where(and(
-          eq(taxiExamQuestionBank.sourceSetId, setId),
-          eq(taxiExamQuestionBank.sourceQuestionId, questionId),
-        ))
-        .limit(1);
-      if (!conflicted) throw new TaxiExamError("Could not accept this question into the bank.", 500, "QUESTION_ACCEPT_FAILED");
-      return { ...conflicted, alreadyAccepted: true };
-    });
-  }
-
-  async acceptTaxiExamDraft(setId: string, userId: string) {
-    return db.transaction(async (tx) => {
-      const [set] = await tx.select().from(taxiExamSets)
-        .where(and(eq(taxiExamSets.id, setId), eq(taxiExamSets.userId, userId)))
-        .limit(1);
-      if (!set) throw new TaxiExamError("Taxi exam set not found.", 404, "SET_NOT_FOUND");
-      if (set.status !== "draft") throw new TaxiExamError("This set has already been accepted.", 409, "SET_NOT_DRAFT");
-
-      const warnings = (set.duplicateWarnings ?? []) as { kind: string }[];
-      if (warnings.some((warning) => warning.kind === "exact")) {
-        throw new TaxiExamError("This draft contains an exact duplicate. Reword it before accepting.", 409, "EXACT_DUPLICATE");
-      }
-
-      const questions = set.questions as TaxiExamQuestion[];
-      const incompleteHelp = questions.some((question) =>
-        !question.english
-        || !question.questionBreakdown?.length
-        || !question.sources?.length
-        || question.options.some((option) => !option.english || !option.rationale || !option.breakdown?.length),
-      );
-      if (!questions.length || incompleteHelp) {
-        throw new TaxiExamError("Every bank question must include complete English help and source evidence. Regenerate this older draft before accepting it.", 409, "QUESTION_CONTENT_INCOMPLETE");
-      }
-
-      const difficulty = set.difficulty === "hard" ? "hard" : "normal";
-      const sectionIds = [...new Set(questions.map((question) => question.topic))].sort();
-      for (const sectionId of sectionIds) {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sectionId}), hashtext(${difficulty}))`);
-      }
-      const bankRows = await tx.select({ sectionId: taxiExamQuestionBank.sectionId, question: taxiExamQuestionBank.question })
-        .from(taxiExamQuestionBank)
-        .where(and(
-          inArray(taxiExamQuestionBank.sectionId, sectionIds),
-          eq(taxiExamQuestionBank.difficulty, difficulty),
-          eq(taxiExamQuestionBank.status, "published"),
-        ));
-      const bankStems = new Set(bankRows.map((row) => {
-        const question = row.question as TaxiExamQuestion;
-        return `${row.sectionId}:${normalizeStem(question.finnish)}`;
-      }));
-      const draftStems = new Set<string>();
-      for (const question of questions) {
-        const stem = `${question.topic}:${normalizeStem(question.finnish)}`;
-        if (bankStems.has(stem) || draftStems.has(stem)) {
-          throw new TaxiExamError("This draft repeats a question in the same topic and difficulty as an existing bank question.", 409, "EXACT_DUPLICATE");
-        }
-        draftStems.add(stem);
-      }
-
-      const now = new Date();
-      await tx.insert(taxiExamQuestionBank).values(questions.map((question) => ({
-        sectionId: question.topic,
-        difficulty,
-        questionId: question.id,
-        question,
-        sourceSetId: set.id,
-        sourceQuestionId: question.id,
-        createdBy: userId,
-        acceptedAt: now,
-      }))).onConflictDoNothing();
-
-      const [updated] = await tx.update(taxiExamSets).set({
-        status: "ready",
-        acceptedAt: now,
-      }).where(eq(taxiExamSets.id, setId)).returning();
-      return updated;
-    });
-  }
-
+  /**
+   * Save validated questions to the shared bank, dropping repeats.
+   *
+   * Two guards, both plain string comparisons so a save costs no model tokens: the
+   * stem key across the whole bank, and the question tail within one section and
+   * difficulty.
+   */
   async saveGeneratedQuestionsToBank(userId: string, difficulty: TaxiExamDifficulty, questions: TaxiExamQuestion[]) {
     return db.transaction(async (tx) => {
-      const sectionIds = [...new Set(questions.map((question) => question.topic))].sort();
-      for (const sectionId of sectionIds) {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sectionId}), hashtext(${difficulty}))`);
-      }
+      await lockBank(tx);
       const existingIdRows = await tx.select({ questionId: taxiExamQuestionBank.questionId })
         .from(taxiExamQuestionBank)
         .where(inArray(taxiExamQuestionBank.questionId, questions.map((question) => question.id)));
       const existingIds = new Set(existingIdRows.map((row) => row.questionId));
-      const existingRows = await tx.select({
-        questionId: taxiExamQuestionBank.questionId,
-        sectionId: taxiExamQuestionBank.sectionId,
-        question: taxiExamQuestionBank.question,
-      })
+      // Whole-bank scope: a repeat is keyed on the stem alone, across every section and
+      // difficulty, so the same question as "hard" in another section is still a repeat.
+      const existingRows = await tx.select({ question: taxiExamQuestionBank.question })
         .from(taxiExamQuestionBank)
-        .where(and(
-          inArray(taxiExamQuestionBank.sectionId, sectionIds),
-          eq(taxiExamQuestionBank.difficulty, difficulty),
-          eq(taxiExamQuestionBank.status, "published"),
-        ));
-      const existingStems = new Set(existingRows.map((row) => {
-        const question = row.question as TaxiExamQuestion;
-        return `${row.sectionId}:${normalizeStem(question.finnish)}`;
-      }));
+        .where(eq(taxiExamQuestionBank.status, "published"));
+      const existingStems = new Set(existingRows.map((row) => stemKey((row.question as TaxiExamQuestion).finnish)));
+
+      // Tail guard: the last ten words of the stem, scoped to section + difficulty, so a
+      // question that ends the same way as one already saved at this difficulty is a repeat.
+      // Cheap enough to run on every save, and the same tail is still allowed as "hard".
+      const taken = await takenTails(tx, [...new Set(questions.map((question) => question.topic))], difficulty);
 
       // A repeat must not discard the whole batch, so duplicates are skipped and reported.
       const seenStems = new Set<string>();
-      const questionsToInsert: TaxiExamQuestion[] = [];
-      const skipped: { questionId: string; reason: "already_saved" | "duplicate_in_bank" | "duplicate_in_batch" }[] = [];
+      const toInsert: { question: TaxiExamQuestion; tail: string }[] = [];
+      const skipped: {
+        questionId: string;
+        reason: "already_saved" | "duplicate_in_bank" | "duplicate_in_batch" | "duplicate_tail";
+      }[] = [];
       for (const question of questions) {
         if (existingIds.has(question.id)) {
           skipped.push({ questionId: question.id, reason: "already_saved" });
           continue;
         }
-        const stem = `${question.topic}:${normalizeStem(question.finnish)}`;
-        if (existingStems.has(stem)) {
+        const key = stemKey(question.finnish);
+        if (existingStems.has(key)) {
           skipped.push({ questionId: question.id, reason: "duplicate_in_bank" });
           continue;
         }
-        if (seenStems.has(stem)) {
+        if (seenStems.has(key)) {
           skipped.push({ questionId: question.id, reason: "duplicate_in_batch" });
           continue;
         }
-        seenStems.add(stem);
-        questionsToInsert.push(question);
+        // Checked against the same set the accepted questions are added to, so a repeat
+        // inside this batch is caught as well as one already in the bank.
+        const tail = questionTail(question.finnish);
+        const scope = tailKey(question.topic, difficulty, tail);
+        if (taken.has(scope)) {
+          skipped.push({ questionId: question.id, reason: "duplicate_tail" });
+          continue;
+        }
+        seenStems.add(key);
+        taken.add(scope);
+        toInsert.push({ question, tail });
       }
 
       const acceptedAt = new Date();
-      if (questionsToInsert.length) {
-        await tx.insert(taxiExamQuestionBank).values(questionsToInsert.map((question) => ({
+      if (toInsert.length) {
+        await tx.insert(taxiExamQuestionBank).values(toInsert.map(({ question }) => ({
           sectionId: question.topic,
           difficulty,
           questionId: question.id,
           question,
+          stemKey: stemKey(question.finnish),
           sourceSetId: null,
           sourceQuestionId: question.id,
           createdBy: userId,
           acceptedAt,
         })));
+        await recordTails(tx, toInsert.map(({ question, tail }) => ({
+          sectionId: question.topic,
+          difficulty,
+          questionId: question.id,
+          tail,
+        })));
       }
 
       return {
-        savedCount: questionsToInsert.length,
+        savedCount: toInsert.length,
         requestedCount: questions.length,
         skippedCount: skipped.length,
         skipped,
@@ -538,40 +402,6 @@ export class AttemptService {
     return { ok: true as const, set, attempt, requestedTotal: input.totalQuestions };
   }
 
-  /** Store one locally generated question in a draft run. */
-  async appendLocalDraftQuestion(draftId: string, question: TaxiExamQuestion, userId: string) {
-    const set = await getSetRow(draftId, userId);
-    const questions = [...(set.questions as TaxiExamQuestion[]), question];
-    await db.update(taxiExamSets).set({ questions, questionCount: questions.length }).where(eq(taxiExamSets.id, draftId));
-  }
-
-  /**
-   * Close a locally generated draft: store the questions the browser produced and
-   * the final status so the run can be reviewed later.
-   */
-  async finalizeLocalDraft(setId: string, userId: string, generationStatus: "complete" | "partial" | "failed") {
-    const set = await getSetRow(setId, userId);
-    const questions = set.questions as TaxiExamQuestion[];
-    const [updated] = await db.update(taxiExamSets).set({
-      title: `Taxi draft · local · ${questions.length} questions`,
-      questionCount: questions.length,
-      generationStatus,
-    }).where(eq(taxiExamSets.id, setId)).returning();
-    return updated;
-  }
-
-  async deleteTaxiExamDraft(setId: string, userId: string) {
-    const set = await getSetRow(setId, userId);
-    if (set.status !== "draft") throw new TaxiExamError("Only an unaccepted draft can be discarded.", 409, "SET_NOT_DRAFT");
-    if (set.generationStatus === "generating") throw new TaxiExamError("Wait for generation to finish before discarding this draft.", 409, "GENERATION_ACTIVE");
-    const [accepted] = await db.select({ id: taxiExamQuestionBank.id })
-      .from(taxiExamQuestionBank)
-      .where(eq(taxiExamQuestionBank.sourceSetId, setId))
-      .limit(1);
-    if (accepted) throw new TaxiExamError("This draft has accepted questions and is retained for bank-source history.", 409, "DRAFT_HAS_ACCEPTED_QUESTIONS");
-    await db.delete(taxiExamSets).where(eq(taxiExamSets.id, setId));
-  }
-
   async startTaxiExamAttempt(setId: string, userId: string, timeLimitMinutes: number) {
     const set = await getSetRow(setId, userId);
     if (set.status !== "ready") throw new TaxiExamError("Preview and accept this set before starting it.", 409, "SET_NOT_READY");
@@ -713,26 +543,6 @@ export class AttemptService {
     return [...bankQuestions, ...personalQuestions];
   }
 
-  async getBankQuestionsByUser(userId: string): Promise<TaxiExamQuestion[]> {
-    const rows = await db.select({ question: taxiExamQuestionBank.question })
-      .from(taxiExamQuestionBank)
-      .where(and(eq(taxiExamQuestionBank.createdBy, userId), eq(taxiExamQuestionBank.status, "published")))
-      .orderBy(desc(taxiExamQuestionBank.acceptedAt));
-    
-    return rows.map((row) => row.question as TaxiExamQuestion);
-  }
-
-  async deleteBankQuestion(questionId: string, userId: string) {
-    const result = await db.delete(taxiExamQuestionBank)
-      .where(and(
-        eq(taxiExamQuestionBank.questionId, questionId),
-        eq(taxiExamQuestionBank.createdBy, userId),
-      ));
-    
-    if (result.rowCount === 0) {
-      throw new TaxiExamError("Question not found or you don't have permission to delete it.", 404, "QUESTION_NOT_FOUND");
-    }
-  }
 }
 
 function shuffle<T>(items: T[]) {

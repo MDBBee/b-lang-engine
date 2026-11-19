@@ -44,40 +44,6 @@ export class AttemptController {
     }
   }
 
-  /** POST /api/taxi-exam/sets/:id/questions/:questionId/accept - Accept one question into the bank. */
-  async acceptQuestion(req: AuthRequest, res: Response) {
-    try {
-      const result = await this.attemptService.acceptTaxiExamQuestion(
-        req.params.id as string,
-        req.params.questionId as string,
-        req.user!.id,
-      );
-      res.json({ questionId: result.questionId });
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-      } else {
-        console.error("Accept taxi exam question failed:", error);
-        res.status(500).json({ error: "Could not accept this question.", code: "INTERNAL_ERROR" });
-      }
-    }
-  }
-
-  /** DELETE /api/taxi-exam/sets/:id - Discard an unaccepted draft. */
-  async deleteSet(req: AuthRequest, res: Response) {
-    try {
-      await this.attemptService.deleteTaxiExamDraft(req.params.id as string, req.user!.id);
-      res.json({ success: true });
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-      } else {
-        console.error("Delete taxi exam draft failed:", error);
-        res.status(500).json({ error: "Could not discard this draft.", code: "INTERNAL_ERROR" });
-      }
-    }
-  }
-
   /** Build an exam of the requested shape from the approved bank questions. */
   async startBankExam(req: AuthRequest, res: Response) {
     const input = startBankExamSchema.safeParse(req.body);

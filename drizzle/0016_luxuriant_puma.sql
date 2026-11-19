@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "taxi_exam_question_bank_stem_key_published_uq" ON "taxi_exam_question_bank" USING btree ("stem_key") WHERE "taxi_exam_question_bank"."status" = 'published';

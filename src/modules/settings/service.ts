@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings } from "../../core/database/schema.js"
+import { isModelEnabledFor } from "../../core/llm/catalogue.js"
 
 export class SettingsError extends Error {
   constructor(
@@ -33,6 +34,11 @@ export async function updateUserSettings(
   defaultProvider: string,
   defaultModel: string
 ) {
+  // Ollama model names are the user's own, so only the cloud catalogue is checked.
+  if (defaultProvider === "openrouter" && !(await isModelEnabledFor(defaultModel, "chatbot"))) {
+    throw new SettingsError("Choose a supported chat model", "UNSUPPORTED_MODEL")
+  }
+
   const existing = await db
     .select()
     .from(appSettings)

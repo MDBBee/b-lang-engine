@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_TAXI_EXAM_MODEL, taxiExamModelRejection } from "../../../core/llm/models.js";
+import { DEFAULT_TAXI_EXAM_MODEL } from "../../../core/llm/models.js";
 import { MAX_ALL_SECTION_QUESTIONS } from "../questions.js";
 
 export const taxiExamPieceSchema = z.object({
@@ -22,9 +22,16 @@ export const taxiExamOptionSchema = z.object({
   rationale: z.string().min(1).max(1000),
 });
 
-/** A stored option may additionally carry help generated later. */
+/**
+ * A stored option may additionally carry help generated later.
+ *
+ * `rationale` stays Finnish (it is generated with the question and reviewed by an
+ * admin); `englishRationale` is the English explanation produced by the on-demand help
+ * and is kept separate so neither overwrites the other.
+ */
 export const taxiExamSavedOptionSchema = taxiExamOptionSchema.extend({
   english: z.string().min(1).max(1000).optional(),
+  englishRationale: z.string().min(1).max(1500).optional(),
   breakdown: z.array(taxiExamPieceSchema).min(2).max(12).optional(),
 });
 
@@ -100,6 +107,7 @@ export const taxiExamSavedQuestionSchema = z.object({
   sourceUrl: z.string().nullable(),
   sources: z.array(taxiExamSavedSourceSchema).min(1).max(4),
   needsReview: z.boolean().optional(),
+  similarTo: z.object({ questionId: z.string(), similarity: z.number() }).optional(),
 }).superRefine((question, context) => {
   if (new Set(question.options.map((option) => option.id)).size !== 4) {
     context.addIssue({ code: "custom", message: "Each option must have a unique A–D label." });
@@ -158,11 +166,8 @@ export const generateTaxiExamSchema = z.object({
       message: `All sections supports up to ${MAX_ALL_SECTION_QUESTIONS} questions per section.`,
     });
   }
-  // Ollama model names are the user's own, so only the cloud list is checked.
-  if (input.provider === "openrouter") {
-    const rejection = taxiExamModelRejection(input.model);
-    if (rejection) context.addIssue({ code: "custom", path: ["model"], message: rejection });
-  }
+  // Whether the cloud model is enabled for taxi-exam is policy, not shape: it needs a
+  // catalogue query, which a synchronous refine cannot do. The controller checks it.
 });
 
 export const startTaxiExamAttemptSchema = z.object({
@@ -237,10 +242,21 @@ export const generateBankQuestionsSchema = z.object({
   sectionId: taxiExamSectionIdSchema,
   difficulty: z.enum(["normal", "hard"]),
   count: z.number().int().min(1).max(10),
+  // Model policy is checked by TaxiExamBankService.generateQuestions, which can query
+  // the catalogue; a synchronous refine cannot.
   model: z.string().min(1).max(200).default(DEFAULT_TAXI_EXAM_MODEL),
-}).superRefine((input, context) => {
-  const rejection = taxiExamModelRejection(input.model);
-  if (rejection) context.addIssue({ code: "custom", path: ["model"], message: rejection });
+});
+
+export const bankSourcesQuerySchema = z.object({
+  sectionId: taxiExamSectionIdSchema,
+  focus: z.string().max(200).optional(),
+});
+
+/** An agent-written question; the shape the generator produces, checked against the corpus on save. */
+export const createBankQuestionSchema = z.object({
+  sectionId: taxiExamSectionIdSchema,
+  difficulty: z.enum(["normal", "hard"]),
+  question: generatedTaxiExamQuestionSchema,
 });
 
 export type BankQuestionListQuery = z.infer<typeof bankQuestionListQuerySchema>;

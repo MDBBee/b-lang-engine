@@ -1,0 +1,265 @@
+/**
+ * The single catalogue of taxi-bank tools, declared once and used by two front doors:
+ *
+ *  - the external MCP server (`src/mcp/bank-server.ts`), which calls the engine over
+ *    HTTP with an admin's bearer token;
+ *  - the in-app chatbot (increment 7), which runs inside a logged-in request and calls
+ *    `TaxiExamBankService` directly.
+ *
+ * Both share the *interface* here — name, description, input schema, access level — so a
+ * tool cannot exist for one door and not the other. Execution differs by door: this file
+ * carries only the HTTP mapping the MCP needs (`request` + `extract`). The in-app runners
+ * live in a separate module so this one stays importable with **no database** — the MCP
+ * server starts with no DATABASE_URL, and `validators` (imported below) is DB-free, so
+ * this file must not import anything that pulls in `core/config` or `core/database`.
+ */
+import { z } from "zod"
+import {
+  generatedTaxiExamQuestionSchema,
+  taxiExamSectionIdSchema,
+} from "../../modules/taxi-exam/validators/index.js"
+
+/** The access ladder: auth < owner < admin. Matches the engine's own route guards. */
+export type ToolAccess = "auth" | "owner" | "admin"
+
+type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE"
+
+/** How the MCP door turns a validated tool call into one engine HTTP request. */
+export type ToolRequest = { method: HttpMethod; path: string; body?: unknown }
+
+export type ToolDefinition = {
+  name: string
+  title: string
+  description: string
+  access: ToolAccess
+  /** A Zod raw shape for `McpServer.registerTool`; omitted for a no-argument tool. */
+  inputSchema?: z.ZodRawShape
+  /** Map validated args to the engine call the MCP door makes. */
+  request: (args: Record<string, unknown>) => ToolRequest
+  /** Shape the engine's JSON into the tool result. Identity when omitted. */
+  extract?: (payload: unknown, args: Record<string, unknown>) => unknown
+}
+
+/**
+ * Tools that only read. Everything else mutates and needs an explicit user Confirm in
+ * the chat panel, so this split is policy, not a hint.
+ */
+const READ_ONLY = new Set([
+  "list_sections",
+  "list_questions",
+  "get_section_sources",
+  "find_duplicate_questions",
+])
+
+export function isReadOnlyTool(name: string): boolean {
+  return READ_ONLY.has(name)
+}
+
+/**
+ * The access ladder, matching the engine's route guards. `owner` needs only a signed-in
+ * user here because the services check row ownership themselves (and return 404 on a
+ * miss, so existence is never confirmed).
+ */
+export function toolAllowed(access: ToolAccess, role: string): boolean {
+  return access === "admin" ? role === "admin" : true
+}
+
+export function findTool(name: string): ToolDefinition | undefined {
+  return TAXI_BANK_TOOLS.find((tool) => tool.name === name)
+}
+
+/**
+ * The tools a user of this role may be offered. A non-admin is never shown an admin
+ * tool, and writes are withheld unless asked for — the model should not propose what
+ * the user cannot do. This is the *offering* rule; `executeTool` re-checks on the way
+ * in, because that is the trust boundary.
+ */
+export function toolsForRole(role: string, options: { includeWrites: boolean }): ToolDefinition[] {
+  return TAXI_BANK_TOOLS.filter(
+    (tool) => toolAllowed(tool.access, role) && (options.includeWrites || isReadOnlyTool(tool.name)),
+  )
+}
+
+const difficultySchema = z.enum(["normal", "hard"])
+const optionSchema = z.object({
+  id: z.enum(["A", "B", "C", "D"]),
+  finnish: z.string().min(1).max(700),
+  rationale: z.string().min(1).max(1000),
+})
+
+const field = (payload: unknown, key: string): unknown =>
+  payload && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined
+
+/** Build `?a=1&b=2`, skipping undefined values, with a leading `?` when non-empty. */
+function query(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value)
+  const text = search.toString()
+  return text ? `?${text}` : ""
+}
+
+const q = (id: string) => encodeURIComponent(id)
+
+export const TAXI_BANK_TOOLS: ToolDefinition[] = [
+  {
+    name: "list_sections",
+    title: "List exam sections",
+    access: "auth",
+    description: "The five taxi-exam sections with how many approved questions each holds, split by difficulty.",
+    request: () => ({ method: "GET", path: "/api/taxi-exam/bank/sections" }),
+    extract: (payload) => field(payload, "sections"),
+  },
+  {
+    name: "list_questions",
+    title: "List bank questions",
+    access: "admin",
+    description: "Read the approved questions in one section. All question content is Finnish.",
+    inputSchema: { sectionId: taxiExamSectionIdSchema, difficulty: difficultySchema.optional() },
+    request: (args) => ({
+      method: "GET",
+      path: `/api/taxi-exam/bank/questions${query({
+        sectionId: args.sectionId as string,
+        difficulty: args.difficulty as string | undefined,
+      })}`,
+    }),
+    extract: (payload) => field(payload, "questions"),
+  },
+  {
+    name: "get_section_sources",
+    title: "Get corpus passages",
+    access: "admin",
+    description: [
+      "Finnish legal corpus passages for one section, to ground a new question.",
+      "Every quote in create_question's sourceReferences must be copied verbatim from the",
+      "`text` returned here — the evidence check rejects a quote no source carries.",
+    ].join(" "),
+    inputSchema: {
+      sectionId: taxiExamSectionIdSchema,
+      focus: z.string().max(200).optional().describe("Narrows the keyword search, e.g. a topic or term."),
+    },
+    request: (args) => ({
+      method: "GET",
+      path: `/api/taxi-exam/bank/sources${query({
+        sectionId: args.sectionId as string,
+        focus: args.focus as string | undefined,
+      })}`,
+    }),
+    extract: (payload) => field(payload, "passages"),
+  },
+  {
+    name: "create_question",
+    title: "Create a bank question",
+    access: "admin",
+    description: [
+      "Save one agent-written question to the bank. All content must be Finnish.",
+      "Each sourceReferences quote must come verbatim from get_section_sources text;",
+      "the corpus evidence check runs before the save and rejects anything it cannot find.",
+      "sourceReferences entries need type, sourceType, versionDate and effectiveFrom (nullable, not optional).",
+    ].join(" "),
+    inputSchema: {
+      sectionId: taxiExamSectionIdSchema,
+      difficulty: difficultySchema,
+      // The engine's own schema, so the advertised shape is the enforced one.
+      question: generatedTaxiExamQuestionSchema,
+    },
+    request: (args) => ({ method: "POST", path: "/api/taxi-exam/bank/questions", body: args }),
+  },
+  {
+    name: "generate_questions",
+    title: "Generate questions into the bank",
+    access: "admin",
+    description:
+      "Have the engine generate grounded questions with an LLM and save them straight to the bank. Spends OpenRouter credits.",
+    inputSchema: {
+      sectionId: taxiExamSectionIdSchema,
+      difficulty: difficultySchema,
+      count: z.number().int().min(1).max(10),
+      model: z.string().min(1).max(200).optional(),
+    },
+    request: (args) => ({ method: "POST", path: "/api/taxi-exam/bank/questions/generate", body: args }),
+  },
+  {
+    name: "update_question",
+    title: "Correct a bank question",
+    access: "admin",
+    description: [
+      "Fix the wording of a question already in the bank. Finnish only.",
+      "The section, the question id and the cited sources cannot be changed: an edit corrects",
+      "wording, it does not re-ground the question. Changing the stem drops its English help;",
+      "changing an option's text drops that option's help.",
+    ].join(" "),
+    inputSchema: {
+      questionId: z.string().min(1),
+      difficulty: difficultySchema.optional(),
+      learningObjective: z.string().min(1).max(300).optional(),
+      finnish: z.string().min(1).max(1200).optional(),
+      options: z.array(optionSchema).length(4).optional(),
+      correctOption: z.enum(["A", "B", "C", "D"]).optional(),
+      needsReview: z.boolean().optional(),
+    },
+    request: ({ questionId, ...edit }) => ({
+      method: "PATCH",
+      path: `/api/taxi-exam/bank/questions/${q(questionId as string)}`,
+      body: edit,
+    }),
+    extract: (payload) => field(payload, "question"),
+  },
+  {
+    name: "find_duplicate_questions",
+    title: "Audit duplicate questions",
+    access: "admin",
+    description: [
+      "Audit the shared bank for duplicates: exact stem-key groups across the whole bank,",
+      "and near-duplicate pairs within a section. Read-only; resolve hits with update_question",
+      "or delete_question. Pass sectionId to narrow the audit to one section.",
+    ].join(" "),
+    inputSchema: { sectionId: taxiExamSectionIdSchema.optional() },
+    request: (args) => ({
+      method: "GET",
+      path: `/api/taxi-exam/bank/duplicates${query({ sectionId: args.sectionId as string | undefined })}`,
+    }),
+    extract: (payload) => field(payload, "duplicates"),
+  },
+  {
+    name: "generate_question_help",
+    title: "Generate English help",
+    access: "admin",
+    description: [
+      "Generate the English translation and phrase breakdowns for one bank question.",
+      "The question must be verified first (reviewed and not flagged for review); the help is",
+      "generated once, cached on the question, and deleted automatically when it is edited.",
+    ].join(" "),
+    inputSchema: { questionId: z.string().min(1) },
+    request: (args) => ({
+      method: "POST",
+      path: `/api/taxi-exam/bank/questions/${q(args.questionId as string)}/help`,
+    }),
+    extract: (payload) => field(payload, "help"),
+  },
+  {
+    name: "mark_question_reviewed",
+    title: "Mark a question reviewed",
+    access: "admin",
+    description:
+      "Clear the new / needs-review tags on one question, the same as the Reviewed button in the admin UI.",
+    inputSchema: { questionId: z.string().min(1) },
+    request: (args) => ({
+      method: "POST",
+      path: `/api/taxi-exam/bank/questions/${q(args.questionId as string)}/reviewed`,
+    }),
+    extract: (payload) => field(payload, "question"),
+  },
+  {
+    name: "delete_question",
+    title: "Delete a bank question",
+    access: "admin",
+    description: "Remove one question from the shared bank. Exams already built keep their copy.",
+    inputSchema: { questionId: z.string().min(1) },
+    request: (args) => ({
+      method: "DELETE",
+      path: `/api/taxi-exam/bank/questions/${q(args.questionId as string)}`,
+    }),
+    // The engine answers 204; the MCP has always reported the id it removed.
+    extract: (_payload, args) => ({ deleted: args.questionId }),
+  },
+]

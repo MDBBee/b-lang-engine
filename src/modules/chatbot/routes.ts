@@ -1,7 +1,8 @@
 import { Router, Response, NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { sendMessageSchema } from "./validation.js"
+import { executeToolSchema, sendMessageSchema } from "./validation.js"
+import { ToolError } from "../../core/tools/runners.js"
 import * as service from "./service.js"
 
 const router = Router()
@@ -37,7 +38,11 @@ router.post(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const input = sendMessageSchema.parse(req.body)
-      await service.streamChatMessage(req.user!.id, input, res)
+      await service.streamChatMessage(
+        { id: req.user!.id, role: req.user!.role ?? "" },
+        input,
+        res,
+      )
     } catch (err) {
       if (err instanceof z.ZodError) {
         if (!res.headersSent) {
@@ -59,6 +64,36 @@ router.post(
       }
     }
   }
+)
+
+/**
+ * Execute a tool the user confirmed in the chat panel. `requireAuth` only: the tool's
+ * own access level is enforced by the registry executor, so an admin-only tool is
+ * refused here for a normal user exactly as it would be over MCP.
+ */
+router.post(
+  "/tools/execute",
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const input = executeToolSchema.parse(req.body)
+      const result = await service.runConfirmedTool(
+        { id: req.user!.id, role: req.user!.role ?? "" },
+        input,
+      )
+      res.json({ ok: true, result: result ?? null })
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ error: err.issues[0].message, code: "INVALID_INPUT" })
+        return
+      }
+      if (err instanceof ToolError) {
+        res.status(err.status).json({ error: err.message, code: err.code })
+        return
+      }
+      next(err)
+    }
+  },
 )
 
 export default router

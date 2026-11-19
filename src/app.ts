@@ -13,6 +13,7 @@ import vocabularyRoutes from './modules/vocabulary/routes.js';
 import chatbotRoutes from './modules/chatbot/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import taxiExamRoutes from './modules/taxi-exam/routes/index.js';
+import llmModelRoutes from './modules/llm-models/routes.js';
 
 export function createApp() {
   const app = express();
@@ -54,6 +55,7 @@ export function createApp() {
   app.use('/api/chatbot/conversations', chatbotRoutes);
   app.use('/api/progress', progressRoutes);
   app.use('/api/taxi-exam', taxiExamRoutes);
+  app.use('/api/llm-models', llmModelRoutes);
 
   app.use(
     (

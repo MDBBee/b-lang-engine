@@ -1,15 +1,21 @@
 import { and, eq, inArray } from "drizzle-orm"
+import type OpenAI from "openai"
 import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
+import { isRateLimitError } from "../../core/llm/models.js"
+import { apiKeyFor, getModelList, getToolCallingChatModels } from "../../core/llm/catalogue.js"
 import {
-  getModelList,
-  isRateLimitError,
-} from "../../core/llm/models.js"
+  ToolCallAccumulator,
+  parseToolArguments,
+  toolDeclarations,
+} from "../../core/tools/chat-tools.js"
+import { findTool, isReadOnlyTool, toolsForRole } from "../../core/tools/registry.js"
+import { executeTool } from "../../core/tools/runners.js"
 import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/prompts.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
-import type { SendMessageInput } from "./validation.js"
+import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
 import { getUserSettings } from "../settings/service.js"
 
 export class ChatbotError extends Error {
@@ -79,7 +85,13 @@ async function buildContext(
     throw new ChatbotError("Context files require a lecture", "INVALID_CONTEXT_FILES")
   }
 
-  if (input.skipContext) return undefined
+  // Attached items are an explicit user choice, so they survive skipContext, which
+  // only suppresses the lecture-file context. This path is independent of lectures.
+  if (input.contextItems?.length) {
+    context.items = input.contextItems
+  }
+
+  if (input.skipContext) return context.items ? context : undefined
 
   if (input.question) {
     context.question = input.question
@@ -89,12 +101,20 @@ async function buildContext(
     context.vocabulary = input.vocabulary
   }
 
-  const hasContext = context.lectureName || context.question || context.vocabulary
+  const hasContext = context.lectureName || context.question || context.vocabulary || context.items
   return hasContext ? context : undefined
 }
 
+/** How many times in one message the model may call tools before it must answer. */
+const MAX_TOOL_ROUNDS = 3
+
+/** How much of a tool result is fed back to the model. */
+const TOOL_RESULT_LIMIT = 20000
+
+export type ChatUser = { id: string; role: string }
+
 export async function streamChatMessage(
-  userId: string,
+  user: ChatUser,
   input: SendMessageInput,
   res: Response
 ): Promise<void> {
@@ -109,20 +129,29 @@ export async function streamChatMessage(
     messageHistory = messageHistory.slice(1)
   }
 
-  const context = await buildContext(input, userId)
+  const context = await buildContext(input, user.id)
   const systemPrompt = buildChatbotSystemPrompt(context)
 
-  const availableModels = getModelList("chatbot")
-  const settings = await getUserSettings(userId)
-  const preferredModel = availableModels.includes(settings.defaultModel as (typeof availableModels)[number])
-    ? settings.defaultModel as (typeof availableModels)[number]
+  const availableModels = await getModelList("chatbot")
+  const settings = await getUserSettings(user.id)
+  const preferredModel = availableModels.includes(settings.defaultModel)
+    ? settings.defaultModel
     : availableModels[0]
   const models = [preferredModel, ...availableModels.filter((model) => model !== preferredModel)]
-  const client = createLLMClient()
+
+  // Tools go only to models whose tool-calling probe passed, and only the ones this
+  // user's role allows — a non-admin is never offered an admin tool. Mutating tools
+  // are declared so the model can *propose* one; they are never run without a Confirm.
+  const toolCapable = new Set(await getToolCallingChatModels())
+  const offeredTools = toolsForRole(user.role, { includeWrites: true })
+  const declarations = toolDeclarations(offeredTools)
 
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
+
+  const send = (event: string, payload: unknown) =>
+    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
 
   let lastError: Error | null = null
   let accumulatedContent = ""
@@ -140,48 +169,124 @@ export async function streamChatMessage(
     let finishReason: string | null = null
     let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
 
-    try {
-      res.write(
-        `event: model_info\ndata: ${JSON.stringify({ model })}\n\n`
-      )
+    const toolsEnabled = declarations.length > 0 && toolCapable.has(model)
 
-      const messages = [
-        { role: "system" as const, content: systemPrompt },
+    try {
+      const client = createLLMClient(await apiKeyFor(model))
+      send("model_info", { model })
+      send("tools_info", {
+        enabled: toolsEnabled,
+        names: toolsEnabled ? offeredTools.map((tool) => tool.name) : [],
+      })
+
+      const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+        { role: "system", content: systemPrompt },
         ...messageHistory.map((m) => ({
           role: m.role as "user" | "assistant",
           content: m.content,
         })),
-        { role: "user" as const, content: input.content },
+        { role: "user", content: input.content },
       ]
 
-      const stream = await client.chat.completions.create({
-        model,
-        messages,
-        stream: true,
-        max_tokens: 4000,
-      })
+      let proposed = false
+      let rounds = 0
 
-      for await (const chunk of stream) {
+      while (true) {
+        const accumulator = new ToolCallAccumulator()
+        let roundContent = ""
+
+        const stream = await client.chat.completions.create({
+          model,
+          messages,
+          stream: true,
+          max_tokens: 4000,
+          ...(toolsEnabled ? { tools: declarations } : {}),
+        })
+
+        for await (const chunk of stream) {
+          if (aborted) break
+
+          responseId = chunk.id || responseId
+          if (chunk.model) actualModel = chunk.model
+          finishReason = chunk.choices[0]?.finish_reason ?? finishReason
+          if (chunk.usage) {
+            usage = {
+              inputTokens: chunk.usage.prompt_tokens,
+              outputTokens: chunk.usage.completion_tokens,
+              totalTokens: chunk.usage.total_tokens,
+            }
+          }
+
+          const delta = chunk.choices[0]?.delta
+          if (delta?.content) {
+            roundContent += delta.content
+            accumulatedContent += delta.content
+            send("token", { content: delta.content })
+          }
+          accumulator.add(delta?.tool_calls)
+        }
+
         if (aborted) break
 
-        responseId = chunk.id || responseId
-        if (chunk.model) actualModel = chunk.model
-        finishReason = chunk.choices[0]?.finish_reason ?? finishReason
-        if (chunk.usage) {
-          usage = {
-            inputTokens: chunk.usage.prompt_tokens,
-            outputTokens: chunk.usage.completion_tokens,
-            totalTokens: chunk.usage.total_tokens,
+        const calls = accumulator.list().filter((call) => call.name)
+        if (calls.length === 0) break
+
+        if (rounds >= MAX_TOOL_ROUNDS) {
+          send("warning", { message: "Tool limit reached for this message." })
+          break
+        }
+        rounds += 1
+
+        messages.push({
+          role: "assistant",
+          content: roundContent || null,
+          tool_calls: calls.map((call) => ({
+            id: call.id,
+            type: "function" as const,
+            function: { name: call.name, arguments: call.arguments },
+          })),
+        })
+
+        for (const call of calls) {
+          const title = findTool(call.name)?.title ?? call.name
+
+          // A mutating tool is proposed, never run here: the turn ends and nothing
+          // happens until the user clicks Confirm, which posts it back to /tools/execute.
+          if (!isReadOnlyTool(call.name)) {
+            send("tool_proposal", {
+              id: call.id,
+              name: call.name,
+              title,
+              arguments: safeToolArguments(call.arguments),
+            })
+            proposed = true
+            break
+          }
+
+          send("tool_call", { id: call.id, name: call.name, title })
+          try {
+            const result = await executeTool(call.name, parseToolArguments(call), {
+              userId: user.id,
+              role: user.role,
+            })
+            send("tool_result", { id: call.id, name: call.name, ok: true })
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: JSON.stringify(result ?? null).slice(0, TOOL_RESULT_LIMIT),
+            })
+          } catch (toolError) {
+            const message = toolError instanceof Error ? toolError.message : String(toolError)
+            send("tool_result", { id: call.id, name: call.name, ok: false, error: message })
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: JSON.stringify({ error: message }),
+            })
           }
         }
 
-        const content = chunk.choices[0]?.delta?.content
-        if (content) {
-          accumulatedContent += content
-          res.write(
-            `event: token\ndata: ${JSON.stringify({ content })}\n\n`
-          )
-        }
+        if (proposed) break
       }
 
       logLLMResponse({
@@ -199,24 +304,21 @@ export async function streamChatMessage(
         return
       }
 
-      if (!accumulatedContent) {
+      // A turn that ends in a proposal legitimately carries no prose.
+      if (!accumulatedContent && !proposed) {
         throw new LLMError("No content generated", "CHATBOT_EMPTY_RESPONSE")
       }
 
       res.removeListener("close", onClose)
-      res.write(
-        `event: session_info\ndata: ${JSON.stringify({
-          provider: "OpenRouter",
-          model,
-          actualModel,
-          inputTokens: usage?.inputTokens ?? null,
-          outputTokens: usage?.outputTokens ?? null,
-          lastTotalTokens: usage?.totalTokens ?? null,
-        })}\n\n`
-      )
-      res.write(
-        `event: done\ndata: ${JSON.stringify({ success: true })}\n\n`
-      )
+      send("session_info", {
+        provider: "OpenRouter",
+        model,
+        actualModel,
+        inputTokens: usage?.inputTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null,
+        lastTotalTokens: usage?.totalTokens ?? null,
+      })
+      send("done", { success: true })
       res.end()
       return
     } catch (error) {
@@ -293,6 +395,9 @@ export async function prepareLocalChat(
 
   return {
     model: settings.defaultModel,
+    // Ollama runs in the browser, so a tool loop would mean the browser executing
+    // tools. Out of scope: the local path declares none, and the panel says so.
+    toolsEnabled: false,
     messages: [
       { role: "system" as const, content: buildChatbotSystemPrompt(context) },
       ...history.map((message) => ({
@@ -302,6 +407,31 @@ export async function prepareLocalChat(
       { role: "user" as const, content: input.content },
     ],
   }
+}
+
+/** Best-effort parse for display and confirmation; malformed JSON becomes {}. */
+function safeToolArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = raw.trim() ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Run a tool the user confirmed in the chat panel.
+ *
+ * It goes through the same registry executor as every other door, so the admin check,
+ * the schema validation and the result shape are identical whether the caller was
+ * Claude Code over MCP or the in-app bot. The browser never calls the bank endpoints
+ * directly for this — that would put write logic in the browser and give the two doors
+ * different paths to the same delete.
+ */
+export async function runConfirmedTool(user: ChatUser, input: ExecuteToolInput): Promise<unknown> {
+  return executeTool(input.name, input.arguments ?? {}, { userId: user.id, role: user.role })
 }
 
 function isTransientError(error: unknown): boolean {

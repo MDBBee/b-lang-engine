@@ -3,14 +3,22 @@ import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateSettingsSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, SettingsError } from "./service.js"
-import { LLM_MODELS, LLM_PROVIDERS } from "../../core/llm/models.js"
+import { LLM_PROVIDERS } from "../../core/llm/models.js"
+import { getModelsForTask } from "../../core/llm/catalogue.js"
 
 const router = Router()
 
-router.get("/chatbot-options", requireAuth, (_req: AuthRequest, res: Response) => {
+router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Response) => {
   res.json({
     providers: LLM_PROVIDERS,
-    models: LLM_MODELS,
+    // Projected on purpose: the view needs these four, not the probe bookkeeping.
+    models: (await getModelsForTask("chatbot")).map((model) => ({
+      value: model.value,
+      label: model.label,
+      // The option lists show who made the model; `provider` is now the API service.
+      provider: model.vendor,
+      contextWindow: model.contextWindow,
+    })),
   })
 })
 

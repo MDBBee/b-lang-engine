@@ -4,8 +4,8 @@ import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions, tutorials, lectures } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
-import { getModelList, isRateLimitError } from "../../core/llm/models.js"
-import type { AllowedModel } from "../../core/llm/models.js"
+import { isRateLimitError } from "../../core/llm/models.js"
+import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
 import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
 import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
@@ -72,7 +72,7 @@ export async function generateTest(
   const prompt = promptBuilder(content, level, questionCount)
 
   // Generate questions via LLM
-  const openai = createLLMClient()
+  const openai = createLLMClient(await apiKeyFor("openrouter/free"))
   const completion = await openai.chat.completions.create({
     model: "openrouter/free",
     messages: [
@@ -345,8 +345,7 @@ export async function evaluateTestStream(
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
 
-  const models = getModelList("evaluation")
-  const client = createLLMClient()
+  const models = await getModelList("evaluation")
 
   for (let i = 0; i < questions.length; i++) {
     const question = questions[i]
@@ -363,6 +362,7 @@ export async function evaluateTestStream(
 
     for (const model of models) {
       try {
+        const client = createLLMClient(await apiKeyFor(model))
         feedback = await streamEvaluation(
           client,
           model,
@@ -403,7 +403,7 @@ export async function evaluateTestStream(
 
 async function streamEvaluation(
   client: ReturnType<typeof createLLMClient>,
-  model: AllowedModel,
+  model: string,
   subtest: Subtest,
   level: YKILevel,
   question: string,

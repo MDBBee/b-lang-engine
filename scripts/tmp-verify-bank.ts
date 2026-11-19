@@ -3,10 +3,21 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../src/core/database/index.js";
 import { taxiExamQuestionBank, user } from "../src/core/database/schema.js";
 import { TaxiExamBankService } from "../src/modules/taxi-exam/services/bank.service.js";
+import { AttemptService } from "../src/modules/taxi-exam/services/attempt.service.js";
+import { stemKey } from "../src/modules/taxi-exam/services/question-uniqueness.service.js";
 import { TaxiExamError } from "../src/modules/taxi-exam/errors.js";
 import type { TaxiExamQuestion } from "../src/modules/taxi-exam/questions.js";
 
 const bank = new TaxiExamBankService();
+const attempts = new AttemptService();
+
+async function dbStemKey(questionId: string): Promise<string | null> {
+  const [row] = await db.select({ stemKey: taxiExamQuestionBank.stemKey })
+    .from(taxiExamQuestionBank)
+    .where(eq(taxiExamQuestionBank.questionId, questionId))
+    .limit(1);
+  return row?.stemKey ?? null;
+}
 
 const [admin] = await db.select().from(user).where(eq(user.role, "admin")).limit(1);
 if (!admin) {
@@ -35,15 +46,6 @@ console.log(`first: ${first.questionId} [${first.difficulty}] ${first.question.f
 console.log(`\n--- listSectionQuestions(${populated.id}, "hard") ---`);
 const hardOnly = await bank.listSectionQuestions(populated.id, "hard");
 console.log(`hard rows=${hardOnly.length} (expected ${populated.byDifficulty.hard})`);
-
-console.log("\n--- updateQuestion: learningObjective round trip ---");
-const originalObjective = first.question.learningObjective;
-const updated = await bank.updateQuestion(first.questionId, { learningObjective: "VERIFY SCRIPT OBJECTIVE" });
-console.log(`after update: ${updated.question.learningObjective}`);
-console.log(`english kept: ${updated.question.english !== undefined}`);
-console.log(`sources kept: ${updated.question.sources?.length ?? 0}`);
-const reverted = await bank.updateQuestion(first.questionId, { learningObjective: originalObjective });
-console.log(`reverted to: ${reverted.question.learningObjective === originalObjective}`);
 
 console.log("\n--- updateQuestion: duplicate stem is rejected ---");
 const sameDifficulty = questions.filter((item) => item.difficulty === first.difficulty);
@@ -94,6 +96,74 @@ try {
 } catch (error) {
   console.log(`rejected with: ${error instanceof TaxiExamError ? `${error.status} ${error.code}` : "unexpected error"}`);
 }
+
+console.log("\n--- Increment 1/5: help gate, help-clearing edit, stem_key on save and edit ---");
+const withHelpId = randomUUID();
+const withHelp: TaxiExamQuestion = {
+  ...first.question,
+  id: withHelpId,
+  // Deliberately unlike any real question so the paraphrase guard does not flag it.
+  learningObjective: `VERIFY SCRIPT HELP OBJECTIVE ${withHelpId}`,
+  finnish: `VERIFY HELP ${withHelpId}: kuvitteellinen kysymys punaisista omenoista ja keltaisista banaaneista.`,
+  correctOption: "A",
+  english: "verify-script translation",
+  questionBreakdown: [
+    { finnish: "sana", baseForm: "sana", english: "word", grammar: "n", exampleFinnish: "a", exampleEnglish: "b" },
+    { finnish: "toinen", baseForm: "toinen", english: "second", grammar: "n", exampleFinnish: "a", exampleEnglish: "b" },
+  ],
+  options: first.question.options.map((option) => ({
+    ...option,
+    english: "opt",
+    englishRationale: "why",
+    breakdown: [{ finnish: "x", baseForm: "x", english: "x", grammar: "x", exampleFinnish: "x", exampleEnglish: "x" }],
+  })),
+};
+const savedWithHelp = await attempts.saveGeneratedQuestionsToBank(admin.id, "normal", [withHelp]);
+console.log(`saved with help: savedCount=${savedWithHelp.savedCount}`);
+console.log(`stem_key on save matches: ${(await dbStemKey(withHelpId)) === stemKey(withHelp.finnish)}`);
+
+const cachedHelp = await bank.questionHelp(withHelpId);
+console.log(`cached help returned even though unverified: ${cachedHelp.englishTranslation === "verify-script translation"}`);
+
+await bank.updateQuestion(withHelpId, { correctOption: "B" });
+const afterCorrect = await bank.listSectionQuestions(withHelp.topic);
+const clearedRow = afterCorrect.find((item) => item.questionId === withHelpId);
+console.log(`correctOption edit cleared help: ${clearedRow?.question.english === undefined}`);
+
+const newFinnish = `VERIFY HELP EDITED ${withHelpId}`;
+await bank.updateQuestion(withHelpId, { finnish: newFinnish });
+console.log(`stem_key on edit matches: ${(await dbStemKey(withHelpId)) === stemKey(newFinnish)}`);
+
+console.log("\n--- Increment 1: help on an unverified question with no cache is 409 ---");
+const unverifiedId = randomUUID();
+const unverified: TaxiExamQuestion = {
+  ...first.question,
+  id: unverifiedId,
+  // Deliberately unlike any real question (and unlike withHelp) so it saves cleanly.
+  learningObjective: `VERIFY SCRIPT UNVERIFIED OBJECTIVE ${unverifiedId}`,
+  finnish: `VERIFY UNVERIFIED ${unverifiedId}: kuvitteellinen kysymys sinisistä autoista ja vihreistä polkupyöristä.`,
+  english: undefined,
+  questionBreakdown: undefined,
+  options: first.question.options.map((option) => ({ ...option, english: undefined, englishRationale: undefined, breakdown: undefined })),
+};
+await attempts.saveGeneratedQuestionsToBank(admin.id, "normal", [unverified]);
+try {
+  await bank.questionHelp(unverifiedId);
+  console.log("NOT REJECTED - unexpected");
+} catch (error) {
+  console.log(`rejected with: ${error instanceof TaxiExamError ? `${error.status} ${error.code}` : "unexpected error"}`);
+}
+
+console.log("\n--- Increment 4: same stem at the other difficulty, or another section, is skipped ---");
+const otherSection = sections.find((section) => section.id !== unverified.topic)!.id;
+const crossDifficulty = await attempts.saveGeneratedQuestionsToBank(admin.id, "hard", [{ ...unverified, id: randomUUID() }]);
+const crossSection = await attempts.saveGeneratedQuestionsToBank(admin.id, "normal", [{ ...unverified, id: randomUUID(), topic: otherSection }]);
+console.log(`other difficulty skipped: ${crossDifficulty.skipped[0]?.reason === "duplicate_in_bank"}`);
+console.log(`other section skipped: ${crossSection.skipped[0]?.reason === "duplicate_in_bank"}`);
+
+await bank.deleteQuestion(withHelpId);
+await bank.deleteQuestion(unverifiedId);
+console.log("cleaned up throwaway rows");
 
 console.log("\n--- final counts (must match the first listing) ---");
 for (const section of await bank.listSections()) {

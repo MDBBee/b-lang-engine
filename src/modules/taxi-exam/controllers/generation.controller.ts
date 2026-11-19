@@ -5,13 +5,11 @@ import { generateTaxiExamSchema, saveTaxiExamQuestionsSchema, taxiExamGeneration
 import { GenerationOrchestratorService } from "../services/orchestrator.service.js";
 import { AttemptService } from "../services/attempt.service.js";
 import { LocalGenerationService } from "../services/local-generation.service.js";
-import { getGenerationSettingsFromBlueprint } from "../services/allocation.service.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
-import { DEFAULT_TAXI_EXAM_MODEL, LLM_PROVIDERS, TAXI_EXAM_MODEL_OPTIONS, isTaxiExamModel } from "../../../core/llm/models.js";
+import { DEFAULT_TAXI_EXAM_MODEL, LLM_PROVIDERS } from "../../../core/llm/models.js";
+import { getModelsForTask, isModelEnabledFor, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "../questions.js";
 import { getUserSettings } from "../../settings/service.js";
-import { db } from "../../../core/database/index.js";
-import { taxiExamSets } from "../../../core/database/schema.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
 
 const localPlanRequestSchema = z.object({
@@ -20,7 +18,6 @@ const localPlanRequestSchema = z.object({
   sectionId: taxiExamGenerationSelectionSchema.default("all"),
   difficulty: z.enum(["normal", "hard"]).optional(),
   customPrompt: z.string().max(1200).optional(),
-  sourceSetId: z.string().uuid().optional(),
 });
 
 export class GenerationController {
@@ -44,43 +41,16 @@ export class GenerationController {
 
     const userId = req.user!.id;
     try {
-      const sourceSet = parsed.data.sourceSetId
-        ? await this.attemptService.getTaxiExamSet(parsed.data.sourceSetId, userId)
-        : null;
-      const blueprint = sourceSet?.questions as TaxiExamQuestion[] | undefined;
-      // A reword follows the blueprint's split, so the settings come from it.
-      const settings = blueprint ? getGenerationSettingsFromBlueprint(blueprint) : null;
       const input = generateTaxiExamSchema.parse({
-        questionCount: settings?.questionCount ?? parsed.data.questionCount ?? 5,
-        sectionId: settings?.sectionId ?? parsed.data.sectionId,
-        difficulty: sourceSet?.difficulty ?? parsed.data.difficulty ?? "normal",
+        questionCount: parsed.data.questionCount ?? 5,
+        sectionId: parsed.data.sectionId,
+        difficulty: parsed.data.difficulty ?? "normal",
         provider: "ollama",
         model: parsed.data.model,
-        customPrompt: parsed.data.customPrompt ?? sourceSet?.customPrompt ?? "",
+        customPrompt: parsed.data.customPrompt ?? "",
       });
-      const existingQuestions = await this.attemptService.getRecentTaxiQuestions(userId, parsed.data.sourceSetId);
-      const plan = await this.localGeneration.preparePlan(input, existingQuestions, blueprint);
-
-      // A reword run collects its questions in a draft; a preview run saves to the bank directly.
-      let draftId: string | undefined;
-      if (parsed.data.sourceSetId) {
-        const [draft] = await db.insert(taxiExamSets).values({
-          userId,
-          title: `Taxi draft · reword · ${plan.totalQuestions} questions`,
-          difficulty: input.difficulty,
-          provider: "ollama",
-          model: input.model,
-          questionCount: 0,
-          customPrompt: input.customPrompt,
-          status: "draft",
-          sourceSetId: parsed.data.sourceSetId,
-          questions: [],
-          duplicateWarnings: [],
-          semanticDuplicateCheck: false,
-          generationStatus: "generating",
-        }).returning();
-        draftId = draft.id;
-      }
+      const existingQuestions = await this.attemptService.getRecentTaxiQuestions(userId);
+      const plan = await this.localGeneration.preparePlan(input, existingQuestions);
 
       logDevelopmentEvent("taxi_exam.local_plan.completed", {
         clientRequestId,
@@ -94,7 +64,6 @@ export class GenerationController {
 
       return res.json({
         input,
-        draftId,
         plan,
       });
     } catch (error) {
@@ -114,12 +83,12 @@ export class GenerationController {
   }
 
   /**
-   * Shape one locally generated question. When a draft is given, the question is
-   * stored in it so the run survives a disconnect.
+   * Validate one locally generated question and save it straight to the bank,
+   * so a browser-side run needs no review step and survives a disconnect.
    */
   async appendLocalQuestion(req: AuthRequest, res: Response) {
     const parsed = z.object({
-      draftId: z.string().uuid().optional(),
+      difficulty: z.enum(["normal", "hard"]).default("normal"),
       sectionId: z.enum([
         "passenger-assistance-safety",
         "special-passenger-needs",
@@ -141,10 +110,16 @@ export class GenerationController {
         parsed.data.customPrompt ?? "",
         parsed.data.question,
       );
-      if (parsed.data.draftId) {
-        await this.attemptService.appendLocalDraftQuestion(parsed.data.draftId, question, req.user!.id);
-      }
-      return res.json({ question });
+      const saved = await this.attemptService.saveGeneratedQuestionsToBank(
+        req.user!.id,
+        parsed.data.difficulty,
+        [question],
+      );
+      return res.json({
+        question,
+        saved: saved.savedCount > 0,
+        skippedReason: saved.skipped[0]?.reason,
+      });
     } catch (error) {
       if (error instanceof TaxiExamSourceEvidenceError) {
         return res.status(400).json({ error: error.message, code: "SOURCE_EVIDENCE_INVALID" });
@@ -153,79 +128,6 @@ export class GenerationController {
         return res.status(error.status).json({ error: error.message, code: error.code });
       }
       return res.status(400).json({ error: error instanceof Error ? error.message : "Could not validate the local question.", code: "INVALID_QUESTION" });
-    }
-  }
-
-  /**
-   * POST /api/taxi-exam/local/finalize - Close a locally generated draft.
-   */
-  async finalizeLocal(req: AuthRequest, res: Response) {
-    const parsed = z.object({
-      draftId: z.string().uuid(),
-      generationStatus: z.enum(["complete", "partial", "failed"]),
-    }).safeParse(req.body);
-
-    if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid local generation result.", code: "VALIDATION_ERROR" });
-    }
-
-    try {
-      const set = await this.attemptService.finalizeLocalDraft(
-        parsed.data.draftId,
-        req.user!.id,
-        parsed.data.generationStatus,
-      );
-      return res.status(201).json({ set });
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        return res.status(error.status).json({ error: error.message, code: error.code });
-      }
-      console.error("Finalize local taxi exam draft failed:", error);
-      return res.status(500).json({ error: "Could not finalize this draft.", code: "INTERNAL_ERROR" });
-    }
-  }
-
-  /**
-   * POST /api/taxi-exam/sets/:id/reword - Regenerate a set as a new draft.
-   */
-  async reword(req: AuthRequest, res: Response) {
-    const clientRequestId = req.get("x-client-request-id") ?? null;
-    try {
-      const original = await this.attemptService.getTaxiExamSet(req.params.id as string, req.user!.id);
-      if (original.provider === "ollama") {
-        return res.status(409).json({ error: "Use local Ollama generation to reword this draft.", code: "LOCAL_PROVIDER_REQUIRED" });
-      }
-      const blueprint = original.questions as TaxiExamQuestion[];
-      // The blueprint decides how many questions each section gets, so the settings
-      // follow the original split instead of the generation cap.
-      const settings = getGenerationSettingsFromBlueprint(blueprint);
-      const input = generateTaxiExamSchema.parse({
-        questionCount: settings.questionCount,
-        sectionId: settings.sectionId,
-        difficulty: original.difficulty,
-        provider: original.provider,
-        model: original.model,
-        customPrompt: original.customPrompt ?? "",
-      });
-      await this.orchestrator.streamGeneration(
-        req.user!.id,
-        input,
-        res,
-        {
-          blueprint,
-          clientRequestId: clientRequestId ?? undefined,
-          sourceSetId: original.id,
-        },
-      );
-    } catch (error) {
-      if (!res.headersSent) {
-        if (error instanceof TaxiExamError) {
-          res.status(error.status).json({ error: error.message, code: error.code });
-        } else {
-          console.error("Reword taxi exam set failed:", error);
-          res.status(500).json({ error: "Could not reword this test set.", code: "INTERNAL_ERROR" });
-        }
-      }
     }
   }
 
@@ -239,12 +141,20 @@ export class GenerationController {
       
       // Only offer models that can return the structured question payload, and
       // never preselect one that cannot.
+      const models = await getModelsForTask("taxi-exam");
       res.json({
         providers: LLM_PROVIDERS,
-        models: TAXI_EXAM_MODEL_OPTIONS,
+        models: models.map((model) => ({
+          value: model.value,
+          label: model.label,
+          provider: model.vendor,
+          contextWindow: model.contextWindow,
+        })),
         sections: TAXI_EXAM_SECTIONS,
         defaultProvider: settings.defaultProvider,
-        defaultModel: isTaxiExamModel(settings.defaultModel) ? settings.defaultModel : DEFAULT_TAXI_EXAM_MODEL,
+        defaultModel: (await isModelEnabledFor(settings.defaultModel, "taxi-exam"))
+          ? settings.defaultModel
+          : DEFAULT_TAXI_EXAM_MODEL,
       });
     } catch (error) {
       console.error("Get taxi exam options error:", error);
@@ -285,6 +195,14 @@ export class GenerationController {
     try {
       const validated = generateTaxiExamSchema.parse(req.body);
       const userId = req.user!.id;
+
+      // Ollama model names are the user's own, so only the cloud catalogue is checked.
+      if (validated.provider === "openrouter") {
+        const rejection = await taxiExamModelRejection(validated.model);
+        if (rejection) {
+          return res.status(400).json({ error: rejection, code: "UNSUPPORTED_MODEL" });
+        }
+      }
 
       logDevelopmentEvent("taxi_exam.generation.started", {
         clientRequestId,

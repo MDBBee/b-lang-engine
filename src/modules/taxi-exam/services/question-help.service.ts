@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionHelp, taxiExamSets } from "../../../core/database/schema.js";
 import { LLMClientFactory } from "../../../core/llm/factory.js";
+import { apiKeyFor } from "../../../core/llm/catalogue.js";
 import { TaxiExamError } from "../errors.js";
 import type { TaxiExamQuestion } from "../questions.js";
 
@@ -27,6 +28,8 @@ const questionHelpSchema = z.object({
   })).length(4),
 });
 
+export type TaxiExamGeneratedHelp = z.infer<typeof questionHelpSchema>;
+
 export async function getOrGenerateTaxiExamQuestionHelp(userId: string, setId: string, questionId: string) {
   const [set] = await db.select().from(taxiExamSets)
     .where(and(eq(taxiExamSets.id, setId), eq(taxiExamSets.userId, userId)))
@@ -42,9 +45,31 @@ export async function getOrGenerateTaxiExamQuestionHelp(userId: string, setId: s
 
   // Local Ollama generation runs in the browser; use the free cloud model only if help is requested.
   const model = set.provider === "openrouter" ? set.model : "openrouter/free";
+  const parsed = await generateQuestionHelp(question, model);
+
+  const [savedHelp] = await db.insert(taxiExamQuestionHelp).values({
+    setId,
+    questionId,
+    englishTranslation: parsed.englishTranslation,
+    questionBreakdown: parsed.questionBreakdown,
+    optionBreakdowns: parsed.optionBreakdowns,
+  }).returning();
+  return savedHelp;
+}
+
+/**
+ * One LLM call for a question's English learning help.
+ *
+ * Shared by the set path above and the bank path (`TaxiExamBankService.questionHelp`),
+ * so both ask for the same shape and run the same completeness check.
+ */
+export async function generateQuestionHelp(
+  question: TaxiExamQuestion,
+  model: string,
+): Promise<TaxiExamGeneratedHelp> {
   const operation = "taxi_exam.generate_question_help";
   const factory = LLMClientFactory.getInstance();
-  const client = factory.getClient(model);
+  const client = factory.getClient(await apiKeyFor(model));
   const messages = [
     {
       role: "system" as const,
@@ -78,12 +103,5 @@ export async function getOrGenerateTaxiExamQuestionHelp(userId: string, setId: s
     throw new Error("The model returned incomplete answer help. Please try again.");
   }
 
-  const [savedHelp] = await db.insert(taxiExamQuestionHelp).values({
-    setId,
-    questionId,
-    englishTranslation: parsed.englishTranslation,
-    questionBreakdown: parsed.questionBreakdown,
-    optionBreakdowns: parsed.optionBreakdowns,
-  }).returning();
-  return savedHelp;
+  return parsed;
 }

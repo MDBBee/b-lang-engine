@@ -17,21 +17,22 @@ export class DuplicateDetectorService {
     return createHash("sha256").update(`${question.topic}:${difficulty}:${normalizeStem(question.finnish)}`).digest("hex");
   }
 
+  /**
+   * A prior question with the same normalized stem, anywhere — the match the whole-bank
+   * save guard will refuse, so the generator avoids wasting attempts on it. Section and
+   * difficulty are intentionally ignored: a repeat is a repeat for the learner.
+   */
   findExactDuplicate(
     question: TaxiExamQuestion,
-    difficulty: TaxiExamDifficulty,
+    _difficulty: TaxiExamDifficulty,
     existing: ExistingTaxiExamQuestion[],
     inRun: TaxiExamQuestion[],
   ) {
-    const hash = this.stemHash(question, difficulty);
-    const oldMatch = existing.find((candidate) =>
-      candidate.topic === question.topic
-      && candidate.difficulty === difficulty
-      && this.stemHash(candidate, candidate.difficulty) === hash,
-    );
+    const key = normalizeStem(question.finnish);
+    const oldMatch = existing.find((candidate) => normalizeStem(candidate.finnish) === key);
     if (oldMatch) return oldMatch;
     return inRun.find((candidate) =>
-      candidate.topic === question.topic && this.stemHash(candidate, difficulty) === hash,
+      candidate.id !== question.id && normalizeStem(candidate.finnish) === key,
     ) ?? null;
   }
 

@@ -1,25 +1,65 @@
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank } from "../../../core/database/schema.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
-import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
+import { getModelList, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
+import { generateQuestionHelp } from "./question-help.service.js";
+import type {
+  TaxiExamDifficulty,
+  TaxiExamQuestion,
+  TaxiExamQuestionHelp,
+  TaxiExamSectionId,
+} from "../questions.js";
 import {
   generateTaxiExamSchema,
   taxiExamSavedQuestionSchema,
   type GenerateBankQuestionsInput,
   type UpdateBankQuestionInput,
 } from "../validators/index.js";
-import { normalizeStem } from "./question-shaper.service.js";
+import { findBankDuplicate, findDuplicateReport, lockBank, stemKey } from "./question-uniqueness.service.js";
+import { findTailOwner, forgetTail, questionTail, setTail } from "./question-tail.service.js";
 import { AttemptService } from "./attempt.service.js";
 import { BatchGeneratorService } from "./batch-generator.service.js";
 import { LocalGenerationService } from "./local-generation.service.js";
+import { TaxiExamKnowledgeBaseService, sectionSearchTerms } from "./knowledge-base.service.js";
 
 export type BankQuestion = {
   questionId: string;
   difficulty: TaxiExamDifficulty;
   acceptedAt: string;
+  reviewedAt: string | null;
   question: TaxiExamQuestion;
 };
+
+/**
+ * Rebuild the help payload from a question that already carries it, or null when any
+ * part is missing — a partial cache is regenerated rather than shown with gaps.
+ */
+function helpFromQuestion(
+  questionId: string,
+  question: TaxiExamQuestion,
+): TaxiExamQuestionHelp | null {
+  if (!question.english || !question.questionBreakdown) return null;
+
+  const optionBreakdowns = question.options.flatMap((option) =>
+    option.english && option.englishRationale && option.breakdown
+      ? [{
+          optionId: option.id,
+          english: option.english,
+          rationale: option.englishRationale,
+          breakdown: option.breakdown,
+        }]
+      : [],
+  );
+  if (optionBreakdowns.length !== question.options.length) return null;
+
+  return {
+    questionId,
+    englishTranslation: question.english,
+    questionBreakdown: question.questionBreakdown,
+    optionBreakdowns,
+  };
+}
 
 /**
  * Read and write the shared taxi-exam question bank.
@@ -32,6 +72,23 @@ export class TaxiExamBankService {
   private attempts = new AttemptService();
   private batchGenerator = new BatchGeneratorService();
   private localGeneration = new LocalGenerationService();
+  private knowledgeBase = new TaxiExamKnowledgeBaseService();
+
+  /**
+   * Corpus passages to ground a new question. A quote cited in createQuestion
+   * must come from this text, or the evidence check rejects it.
+   */
+  async sectionSources(sectionId: TaxiExamSectionId, focus = "") {
+    const sources = await this.knowledgeBase.getSources(sectionId, focus, 1000);
+    const passages = this.knowledgeBase.searchPassages(sources, sectionSearchTerms(sectionId, focus), { limit: 10 });
+    return passages.map(({ source, text }) => ({
+      path: source.path,
+      title: source.title,
+      url: source.url,
+      type: source.type,
+      text,
+    }));
+  }
 
   /** Sections with their approved counts, split by difficulty. */
   listSections() {
@@ -46,6 +103,7 @@ export class TaxiExamBankService {
       questionId: taxiExamQuestionBank.questionId,
       difficulty: taxiExamQuestionBank.difficulty,
       acceptedAt: taxiExamQuestionBank.acceptedAt,
+      reviewedAt: taxiExamQuestionBank.reviewedAt,
       question: taxiExamQuestionBank.question,
     }).from(taxiExamQuestionBank)
       .where(and(
@@ -60,9 +118,108 @@ export class TaxiExamBankService {
     return rows.map((row) => toBankQuestion(row));
   }
 
-  /** Apply wording corrections to a question already in the bank. */
+  /**
+   * Apply wording corrections to a question already in the bank.
+   *
+   * Every check runs inside the bank lock: both the stem key and the question tail are
+   * string comparisons, so nothing here needs a network call.
+   */
   async updateQuestion(questionId: string, input: UpdateBankQuestionInput): Promise<BankQuestion> {
-    const [row] = await db.select().from(taxiExamQuestionBank)
+    return db.transaction(async (tx) => {
+      await lockBank(tx);
+      const [row] = await tx.select().from(taxiExamQuestionBank)
+        .where(and(
+          eq(taxiExamQuestionBank.questionId, questionId),
+          eq(taxiExamQuestionBank.status, "published"),
+        ))
+        .limit(1);
+      if (!row) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
+
+      const stored = row.question as TaxiExamQuestion;
+      const difficulty = input.difficulty ?? (row.difficulty as TaxiExamDifficulty);
+      const merged = mergeQuestionEdit(stored, input);
+
+      // The saved-question schema carries the cross-field rules an edit can break,
+      // such as two options ending up with the same text.
+      const parsed = taxiExamSavedQuestionSchema.safeParse(merged);
+      if (!parsed.success) {
+        throw new TaxiExamError(
+          parsed.error.issues[0]?.message ?? "The edited question is not valid.",
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
+
+      // Only a reworded stem can introduce a repeat; the scope is the whole bank.
+      if (merged.finnish !== stored.finnish) {
+        const duplicate = await findBankDuplicate(tx, stemKey(merged.finnish), questionId);
+        if (duplicate) {
+          throw new TaxiExamError(
+            "Another question in the bank already asks this.",
+            409,
+            "DUPLICATE_QUESTION",
+          );
+        }
+      }
+
+      // The tail guard is scoped to section + difficulty, so an edit has to clear it
+      // whenever either the stem or the difficulty moved. Checked before the write so the
+      // scope unique index can never be the thing that fails.
+      const tailRow = {
+        sectionId: row.sectionId,
+        difficulty,
+        questionId,
+        tail: questionTail(parsed.data.finnish),
+      };
+      const tailOwner = await findTailOwner(tx, tailRow);
+      if (tailOwner) {
+        throw new TaxiExamError(
+          "Another question of this difficulty in this section ends with the same words.",
+          409,
+          "DUPLICATE_QUESTION_TAIL",
+        );
+      }
+      await setTail(tx, tailRow);
+
+      const [updated] = await tx.update(taxiExamQuestionBank)
+        .set({
+          question: parsed.data,
+          difficulty,
+          stemKey: stemKey(parsed.data.finnish),
+        })
+        .where(eq(taxiExamQuestionBank.questionId, questionId))
+        .returning({
+          questionId: taxiExamQuestionBank.questionId,
+          difficulty: taxiExamQuestionBank.difficulty,
+          acceptedAt: taxiExamQuestionBank.acceptedAt,
+          reviewedAt: taxiExamQuestionBank.reviewedAt,
+          question: taxiExamQuestionBank.question,
+        });
+
+      return toBankQuestion(updated);
+    });
+  }
+
+  /**
+   * English help for one bank question, generated on demand and cached in the
+   * question's own JSON.
+   *
+   * Bank questions belong to no set, and `taxi_exam_question_help.set_id` is NOT NULL,
+   * so that table cannot hold this. The question's optional `english`,
+   * `questionBreakdown` and per-option help fields are exactly what
+   * `taxiExamSavedQuestionSchema` keeps them for, and being jsonb it needs no migration.
+   * A second request therefore costs no tokens.
+   *
+   * Stored help is always returned, verified or not. Generating *new* help requires a
+   * verified question (reviewedAt set and needsReview false), so an unverified question
+   * that could still change is not translated yet.
+   */
+  async questionHelp(questionId: string): Promise<TaxiExamQuestionHelp> {
+    const [row] = await db.select({
+      question: taxiExamQuestionBank.question,
+      reviewedAt: taxiExamQuestionBank.reviewedAt,
+    })
+      .from(taxiExamQuestionBank)
       .where(and(
         eq(taxiExamQuestionBank.questionId, questionId),
         eq(taxiExamQuestionBank.status, "published"),
@@ -70,44 +227,107 @@ export class TaxiExamBankService {
       .limit(1);
     if (!row) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
 
-    const stored = row.question as TaxiExamQuestion;
-    const difficulty = input.difficulty ?? (row.difficulty as TaxiExamDifficulty);
-    const merged = mergeQuestionEdit(stored, input);
+    const question = row.question as TaxiExamQuestion;
+    const cached = helpFromQuestion(questionId, question);
+    if (cached) return cached;
 
-    // The saved-question schema carries the cross-field rules an edit can break,
-    // such as two options ending up with the same text.
-    const parsed = taxiExamSavedQuestionSchema.safeParse(merged);
-    if (!parsed.success) {
+    const verified = row.reviewedAt !== null && !question.needsReview;
+    if (!verified) {
       throw new TaxiExamError(
-        parsed.error.issues[0]?.message ?? "The edited question is not valid.",
-        400,
-        "VALIDATION_ERROR",
+        "Mark this question reviewed before generating English help.",
+        409,
+        "QUESTION_NOT_VERIFIED",
       );
     }
 
-    if (merged.finnish !== stored.finnish || difficulty !== row.difficulty) {
-      await assertNoDuplicateStem(row.sectionId, difficulty, questionId, merged.finnish);
+    const [model] = await getModelList("taxi-exam");
+    if (!model) {
+      throw new TaxiExamError(
+        "No model in the catalogue can generate English help.",
+        409,
+        "NO_MODEL_AVAILABLE",
+      );
     }
 
+    const generated = await generateQuestionHelp(question, model);
+    const merged: TaxiExamQuestion = {
+      ...question,
+      english: generated.englishTranslation,
+      questionBreakdown: generated.questionBreakdown,
+      options: question.options.map((option) => {
+        const help = generated.optionBreakdowns.find((item) => item.optionId === option.id);
+        // The Finnish `rationale` is left untouched; English goes to englishRationale.
+        return help
+          ? { ...option, english: help.english, englishRationale: help.rationale, breakdown: help.breakdown }
+          : option;
+      }),
+    };
+
+    await db.update(taxiExamQuestionBank)
+      .set({ question: merged })
+      .where(eq(taxiExamQuestionBank.questionId, questionId));
+
+    return {
+      questionId,
+      englishTranslation: generated.englishTranslation,
+      questionBreakdown: generated.questionBreakdown,
+      optionBreakdowns: generated.optionBreakdowns,
+    };
+  }
+
+  /**
+   * Mark a question reviewed: stamp reviewedAt, which drops the "new" tag the
+   * view shows inside its review window, and clear the generator's needsReview
+   * flag so one click removes both tags.
+   */
+  async markReviewed(questionId: string): Promise<BankQuestion> {
+    const [row] = await db.select({ question: taxiExamQuestionBank.question })
+      .from(taxiExamQuestionBank)
+      .where(and(
+        eq(taxiExamQuestionBank.questionId, questionId),
+        eq(taxiExamQuestionBank.status, "published"),
+      ))
+      .limit(1);
+    if (!row) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
+
+    // Reviewing clears both review tags: the generator's needsReview and the paraphrase
+    // guard's "possible repeat" note, so one click removes everything the admin acted on.
+    const question = { ...(row.question as TaxiExamQuestion), needsReview: false };
+    delete question.similarTo;
+
     const [updated] = await db.update(taxiExamQuestionBank)
-      .set({ question: parsed.data, difficulty })
-      .where(eq(taxiExamQuestionBank.questionId, questionId))
+      .set({ reviewedAt: new Date(), question })
+      .where(and(
+        eq(taxiExamQuestionBank.questionId, questionId),
+        eq(taxiExamQuestionBank.status, "published"),
+      ))
       .returning({
         questionId: taxiExamQuestionBank.questionId,
         difficulty: taxiExamQuestionBank.difficulty,
         acceptedAt: taxiExamQuestionBank.acceptedAt,
+        reviewedAt: taxiExamQuestionBank.reviewedAt,
         question: taxiExamQuestionBank.question,
       });
+    if (!updated) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
 
     return toBankQuestion(updated);
   }
 
+  /** Audit the bank for exact repeats. Read-only. */
+  async findDuplicates(sectionId?: TaxiExamSectionId) {
+    return findDuplicateReport(sectionId);
+  }
+
+  /** Delete a question and forget its tail, so that wording can be generated again. */
   async deleteQuestion(questionId: string) {
-    const result = await db.delete(taxiExamQuestionBank)
-      .where(eq(taxiExamQuestionBank.questionId, questionId));
-    if (result.rowCount === 0) {
-      throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
-    }
+    await db.transaction(async (tx) => {
+      const result = await tx.delete(taxiExamQuestionBank)
+        .where(eq(taxiExamQuestionBank.questionId, questionId));
+      if (result.rowCount === 0) {
+        throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
+      }
+      await forgetTail(tx, questionId);
+    });
   }
 
   /**
@@ -155,27 +375,42 @@ export class TaxiExamBankService {
       customPrompt: "",
     });
 
+    const rejection = await taxiExamModelRejection(settings.model);
+    if (rejection) throw new TaxiExamError(rejection, 400, "UNSUPPORTED_MODEL");
+
     const existing = await this.listSectionQuestions(input.sectionId);
     const avoid = existing.map((item) => item.question.finnish);
-    const questions: TaxiExamQuestion[] = [];
     const failures: { message: string }[] = [];
+    const skipped: { questionId: string; reason: string }[] = [];
+    let savedCount = 0;
+    let skippedCount = 0;
 
-    for (let index = 0; index < input.count; index += 1) {
-      try {
-        const question = await this.batchGenerator.generateQuestion(settings, input.sectionId, avoid, []);
-        questions.push(question);
-        avoid.push(question.finnish);
-      } catch (error) {
-        failures.push({ message: error instanceof Error ? error.message : "Generation failed." });
+    // A repeat is dropped at save, so the first round may save fewer than asked. Top up
+    // the shortfall with one more round, capped at two rounds.
+    const MAX_ROUNDS = 2;
+    for (let round = 0; round < MAX_ROUNDS; round += 1) {
+      const needed = input.count - savedCount;
+      if (needed <= 0) break;
+
+      const questions: TaxiExamQuestion[] = [];
+      for (let index = 0; index < needed; index += 1) {
+        try {
+          const question = await this.batchGenerator.generateQuestion(settings, input.sectionId, avoid, []);
+          questions.push(question);
+          avoid.push(question.finnish);
+        } catch (error) {
+          failures.push({ message: error instanceof Error ? error.message : "Generation failed." });
+        }
       }
+      if (!questions.length) break;
+
+      const saved = await this.attempts.saveGeneratedQuestionsToBank(userId, input.difficulty, questions);
+      savedCount += saved.savedCount;
+      skippedCount += saved.skippedCount;
+      skipped.push(...saved.skipped);
     }
 
-    if (!questions.length) {
-      return { savedCount: 0, requestedCount: input.count, skippedCount: 0, skipped: [], failures };
-    }
-
-    const saved = await this.attempts.saveGeneratedQuestionsToBank(userId, input.difficulty, questions);
-    return { ...saved, failures };
+    return { savedCount, requestedCount: input.count, skippedCount, skipped, failures };
   }
 }
 
@@ -183,73 +418,65 @@ function toBankQuestion(row: {
   questionId: string;
   difficulty: string;
   acceptedAt: Date;
+  reviewedAt: Date | null;
   question: unknown;
 }): BankQuestion {
   return {
     questionId: row.questionId,
     difficulty: row.difficulty as TaxiExamDifficulty,
     acceptedAt: row.acceptedAt.toISOString(),
+    reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
     question: row.question as TaxiExamQuestion,
   };
 }
 
 /**
+ * The question content the English help explains. Help is dropped when any of this
+ * changes, so stale help is never served; the Finnish `rationale` is not part of it,
+ * so correcting a rationale alone keeps the help.
+ */
+export function helpContentKey(question: TaxiExamQuestion): string {
+  return JSON.stringify({
+    finnish: question.finnish,
+    learningObjective: question.learningObjective,
+    correctOption: question.correctOption,
+    options: question.options.map((option) => [option.id, option.finnish]),
+  });
+}
+
+/**
  * Merge an edit into the stored question.
  *
- * Changed Finnish drops the English help generated from the old wording, so it
- * is rebuilt on demand instead of being served stale.
+ * A change to any help-relevant content (stem, learning objective, correct option, or
+ * an option's Finnish text) drops all English help, so it is rebuilt on demand instead
+ * of being served stale. A Finnish-rationale-only change keeps the help.
  */
 export function mergeQuestionEdit(stored: TaxiExamQuestion, input: UpdateBankQuestionInput): TaxiExamQuestion {
   const merged: TaxiExamQuestion = { ...stored };
   if (input.learningObjective !== undefined) merged.learningObjective = input.learningObjective;
   if (input.correctOption !== undefined) merged.correctOption = input.correctOption;
   if (input.needsReview !== undefined) merged.needsReview = input.needsReview;
-
-  if (input.finnish !== undefined && input.finnish !== stored.finnish) {
-    merged.finnish = input.finnish;
-    delete merged.english;
-    delete merged.questionBreakdown;
-  }
+  if (input.finnish !== undefined) merged.finnish = input.finnish;
 
   if (input.options) {
     const editsById = new Map(input.options.map((option) => [option.id, option]));
     merged.options = stored.options.map((option) => {
       const edit = editsById.get(option.id);
-      if (!edit) return option;
-      const next = { ...option, finnish: edit.finnish, rationale: edit.rationale };
-      if (edit.finnish !== option.finnish) {
-        delete next.english;
-        delete next.breakdown;
-      }
+      return edit ? { ...option, finnish: edit.finnish, rationale: edit.rationale } : option;
+    });
+  }
+
+  if (helpContentKey(stored) !== helpContentKey(merged)) {
+    delete merged.english;
+    delete merged.questionBreakdown;
+    merged.options = merged.options.map((option) => {
+      const next = { ...option };
+      delete next.english;
+      delete next.englishRationale;
+      delete next.breakdown;
       return next;
     });
   }
 
   return merged;
-}
-
-/** Guard the one-question-per-stem rule the save path also enforces. */
-async function assertNoDuplicateStem(
-  sectionId: string,
-  difficulty: TaxiExamDifficulty,
-  questionId: string,
-  finnish: string,
-) {
-  const rows = await db.select({ question: taxiExamQuestionBank.question })
-    .from(taxiExamQuestionBank)
-    .where(and(
-      eq(taxiExamQuestionBank.sectionId, sectionId),
-      eq(taxiExamQuestionBank.difficulty, difficulty),
-      eq(taxiExamQuestionBank.status, "published"),
-      ne(taxiExamQuestionBank.questionId, questionId),
-    ));
-
-  const stem = normalizeStem(finnish);
-  if (rows.some((row) => normalizeStem((row.question as TaxiExamQuestion).finnish) === stem)) {
-    throw new TaxiExamError(
-      "Another question in this section already asks this.",
-      409,
-      "DUPLICATE_QUESTION",
-    );
-  }
 }

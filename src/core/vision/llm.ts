@@ -1,10 +1,11 @@
 import { createLLMClient, VisionError } from "../llm/client.js"
+import { apiKeyFor } from "../llm/catalogue.js"
 import { logDevelopmentEvent, logLLMResponse } from "../logging.js"
 
 const VISION_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
 export async function describeImage(imageBuffer: Buffer): Promise<string> {
-  const openai = createLLMClient()
+  const openai = createLLMClient(await apiKeyFor(VISION_MODEL))
 
   const base64 = imageBuffer.toString("base64")
   const dataUrl = `data:image/png;base64,${base64}`

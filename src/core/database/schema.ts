@@ -1,5 +1,5 @@
 import { pgTable, uuid, text, integer, timestamp, jsonb, numeric, index, uniqueIndex, boolean, date } from "drizzle-orm/pg-core"
-import { relations } from "drizzle-orm"
+import { relations, sql } from "drizzle-orm"
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -46,6 +46,20 @@ export const verification = pgTable("verification", {
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+})
+
+/** Better Auth device-authorization: pairs an agent (MCP) with an admin's browser approval. */
+export const deviceCode = pgTable("device_code", {
+  id: text("id").primaryKey(),
+  deviceCode: text("device_code").notNull().unique(),
+  userCode: text("user_code").notNull().unique(),
+  userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at").notNull(),
+  status: text("status").notNull(),
+  lastPolledAt: timestamp("last_polled_at"),
+  pollingInterval: integer("polling_interval"),
+  clientId: text("client_id"),
+  scope: text("scope"),
 })
 
 export const userRelations = relations(user, ({ many }) => ({
@@ -219,6 +233,48 @@ export const appSettings = pgTable("app_settings", {
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
+/**
+ * App-wide catalogue of selectable LLMs, replacing the hardcoded LLM_MODELS array.
+ *
+ * Capability is recorded twice on purpose. `declared*` is what OpenRouter lists in
+ * supported_parameters — a claim. `probed*` is the verdict of a real call against the
+ * model: "pass" | "fail" | "inconclusive", where a throttled or 5xx probe must record
+ * "inconclusive", never "fail". Where a model may be used is derived from those
+ * capabilities (catalogue.ts); `disabledFor` only lets an admin opt a model out.
+ *
+ * This is app config, unlike `app_settings`, which holds each user's own model choice.
+ */
+export const llmModels = pgTable("llm_models", {
+  id: uuid().defaultRandom().primaryKey(),
+  provider: text().notNull(),
+  value: text().notNull().unique(),
+  label: text().notNull(),
+  contextWindow: integer().notNull(),
+  declaredToolCalling: boolean().default(false).notNull(),
+  declaredStructuredOutputs: boolean().default(false).notNull(),
+  declaredVision: boolean().default(false).notNull(),
+  declaredAt: timestamp({ withTimezone: true }),
+  probedToolCalling: text(),
+  probedStructuredOutputs: text(),
+  probedVision: text(),
+  probedStreaming: text(),
+  probeNotes: jsonb(),
+  probedAt: timestamp({ withTimezone: true }),
+  pricingIn: numeric(),
+  pricingOut: numeric(),
+  /** Who made the model (OpenAI, NVIDIA…), taken from OpenRouter. `provider` is the API service. */
+  vendor: text().notNull().default(""),
+  /** Env var holding the API key. Must end in _API_KEY and be set; see catalogue.apiKeyFor. */
+  apiKeyEnv: text().notNull().default("OPENROUTER_API_KEY"),
+  /** Admin opt-out: tasks this model is capable of but must not be offered for. */
+  disabledFor: text().array().notNull().default([]),
+  taxiExamBaseline: text().notNull().default("unmeasured"),
+  /** Fallback-chain position. Every query also sorts by `value` as a tiebreaker. */
+  sortOrder: integer().notNull().default(0),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().$onUpdate(() => new Date()).notNull(),
+})
+
 export const taxiExamSets = pgTable("taxi_exam_sets", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
@@ -228,7 +284,7 @@ export const taxiExamSets = pgTable("taxi_exam_sets", {
   model: text().notNull(),
   questionCount: integer("question_count").notNull(),
   customPrompt: text("custom_prompt"),
-  status: text().notNull().default("draft"),
+  status: text().notNull().default("ready"),
   sourceSetId: uuid("source_set_id"),
   questions: jsonb().notNull(),
   duplicateWarnings: jsonb("duplicate_warnings"),
@@ -253,13 +309,41 @@ export const taxiExamQuestionBank = pgTable("taxi_exam_question_bank", {
   sourceQuestionId: text("source_question_id").notNull(),
   createdBy: text("created_by").notNull().references(() => user.id, { onDelete: "restrict" }),
   acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }), // Null until an admin clears the "needs review" tag
   status: text().notNull().default("published"),
+  stemKey: text("stem_key"), // Normalized stem; the whole-bank duplicate guard keys on this
+  // Left over from the embedding near-duplicate guard, which taxi_exam_question_tail
+  // replaced. Nothing reads or writes it; kept so no migration drops stored vectors.
+  embedding: jsonb(),
 }, (t) => [
   uniqueIndex("taxi_exam_question_bank_source_question_uq").on(t.sourceSetId, t.sourceQuestionId),
+  // Backstop for the whole-bank duplicate guard: one published question per stem.
+  uniqueIndex("taxi_exam_question_bank_stem_key_published_uq").on(t.stemKey).where(sql`${t.status} = 'published'`),
   index("taxi_exam_question_bank_section_status_idx").on(t.sectionId, t.status),
   index("taxi_exam_question_bank_section_status_accepted_idx").on(t.sectionId, t.status, t.acceptedAt),
   index("taxi_exam_question_bank_section_difficulty_status_idx").on(t.sectionId, t.difficulty, t.status),
   index("taxi_exam_question_bank_accepted_at_idx").on(t.acceptedAt),
+])
+
+/**
+ * Dedupe index for the question bank: the normalized tail of every saved question's
+ * stem, scoped to one section and difficulty.
+ *
+ * Its own table rather than a bank column, so the repeat check is one indexed lookup
+ * instead of reading every question's JSON. The scope unique index is the guard itself:
+ * two published questions in the same section and difficulty cannot share a tail, while
+ * the same tail is allowed across difficulties.
+ */
+export const taxiExamQuestionTail = pgTable("taxi_exam_question_tail", {
+  id: uuid().defaultRandom().primaryKey(),
+  sectionId: text("section_id").notNull(),
+  difficulty: text("difficulty").notNull(),
+  questionId: text("question_id").notNull(),
+  tail: text("tail").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("taxi_exam_question_tail_question_uq").on(t.questionId),
+  uniqueIndex("taxi_exam_question_tail_scope_uq").on(t.sectionId, t.difficulty, t.tail),
 ])
 
 export const taxiExamQuestionHelp = pgTable("taxi_exam_question_help", {
