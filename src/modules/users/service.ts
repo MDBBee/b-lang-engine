@@ -1,0 +1,189 @@
+/**
+ * Admin management of the `user` table: list, change role, delete, and the per-user
+ * activity summary shown in the admin UI. All functions assume the caller has already
+ * passed requireAuth + requireAdmin — route-level trust boundary, not re-checked here.
+ *
+ * Deletion wipes rows this user owns in every user-scoped table. Some tables use a
+ * cascading FK (session, account, deviceCode, taxiExamSets, taxiExamAttempts,
+ * vocabularyCollections); the rest hold a plain `userId` without an FK, so each must be
+ * deleted explicitly before the `user` row goes. One transaction so a partial delete can
+ * never leave orphan data behind.
+ */
+import { and, count, eq, isNotNull, ne, sql } from "drizzle-orm"
+import { db } from "../../core/database/index.js"
+import {
+  appSettings,
+  chatbotConversations,
+  lectures,
+  notes,
+  progressSummary,
+  taxiExamAttempts,
+  taxiExamSets,
+  testSessions,
+  user,
+  vocabulary,
+} from "../../core/database/schema.js"
+import type { UpdateUserInput } from "./validation.js"
+
+export class UserAdminError extends Error {
+  constructor(message: string, public code: string, public status: number = 400) {
+    super(message)
+    this.name = "UserAdminError"
+  }
+}
+
+export type UserRow = {
+  id: string
+  name: string
+  email: string
+  role: "user" | "admin" | string
+  emailVerified: boolean
+  image: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type UserActivity = {
+  lectures: number
+  notes: number
+  testSessions: { total: number; completed: number }
+  chatbotConversations: number
+  vocabulary: number
+  taxiExamSets: { total: number; completed: number }
+  taxiExamAttempts: { total: number; completed: number }
+}
+
+function toUserRow(row: typeof user.$inferSelect): UserRow {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    emailVerified: row.emailVerified,
+    image: row.image ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }
+}
+
+/** Every registered user, newest first. */
+export async function listUsers(): Promise<UserRow[]> {
+  const rows = await db.select().from(user).orderBy(sql`${user.createdAt} desc`)
+  return rows.map(toUserRow)
+}
+
+/** Load one user or null — null is the admin UI's "unknown id" state. */
+export async function findUser(id: string): Promise<UserRow | null> {
+  const [row] = await db.select().from(user).where(eq(user.id, id)).limit(1)
+  return row ? toUserRow(row) : null
+}
+
+/** Per-user counts shown in the admin activity drawer. One batched round-trip. */
+export async function getUserActivity(userId: string): Promise<UserActivity> {
+  const [[lec], [n], [ts], [tsDone], [cc], [voc], [tes], [tesDone], [tea], [teaDone]] = await Promise.all([
+    db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
+    db.select({ c: count() }).from(notes).where(eq(notes.userId, userId)),
+    db.select({ c: count() }).from(testSessions).where(eq(testSessions.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(testSessions)
+      .where(and(eq(testSessions.userId, userId), isNotNull(testSessions.completedAt))),
+    db.select({ c: count() }).from(chatbotConversations).where(eq(chatbotConversations.userId, userId)),
+    db.select({ c: count() }).from(vocabulary).where(eq(vocabulary.userId, userId)),
+    db.select({ c: count() }).from(taxiExamSets).where(eq(taxiExamSets.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(taxiExamSets)
+      .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.status, "completed"))),
+    db.select({ c: count() }).from(taxiExamAttempts).where(eq(taxiExamAttempts.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(taxiExamAttempts)
+      .where(and(eq(taxiExamAttempts.userId, userId), eq(taxiExamAttempts.status, "completed"))),
+  ])
+
+  return {
+    lectures: Number(lec.c),
+    notes: Number(n.c),
+    testSessions: { total: Number(ts.c), completed: Number(tsDone.c) },
+    chatbotConversations: Number(cc.c),
+    vocabulary: Number(voc.c),
+    taxiExamSets: { total: Number(tes.c), completed: Number(tesDone.c) },
+    taxiExamAttempts: { total: Number(tea.c), completed: Number(teaDone.c) },
+  }
+}
+
+/** Change a role. Can't change your own role, can't demote the last admin. */
+export async function updateUser(
+  actorId: string,
+  targetId: string,
+  input: UpdateUserInput,
+): Promise<UserRow> {
+  const target = await findUser(targetId)
+  if (!target) throw new UserAdminError("User not found.", "NOT_FOUND", 404)
+
+  if (input.role !== undefined && input.role !== target.role) {
+    if (actorId === targetId) {
+      throw new UserAdminError("You cannot change your own role.", "SELF_ROLE_CHANGE", 400)
+    }
+    if (target.role === "admin" && input.role !== "admin") {
+      const [{ c }] = await db
+        .select({ c: count() })
+        .from(user)
+        .where(and(eq(user.role, "admin"), ne(user.id, targetId)))
+      if (Number(c) === 0) {
+        throw new UserAdminError(
+          "This is the last admin. Promote another user first.",
+          "LAST_ADMIN",
+          400,
+        )
+      }
+    }
+  }
+
+  const [updated] = await db
+    .update(user)
+    .set({ ...(input.role !== undefined ? { role: input.role } : {}) })
+    .where(eq(user.id, targetId))
+    .returning()
+  return toUserRow(updated)
+}
+
+/**
+ * Delete a user and every row keyed to them. Cannot delete yourself, and cannot delete
+ * the last admin. All wipes run in one transaction so a failure leaves nothing partial.
+ */
+export async function deleteUser(actorId: string, targetId: string): Promise<void> {
+  if (actorId === targetId) {
+    throw new UserAdminError("You cannot delete your own account from here.", "SELF_DELETE", 400)
+  }
+  const target = await findUser(targetId)
+  if (!target) throw new UserAdminError("User not found.", "NOT_FOUND", 404)
+
+  if (target.role === "admin") {
+    const [{ c }] = await db
+      .select({ c: count() })
+      .from(user)
+      .where(and(eq(user.role, "admin"), ne(user.id, targetId)))
+    if (Number(c) === 0) {
+      throw new UserAdminError(
+        "This is the last admin. Promote another user first.",
+        "LAST_ADMIN",
+        400,
+      )
+    }
+  }
+
+  await db.transaction(async (tx) => {
+    // Tables without a cascading FK to user.id — each needs an explicit delete.
+    await tx.delete(appSettings).where(eq(appSettings.userId, targetId))
+    await tx.delete(progressSummary).where(eq(progressSummary.userId, targetId))
+    await tx.delete(vocabulary).where(eq(vocabulary.userId, targetId))
+    await tx.delete(chatbotConversations).where(eq(chatbotConversations.userId, targetId))
+    await tx.delete(testSessions).where(eq(testSessions.userId, targetId))
+    await tx.delete(notes).where(eq(notes.userId, targetId))
+    await tx.delete(lectures).where(eq(lectures.userId, targetId))
+    // CASCADE handles session, account, device_code, taxi_exam_*, vocabulary_collections.
+    await tx.delete(user).where(eq(user.id, targetId))
+  })
+}

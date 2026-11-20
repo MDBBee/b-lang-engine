@@ -118,6 +118,54 @@ export class TaxiExamBankService {
     return rows.map((row) => toBankQuestion(row));
   }
 
+  /** One question by its UUID. 404 when the id is unknown or the question is retired. */
+  async getQuestionById(questionId: string): Promise<BankQuestion> {
+    const [row] = await db.select({
+      questionId: taxiExamQuestionBank.questionId,
+      difficulty: taxiExamQuestionBank.difficulty,
+      acceptedAt: taxiExamQuestionBank.acceptedAt,
+      reviewedAt: taxiExamQuestionBank.reviewedAt,
+      question: taxiExamQuestionBank.question,
+    }).from(taxiExamQuestionBank)
+      .where(and(
+        eq(taxiExamQuestionBank.questionId, questionId),
+        eq(taxiExamQuestionBank.status, "published"),
+      ))
+      .limit(1);
+    if (!row) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
+    return toBankQuestion(row);
+  }
+
+  /**
+   * One question by its 1-based position within a section, in the same order the admin
+   * UI shows: newest first, with id as the tie-breaker. Lets an agent address "the first
+   * question in Passenger assistance" without pulling the whole list.
+   */
+  async getQuestionByPosition(
+    sectionId: TaxiExamSectionId,
+    position: number,
+  ): Promise<BankQuestion> {
+    if (!Number.isInteger(position) || position < 1) {
+      throw new TaxiExamError("Position must be a positive whole number.", 400, "VALIDATION_ERROR");
+    }
+    const [row] = await db.select({
+      questionId: taxiExamQuestionBank.questionId,
+      difficulty: taxiExamQuestionBank.difficulty,
+      acceptedAt: taxiExamQuestionBank.acceptedAt,
+      reviewedAt: taxiExamQuestionBank.reviewedAt,
+      question: taxiExamQuestionBank.question,
+    }).from(taxiExamQuestionBank)
+      .where(and(
+        eq(taxiExamQuestionBank.sectionId, sectionId),
+        eq(taxiExamQuestionBank.status, "published"),
+      ))
+      .orderBy(desc(taxiExamQuestionBank.acceptedAt), asc(taxiExamQuestionBank.questionId))
+      .limit(1)
+      .offset(position - 1);
+    if (!row) throw new TaxiExamError("No question at that position in this section.", 404, "QUESTION_NOT_FOUND");
+    return toBankQuestion(row);
+  }
+
   /**
    * Apply wording corrections to a question already in the bank.
    *

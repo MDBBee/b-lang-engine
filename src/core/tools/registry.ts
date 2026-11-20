@@ -47,6 +47,7 @@ export type ToolDefinition = {
 const READ_ONLY = new Set([
   "list_sections",
   "list_questions",
+  "get_question",
   "get_section_sources",
   "find_duplicate_questions",
 ])
@@ -123,6 +124,34 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
       })}`,
     }),
     extract: (payload) => field(payload, "questions"),
+  },
+  {
+    name: "get_question",
+    title: "Get one bank question",
+    access: "admin",
+    description: [
+      "Read a single bank question in full. Pass either its UUID (`questionId`) or a section",
+      "id plus a 1-based `position` (newest first, the same order list_questions uses).",
+      "Use this instead of list_questions when only one question is needed — the list is large.",
+    ].join(" "),
+    inputSchema: {
+      questionId: z.string().min(1).optional(),
+      sectionId: taxiExamSectionIdSchema.optional(),
+      position: z.number().int().min(1).optional(),
+    },
+    request: (args) => {
+      if (typeof args.questionId === "string" && args.questionId.length > 0) {
+        return { method: "GET", path: `/api/taxi-exam/bank/questions/${q(args.questionId)}` }
+      }
+      if (typeof args.sectionId === "string" && typeof args.position === "number") {
+        return {
+          method: "GET",
+          path: `/api/taxi-exam/bank/sections/${q(args.sectionId)}/questions/at/${args.position}`,
+        }
+      }
+      throw new Error("Provide either questionId, or sectionId and position.")
+    },
+    extract: (payload) => field(payload, "question"),
   },
   {
     name: "get_section_sources",

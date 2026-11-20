@@ -130,7 +130,6 @@ export async function streamChatMessage(
   }
 
   const context = await buildContext(input, user.id)
-  const systemPrompt = buildChatbotSystemPrompt(context)
 
   const availableModels = await getModelList("chatbot")
   const settings = await getUserSettings(user.id)
@@ -145,6 +144,11 @@ export async function streamChatMessage(
   const toolCapable = new Set(await getToolCallingChatModels())
   const offeredTools = toolsForRole(user.role, { includeWrites: true })
   const declarations = toolDeclarations(offeredTools)
+  const toolSummary = offeredTools.map((tool) => ({
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+  }))
 
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
@@ -170,6 +174,7 @@ export async function streamChatMessage(
     let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
 
     const toolsEnabled = declarations.length > 0 && toolCapable.has(model)
+    const systemPrompt = buildChatbotSystemPrompt(context, toolsEnabled ? toolSummary : undefined)
 
     try {
       const client = createLLMClient(await apiKeyFor(model))

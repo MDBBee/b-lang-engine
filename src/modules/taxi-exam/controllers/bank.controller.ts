@@ -94,6 +94,31 @@ export class BankController {
     }
   }
 
+  /** GET /api/taxi-exam/bank/questions/:id - One question by UUID. */
+  async getQuestion(req: AuthRequest, res: Response) {
+    try {
+      const question = await this.bankService.getQuestionById(req.params.id as string);
+      res.json({ question });
+    } catch (error) {
+      respondWithError(res, error, "Get bank question failed:", "Could not load this question.");
+    }
+  }
+
+  /** GET /api/taxi-exam/bank/sections/:sectionId/questions/at/:position - By 1-based position. */
+  async getQuestionAt(req: AuthRequest, res: Response) {
+    const sectionParsed = taxiExamSectionIdSchema.safeParse(req.params.sectionId);
+    if (!sectionParsed.success) {
+      return res.status(400).json({ error: "Invalid section id.", code: "VALIDATION_ERROR" });
+    }
+    const position = Number(req.params.position);
+    try {
+      const question = await this.bankService.getQuestionByPosition(sectionParsed.data, position);
+      res.json({ question });
+    } catch (error) {
+      respondWithError(res, error, "Get bank question at position failed:", "Could not load this question.");
+    }
+  }
+
   /** PATCH /api/taxi-exam/bank/questions/:id - Correct one question. */
   async updateQuestion(req: AuthRequest, res: Response) {
     const parsed = updateBankQuestionSchema.safeParse(req.body);

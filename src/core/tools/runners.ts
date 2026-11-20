@@ -9,6 +9,7 @@
  */
 import { z } from "zod"
 import { TaxiExamBankService } from "../../modules/taxi-exam/services/bank.service.js"
+import { TaxiExamError } from "../../modules/taxi-exam/errors.js"
 import type { TaxiExamDifficulty, TaxiExamSectionId } from "../../modules/taxi-exam/questions.js"
 import type {
   GenerateBankQuestionsInput,
@@ -40,6 +41,19 @@ const RUNNERS: Record<string, Runner> = {
       args.sectionId as TaxiExamSectionId,
       args.difficulty as TaxiExamDifficulty | undefined,
     ),
+  get_question: (_ctx, args) => {
+    if (typeof args.questionId === "string" && args.questionId.length > 0) {
+      return bank.getQuestionById(args.questionId)
+    }
+    if (typeof args.sectionId === "string" && typeof args.position === "number") {
+      return bank.getQuestionByPosition(args.sectionId as TaxiExamSectionId, args.position)
+    }
+    throw new TaxiExamError(
+      "Provide either questionId, or sectionId and position.",
+      400,
+      "VALIDATION_ERROR",
+    )
+  },
   get_section_sources: (_ctx, args) =>
     bank.sectionSources(
       args.sectionId as TaxiExamSectionId,

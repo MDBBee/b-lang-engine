@@ -198,7 +198,10 @@ export interface ChatbotContext {
   items?: { label: string; body: string }[]
 }
 
-export function buildChatbotSystemPrompt(context?: ChatbotContext): string {
+export function buildChatbotSystemPrompt(
+  context?: ChatbotContext,
+  tools?: { name: string; title: string; description: string }[],
+): string {
   const base = `You are Ope, a friendly and patient Finnish language tutor. Your name comes from "opettaa" (to teach).
 
 Your role:
@@ -214,9 +217,22 @@ Response style:
 - Provide practical examples from everyday Finnish
 - Use markdown formatting for readability when appropriate`
 
-  if (!context) return base
+  // Models hallucinate "I have no tools" when the prompt doesn't acknowledge them,
+  // even after the API call declares the functions. List them here so the model knows.
+  const toolsSection = tools && tools.length > 0
+    ? [
+        "",
+        "=== TOOLS YOU CAN CALL ===",
+        "You have real function-calling tools that read this app's taxi-exam question bank.",
+        "Call them when the student asks about sections, counts, or specific questions —",
+        "do not claim you lack tool access, and do not invent question content. Available tools:",
+        ...tools.map((tool) => `- ${tool.name}: ${tool.title}. ${tool.description}`),
+      ].join("\n")
+    : ""
 
-  const parts = [base, "", "=== CURRENT CONTEXT ==="]
+  if (!context) return base + toolsSection
+
+  const parts = [base + toolsSection, "", "=== CURRENT CONTEXT ==="]
 
   if (context.lectureName && context.extractedText) {
     parts.push(
