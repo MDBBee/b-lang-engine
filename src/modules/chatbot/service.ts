@@ -111,7 +111,12 @@ const MAX_TOOL_ROUNDS = 3
 /** How much of a tool result is fed back to the model. */
 const TOOL_RESULT_LIMIT = 20000
 
-export type ChatUser = { id: string; role: string }
+export type ChatUser = {
+  id: string
+  role: string
+  /** The caller's cookie header, forwarded when the chatbot runs a tool via loopback. */
+  cookie: string
+}
 
 export async function streamChatMessage(
   user: ChatUser,
@@ -273,6 +278,7 @@ export async function streamChatMessage(
             const result = await executeTool(call.name, parseToolArguments(call), {
               userId: user.id,
               role: user.role,
+              cookie: user.cookie,
             })
             send("tool_result", { id: call.id, name: call.name, ok: true })
             messages.push({
@@ -436,7 +442,11 @@ function safeToolArguments(raw: string): Record<string, unknown> {
  * different paths to the same delete.
  */
 export async function runConfirmedTool(user: ChatUser, input: ExecuteToolInput): Promise<unknown> {
-  return executeTool(input.name, input.arguments ?? {}, { userId: user.id, role: user.role })
+  return executeTool(input.name, input.arguments ?? {}, {
+    userId: user.id,
+    role: user.role,
+    cookie: user.cookie,
+  })
 }
 
 function isTransientError(error: unknown): boolean {

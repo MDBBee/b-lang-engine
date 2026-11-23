@@ -12,7 +12,7 @@
  * "404 no endpoints support these parameters" — is a real "fail".
  */
 import OpenAI from "openai"
-import { eq } from "drizzle-orm"
+import { eq, isNull } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { createLLMClient } from "./client.js"
@@ -84,18 +84,27 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Stage 1: read the provider's declared capabilities from OpenRouter's public list. */
-export async function declareModel(value: string): Promise<DeclaredCapabilities> {
+/** One unauthenticated GET returning every model OpenRouter lists. */
+async function fetchOpenRouterModels(): Promise<OpenRouterModel[]> {
   const response = await fetch(OPENROUTER_MODELS_URL)
   if (!response.ok) {
     throw new VerifyError(`OpenRouter model list answered ${response.status}.`, "DECLARE_FAILED", 502)
   }
   const payload = (await response.json()) as { data?: OpenRouterModel[] }
-  const model = payload.data?.find((candidate) => candidate.id === value)
+  return payload.data ?? []
+}
+
+/** Stage 1: read the provider's declared capabilities from OpenRouter's public list. */
+export async function declareModel(value: string): Promise<DeclaredCapabilities> {
+  const model = (await fetchOpenRouterModels()).find((candidate) => candidate.id === value)
   if (!model) {
     throw new VerifyError(`${value} is not in OpenRouter's model list.`, "MODEL_NOT_LISTED", 404)
   }
+  return declaredFrom(model, value)
+}
 
+/** Read one OpenRouter list entry into the columns the catalogue stores. */
+function declaredFrom(model: OpenRouterModel, value: string): DeclaredCapabilities {
   const params = model.supported_parameters ?? []
   // OpenRouter titles read "OpenAI: GPT-4o-mini"; fall back to the id prefix.
   const [titleVendor, ...titleRest] = (model.name ?? "").split(": ")
@@ -289,4 +298,62 @@ export async function verifyModel(value: string): Promise<LlmModel> {
     .returning()
 
   return updated
+}
+
+/**
+ * Fill in the provider's declared capabilities for models that have never been
+ * declared, so the catalogue reflects what the provider says without an admin having
+ * to press Verify on each row.
+ *
+ * `declaredAt IS NULL` is the marker for "never declared". The seven seeded models
+ * were inserted by migration 0011 rather than through `createModel`, so they never ran
+ * stage 1 and sat at the column defaults — `declaredToolCalling` false — which read as
+ * "this model cannot use tools" rather than "nobody has asked yet".
+ *
+ * Only stage 1 runs here: it is one unauthenticated GET for the whole list, needs no
+ * API key and spends nothing. Probing is left to the admin's explicit Verify, because
+ * that costs real inference per model.
+ *
+ * Rows already declared are left alone, so this never overwrites an admin's Verify.
+ */
+export async function declareUndeclaredModels(): Promise<{ declared: string[]; missing: string[] }> {
+  const rows = await db
+    .select({ value: llmModels.value })
+    .from(llmModels)
+    .where(isNull(llmModels.declaredAt))
+
+  if (rows.length === 0) return { declared: [], missing: [] }
+
+  const listed = await fetchOpenRouterModels()
+  const byId = new Map(listed.map((model) => [model.id, model]))
+  const now = new Date()
+  const declared: string[] = []
+  const missing: string[] = []
+
+  for (const { value } of rows) {
+    const entry = byId.get(value)
+    if (!entry) {
+      missing.push(value)
+      continue
+    }
+    const capabilities = declaredFrom(entry, value)
+    await db
+      .update(llmModels)
+      .set({
+        label: capabilities.label,
+        vendor: capabilities.vendor,
+        declaredToolCalling: capabilities.declaredToolCalling,
+        declaredStructuredOutputs: capabilities.declaredStructuredOutputs,
+        declaredVision: capabilities.declaredVision,
+        pricingIn: capabilities.pricingIn,
+        pricingOut: capabilities.pricingOut,
+        contextWindow: capabilities.contextWindow ?? undefined,
+        declaredAt: now,
+        updatedAt: now,
+      })
+      .where(eq(llmModels.value, value))
+    declared.push(value)
+  }
+
+  return { declared, missing }
 }

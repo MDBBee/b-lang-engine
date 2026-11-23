@@ -39,7 +39,11 @@ router.post(
     try {
       const input = sendMessageSchema.parse(req.body)
       await service.streamChatMessage(
-        { id: req.user!.id, role: req.user!.role ?? "" },
+        {
+          id: req.user!.id,
+          role: req.user!.role ?? "",
+          cookie: req.headers.cookie ?? "",
+        },
         input,
         res,
       )
@@ -78,7 +82,11 @@ router.post(
     try {
       const input = executeToolSchema.parse(req.body)
       const result = await service.runConfirmedTool(
-        { id: req.user!.id, role: req.user!.role ?? "" },
+        {
+          id: req.user!.id,
+          role: req.user!.role ?? "",
+          cookie: req.headers.cookie ?? "",
+        },
         input,
       )
       res.json({ ok: true, result: result ?? null })

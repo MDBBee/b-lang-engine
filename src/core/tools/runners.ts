@@ -1,20 +1,22 @@
 /**
- * The in-app door's tool execution: the same catalogue as the MCP (`registry.ts`),
- * but run as a direct service call inside the logged-in request instead of an HTTP
- * round trip with a bearer token.
+ * The in-app door's tool execution.
  *
- * This module imports the database, so the MCP server must never import it. That is
- * exactly why it is separate from `registry.ts`, which stays DB-free (see the note
- * at the top of that file).
+ * Instead of duplicating a per-tool dispatch table here (which has to be updated every
+ * time a new tool is added), this runner **reuses the registry's HTTP mapping** — exactly
+ * what the MCP server does. For each tool call, we build the engine HTTP request via
+ * `tool.request(args)`, send it over a loopback fetch, forwarding the user's session
+ * cookie, and then run `tool.extract` on the response.
+ *
+ * Net effect: adding a new tool is one edit — register it in `registry.ts` and both the
+ * MCP server and the in-app chatbot pick it up automatically. There is no more
+ * hand-maintained runner map that can drift from the catalogue.
+ *
+ * This module may import no database or feature service — the request goes out through
+ * the engine's own HTTP stack, which re-runs `requireAuth` / `requireAdmin` on each
+ * route. That is the trust boundary, and it is the same one MCP crosses.
  */
 import { z } from "zod"
-import { TaxiExamBankService } from "../../modules/taxi-exam/services/bank.service.js"
-import { TaxiExamError } from "../../modules/taxi-exam/errors.js"
-import type { TaxiExamDifficulty, TaxiExamSectionId } from "../../modules/taxi-exam/questions.js"
-import type {
-  GenerateBankQuestionsInput,
-  UpdateBankQuestionInput,
-} from "../../modules/taxi-exam/validators/index.js"
+import { env } from "../config.js"
 import { findTool, toolAllowed } from "./registry.js"
 
 export class ToolError extends Error {
@@ -28,66 +30,26 @@ export class ToolError extends Error {
   }
 }
 
-export type ToolContext = { userId: string; role: string }
+export type ToolContext = {
+  userId: string
+  role: string
+  /** The caller's session cookie, forwarded verbatim so requireAuth sees the same user. */
+  cookie: string
+  /** Base URL for the engine's own HTTP API. Defaults to loopback on `env.PORT`. */
+  engineUrl?: string
+}
 
-const bank = new TaxiExamBankService()
-
-type Runner = (ctx: ToolContext, args: Record<string, unknown>) => Promise<unknown> | unknown
-
-const RUNNERS: Record<string, Runner> = {
-  list_sections: () => bank.listSections(),
-  list_questions: (_ctx, args) =>
-    bank.listSectionQuestions(
-      args.sectionId as TaxiExamSectionId,
-      args.difficulty as TaxiExamDifficulty | undefined,
-    ),
-  get_question: (_ctx, args) => {
-    if (typeof args.questionId === "string" && args.questionId.length > 0) {
-      return bank.getQuestionById(args.questionId)
-    }
-    if (typeof args.sectionId === "string" && typeof args.position === "number") {
-      return bank.getQuestionByPosition(args.sectionId as TaxiExamSectionId, args.position)
-    }
-    throw new TaxiExamError(
-      "Provide either questionId, or sectionId and position.",
-      400,
-      "VALIDATION_ERROR",
-    )
-  },
-  get_section_sources: (_ctx, args) =>
-    bank.sectionSources(
-      args.sectionId as TaxiExamSectionId,
-      (args.focus as string | undefined) ?? "",
-    ),
-  find_duplicate_questions: (_ctx, args) =>
-    bank.findDuplicates(args.sectionId as TaxiExamSectionId | undefined),
-  create_question: (ctx, args) =>
-    bank.createQuestion(
-      ctx.userId,
-      args.sectionId as TaxiExamSectionId,
-      args.difficulty as TaxiExamDifficulty,
-      args.question,
-    ),
-  generate_questions: (ctx, args) =>
-    bank.generateQuestions(ctx.userId, args as unknown as GenerateBankQuestionsInput),
-  update_question: (_ctx, args) => {
-    const { questionId, ...edit } = args
-    return bank.updateQuestion(questionId as string, edit as UpdateBankQuestionInput)
-  },
-  generate_question_help: (_ctx, args) => bank.questionHelp(args.questionId as string),
-  mark_question_reviewed: (_ctx, args) => bank.markReviewed(args.questionId as string),
-  delete_question: async (_ctx, args) => {
-    await bank.deleteQuestion(args.questionId as string)
-    return { deleted: args.questionId }
-  },
+function baseUrl(ctx: ToolContext): string {
+  return ctx.engineUrl ?? `http://127.0.0.1:${env.PORT}`
 }
 
 /**
  * Validate and run one tool as this user.
  *
- * The access check lives here because this is the trust boundary: it applies the same
- * whether the call was proposed by the model or confirmed by the user, so a confirmed
- * write can never reach a service the caller is not allowed to touch.
+ * The role check here mirrors the registry's own access ladder so an unauthorised call is
+ * refused before any HTTP round trip. The route it dispatches to re-applies requireAdmin
+ * if applicable — the catalogue and the route guards are the same trust boundary from
+ * two directions.
  */
 export async function executeTool(
   name: string,
@@ -100,9 +62,38 @@ export async function executeTool(
     throw new ToolError(`${name} is available to admins only.`, "FORBIDDEN", 403)
   }
 
-  const runner = RUNNERS[name]
-  if (!runner) throw new ToolError(`${name} has no in-app runner.`, "TOOL_NOT_RUNNABLE", 501)
-
   const args = tool.inputSchema ? z.object(tool.inputSchema).parse(rawArgs) : {}
-  return runner(ctx, args as Record<string, unknown>)
+  const request = tool.request(args as Record<string, unknown>)
+
+  const response = await fetch(new URL(request.path, baseUrl(ctx)), {
+    method: request.method,
+    headers: {
+      ...(ctx.cookie ? { cookie: ctx.cookie } : {}),
+      ...(request.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: request.body === undefined ? undefined : JSON.stringify(request.body),
+  })
+
+  if (response.status === 204) {
+    return tool.extract ? tool.extract(null, args as Record<string, unknown>) : null
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | { error?: string; code?: string }
+    | Record<string, unknown>
+    | null
+
+  if (!response.ok) {
+    const message =
+      (payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error
+        : null) ?? `The engine answered ${response.status}.`
+    const code =
+      (payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string"
+        ? payload.code
+        : null) ?? "TOOL_ERROR"
+    throw new ToolError(message, code, response.status)
+  }
+
+  return tool.extract ? tool.extract(payload, args as Record<string, unknown>) : payload
 }

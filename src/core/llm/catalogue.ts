@@ -101,16 +101,22 @@ export async function getModelList(task: LlmTask): Promise<string[]> {
 }
 
 /**
- * Chat models that can actually drive a tool loop.
+ * Chat models that can drive a tool loop.
  *
- * The tool-calling probe must have **passed**, not merely been declared: increment 2
- * caught a model that advertises `tools` and then answers in prose, which would make
- * the loop silently do nothing. So this is the one capability where a declaration is
- * not good enough.
+ * Uses the same `capable` rule as every other capability: a passed probe proves it, a
+ * failed probe disqualifies, and otherwise the provider's declaration is trusted. An
+ * earlier version demanded a passed probe here, because a model that advertises `tools`
+ * and then answers in prose makes the loop do nothing. That cost more than it saved: no
+ * seeded model has ever been probed, so the chatbot silently had no tools at all until
+ * an admin verified a model by hand. The failure it guarded against is mild — the loop
+ * sees no tool calls, breaks, and answers in prose, which is what it would have done
+ * anyway — while the cost was the whole feature being dark.
  */
 export async function getToolCallingChatModels(): Promise<string[]> {
   const rows = await getModelsForTask("chatbot")
-  return rows.filter((model) => model.probedToolCalling === "pass").map((model) => model.value)
+  return rows
+    .filter((model) => capable(model.declaredToolCalling, model.probedToolCalling))
+    .map((model) => model.value)
 }
 
 export async function findModel(value: string): Promise<LlmModel | null> {
