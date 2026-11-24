@@ -80,7 +80,7 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
   // than per session so an "all" test, whose session subtest is "all", still counts
   // towards each of the five skills it covered.
   const answered = await db
-    .select({ score: testQuestions.score, questionType: testQuestions.questionType })
+    .select({ score: testQuestions.score })
     .from(testQuestions)
     .innerJoin(testSessions, eq(testQuestions.sessionId, testSessions.id))
     .where(
@@ -94,9 +94,11 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
       )
     )
 
-  // An open_ended answer gets written feedback from the tutor, never a score, so
-  // including it would drag every level down to 1 whatever the student wrote.
-  const scored = answered.filter((question) => question.questionType !== "open_ended")
+  // Every question of a completed test now carries a mark: the auto-scored kinds from
+  // comparing against the correct answer, the open-ended ones from the examiner's review.
+  // They were excluded here while open_ended always scored 0 and would have held writing
+  // and speaking at level 1 for good.
+  const scored = answered.filter((question) => question.score !== null)
   if (scored.length === 0) return
 
   // A percentage. `testSessions.score` is a count of correct answers, so comparing it

@@ -213,6 +213,13 @@ export const testQuestions = pgTable("test_questions", {
   userAnswer: text(),
   score: integer(),
   feedback: text(),
+  /**
+   * The English readings of `feedback`, as `{ logical, literal }`.
+   *
+   * Cached so reopening a finished test does not pay for a translation already made. Null
+   * until the student presses Translate on that review.
+   */
+  feedbackTranslation: jsonb(),
 }, (t) => [
   index("test_questions_session_id_idx").on(t.sessionId)
 ])

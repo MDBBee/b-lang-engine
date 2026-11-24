@@ -1,5 +1,5 @@
 import { Router } from "express"
-import type { Response } from "express"
+import type { NextFunction, Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import {
   createTestSchema,
@@ -11,7 +11,11 @@ import {
   generateTest,
   getTestWithQuestions,
   saveAnswers,
+  retakeTest,
+  retryTestQuestion,
   updateTestQuestion,
+  reviewQuestion,
+  translateFeedback,
   getUserTests,
   completeTest,
   evaluateTestStream,
@@ -109,6 +113,16 @@ router.patch("/:id/answers", requireAuth, async (req: AuthRequest, res: Response
         code: "INTERNAL_ERROR",
       })
     }
+  }
+})
+
+// POST /api/tests/:id/retake - Reset a test session and all of its answers/reviews
+router.post("/:id/retake", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const result = await retakeTest(req.params.id as string, req.user!.id)
+    res.json(result)
+  } catch (error) {
+    next(error)
   }
 })
 
@@ -217,6 +231,60 @@ router.patch(
       }
     }
   }
+)
+
+// POST /api/tests/:id/questions/:questionId/retry - Clear one answer and its review
+router.post(
+  "/:id/questions/:questionId/retry",
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = await retryTestQuestion(
+        req.params.id as string,
+        req.params.questionId as string,
+        req.user!.id,
+      )
+      res.json(result)
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// POST /api/tests/:id/questions/:questionId/review - Review one answer mid-test
+router.post(
+  "/:id/questions/:questionId/review",
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = await reviewQuestion(
+        req.params.id as string,
+        req.params.questionId as string,
+        req.user!.id,
+      )
+      res.json(result)
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// POST /api/tests/:id/questions/:questionId/feedback-translation - English of one review
+router.post(
+  "/:id/questions/:questionId/feedback-translation",
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = await translateFeedback(
+        req.params.id as string,
+        req.params.questionId as string,
+        req.user!.id,
+      )
+      res.json(result)
+    } catch (error) {
+      next(error)
+    }
+  },
 )
 
 export default router

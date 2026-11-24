@@ -12,6 +12,59 @@ const LEVEL_GUIDANCE: Record<YKILevel, string> = {
   C2: "Mastery level. Native-level proficiency, complex literary texts, subtle distinctions.",
 }
 
+/**
+ * What language each skill's question may be written in.
+ *
+ * One rule decides all five: **the question must never contain what the student is being
+ * tested on.** That cuts in opposite directions depending on the skill, which is why this
+ * cannot be a single global instruction.
+ *
+ * - Reading and listening test comprehension of Finnish, so the Finnish question is part
+ *   of the task and an English gloss answers it outright. Finnish only.
+ * - Writing and speaking test production of Finnish, so any Finnish in the prompt hands
+ *   over the words, the spelling and the sentence shape. English only.
+ * - Spelling sits between the two: the carrier sentence has to be Finnish or there is no
+ *   Finnish spelling to get right, but the cue naming the missing word is English, and
+ *   nothing may spell that word out anywhere.
+ *
+ * Stated once here and used by both the per-skill prompts and the mixed "all" prompt, so
+ * the two cannot drift apart.
+ */
+export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
+  reading: [
+    "LANGUAGE: Finnish only. The question, the options and the passage are all Finnish.",
+    'Never add an English translation of the question — "Mihin I-juna menee? (Where does the',
+    'I train go?)" tells the student what the Finnish asked, which was the thing being tested.',
+  ].join("\n"),
+  listening: [
+    "LANGUAGE: Finnish only. The scenario, the question and the options are all Finnish.",
+    "Never add an English translation of the question or of the scenario: understanding the",
+    "Finnish is the whole task, so a gloss completes it for the student.",
+  ].join("\n"),
+  writing: [
+    "LANGUAGE: English only. Put no Finnish in the question at all.",
+    "The student writes the Finnish, so Finnish in the prompt supplies the vocabulary, the",
+    "spelling and the sentence shape they were meant to produce. Name the topic and what to",
+    "cover, in English, and let them find the Finnish.",
+  ].join("\n"),
+  speaking: [
+    "LANGUAGE: English only. Put no Finnish in the question at all.",
+    'The student says the Finnish, so a Finnish prompt is the answer printed above the answer',
+    'box — "Sano ääneen: lentoasema, lippu, juna" leaves nothing to do but read it back.',
+    "Where the task is to say particular words or ask a particular thing, say which in",
+    "English and let the student recall the Finnish.",
+  ].join("\n"),
+  spelling: [
+    "LANGUAGE: a Finnish carrier sentence with one blank, plus a short English cue in",
+    "parentheses at the blank saying which word is missing. Nothing else.",
+    "Do NOT translate the whole sentence: \"Juna lähtee ___ neljä. (The train leaves from",
+    "platform four.)\" names the missing word in English and removes the task.",
+    "Do NOT add a vocabulary hint or glossary anywhere, in the question or the passage: a",
+    '"Vinkki: raide = platform" line hands over the very word being spelled.',
+    "Leave \"passage\" out entirely for these questions.",
+  ].join("\n"),
+}
+
 export function buildReadingPrompt(content: string, level: YKILevel, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${LEVEL_GUIDANCE[level]}
@@ -20,8 +73,9 @@ Task: Generate ${questionCount} multiple-choice and true/false reading comprehen
 CONTENT:
 ${content}
 
+${QUESTION_LANGUAGE_RULES.reading}
+
 REQUIREMENTS:
-- Questions must be in Finnish (with English translations where helpful)
 - Difficulty must match ${level} level
 - Include a reading passage in Finnish
 - Provide 4 options for multiple-choice questions
@@ -33,14 +87,14 @@ OUTPUT FORMAT:
   {
     "type": "multiple_choice",
     "passage": "Finnish passage here",
-    "question": "What is the main topic?",
+    "question": "Mikä on tekstin aihe?",
     "options": ["Perhe", "Ruoka", "Työ", "Sää"],
     "correctAnswer": "Ruoka"
   },
   {
     "type": "true_false",
     "passage": "Finnish passage here",
-    "question": "The text mentions family members.",
+    "question": "Teksti kertoo perheenjäsenistä.",
     "correctAnswer": "true"
   }
 ]`
@@ -54,9 +108,10 @@ Task: Generate ${questionCount} open-ended writing prompts based on this Finnish
 CONTENT:
 ${content}
 
+${QUESTION_LANGUAGE_RULES.writing}
+
 REQUIREMENTS:
 - Prompts must be appropriate for ${level} level
-- Write prompts in Finnish (with English translation in parentheses)
 - Questions should encourage writing practice (essays, paragraphs, sentences based on level)
 - Return ONLY valid JSON array, no markdown, no explanation
 
@@ -64,7 +119,7 @@ OUTPUT FORMAT:
 [
   {
     "type": "open_ended",
-    "question": "Kirjoita lyhyt teksti perheestäsi. (Write a short text about your family.)",
+    "question": "Write a short text about your family. Say how many people there are and what they do.",
     "correctAnswer": "open_ended"
   }
 ]`
@@ -78,9 +133,10 @@ Task: Generate ${questionCount} listening comprehension questions (text-based sc
 CONTENT:
 ${content}
 
+${QUESTION_LANGUAGE_RULES.listening}
+
 REQUIREMENTS:
 - Create realistic listening scenarios (dialogues, announcements, conversations)
-- Write scenarios in Finnish with English translation
 - Multiple-choice questions about the scenario
 - 4 options per question
 - "correctAnswer" must be the full text of the correct option, copied exactly from "options" — never a letter or an index
@@ -91,10 +147,10 @@ OUTPUT FORMAT:
 [
   {
     "type": "multiple_choice",
-    "passage": "Scenario: Two people discussing weather. 'Hei, miten menee? - Ihan hyvin, kiitos. Sää on tänään kaunis, eikö niin? - Kyllä, aurinko paistaa ja on lämmin.'",
-    "question": "What are they talking about?",
-    "options": ["Food", "Weather", "Work", "Family"],
-    "correctAnswer": "Weather"
+    "passage": "Kuulutus: I-juna lentoasemalle lähtee raiteelta neljä kello 8.20.",
+    "question": "Miltä raiteelta juna lähtee?",
+    "options": ["Raiteelta kaksi.", "Raiteelta kolme.", "Raiteelta neljä.", "Raiteelta viisi."],
+    "correctAnswer": "Raiteelta neljä."
   }
 ]`
 }
@@ -107,9 +163,10 @@ Task: Generate ${questionCount} speaking practice prompts based on this Finnish 
 CONTENT:
 ${content}
 
+${QUESTION_LANGUAGE_RULES.speaking}
+
 REQUIREMENTS:
 - Prompts for speaking practice (pronunciation, conversation, description)
-- Write in Finnish with English translation
 - Appropriate for ${level} level
 - Include guidance on what to say
 - Return ONLY valid JSON array, no markdown, no explanation
@@ -118,7 +175,12 @@ OUTPUT FORMAT:
 [
   {
     "type": "open_ended",
-    "question": "Kuvaile huonettasi. (Describe your room.) Say at least 5 sentences about furniture, colors, and what you see.",
+    "question": "Say aloud the Finnish words for: airport, ticket, train, platform, stop. Say each word twice.",
+    "correctAnswer": "open_ended"
+  },
+  {
+    "type": "open_ended",
+    "question": "Describe your room. Say at least 5 sentences about furniture, colours, and what you see.",
     "correctAnswer": "open_ended"
   }
 ]`
@@ -132,12 +194,14 @@ Task: Generate ${questionCount} fill-in-the-blank spelling questions based on th
 CONTENT:
 ${content}
 
+${QUESTION_LANGUAGE_RULES.spelling}
+
 REQUIREMENTS:
 - Focus on Finnish vocabulary spelling
 - Appropriate for ${level} level (A1: basic words, C2: complex terms)
-- Show context sentence with blank
-- Provide the correct answer
-- Include English translation of the word
+- Show the context sentence with one blank
+- The answer must be the inflected form the sentence needs, so the student has to get the
+  ending right as well as the stem
 - Return ONLY valid JSON array, no markdown, no explanation
 
 OUTPUT FORMAT:
@@ -145,8 +209,7 @@ OUTPUT FORMAT:
   {
     "type": "fill_blank",
     "question": "Minulla on ___ (beautiful) koti.",
-    "correctAnswer": "kaunis",
-    "passage": "Vocabulary: kaunis = beautiful"
+    "correctAnswer": "kaunis"
   }
 ]`
 }
@@ -171,11 +234,11 @@ export function allocateSkillCounts(questionCount: number): Record<Subtest, numb
 
 /** The JSON shape and content rule for each skill inside a mixed test. */
 const MIXED_SKILL_SPECS: Record<Subtest, string> = {
-  reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false".',
-  writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended".',
-  listening: 'a listening scenario (dialogue, announcement) written out in the passage. Use "multiple_choice" with 4 options.',
-  speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended".',
-  spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the missing word as "correctAnswer".',
+  reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
+  writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, with no Finnish in it.',
+  listening: 'a listening scenario (dialogue, announcement) written out in the passage. Use "multiple_choice" with 4 options. Scenario, question and options all in FINNISH ONLY, with no English gloss.',
+  speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
+  spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
 }
 
 /**
@@ -201,8 +264,13 @@ ${content}
 EXACT MIX REQUIRED (every question must carry its "subtest"):
 ${breakdown}
 
+LANGUAGE — this differs per skill, and the rule for each is part of its line above.
+The single rule behind all five: a question must never contain the thing being tested.
+Reading and listening questions are Finnish only, because understanding the Finnish IS the
+task. Writing and speaking questions are English only, because the student has to produce
+the Finnish. Spelling is a Finnish sentence with an English cue at the blank and no glossary.
+
 REQUIREMENTS:
-- Questions must be in Finnish (with English translations where helpful)
 - Difficulty must match ${level} level
 - Group the questions by skill, in the order listed above
 - For a multiple-choice question, "correctAnswer" must be the full text of the correct option, copied exactly from "options" — not a letter
@@ -214,22 +282,21 @@ OUTPUT FORMAT:
     "subtest": "reading",
     "type": "multiple_choice",
     "passage": "Finnish passage here",
-    "question": "What is the main topic?",
+    "question": "Mikä on tekstin aihe?",
     "options": ["Perhe", "Ruoka", "Työ", "Sää"],
     "correctAnswer": "Ruoka"
   },
   {
     "subtest": "writing",
     "type": "open_ended",
-    "question": "Kirjoita lyhyt teksti perheestäsi. (Write a short text about your family.)",
+    "question": "Write two short sentences about your family. Say how many people there are.",
     "correctAnswer": "open_ended"
   },
   {
     "subtest": "spelling",
     "type": "fill_blank",
     "question": "Minulla on ___ (beautiful) koti.",
-    "correctAnswer": "kaunis",
-    "passage": "Vocabulary: kaunis = beautiful"
+    "correctAnswer": "kaunis"
   }
 ]`
 }
@@ -239,7 +306,30 @@ export function buildEvaluationSystemPrompt(subtest: Subtest): string {
     ? "Finnish writing examiner"
     : "Finnish speaking examiner"
 
-  return `You are a ${role} for YKI exams. Evaluate the student's answer and provide constructive feedback in 3-4 sentences. Respond in Finnish with English translations for key corrections. Be encouraging but precise about grammar and vocabulary issues.`
+  // Finnish only, no inline English. The student presses Translation on a review the same
+  // way they do on a lesson, so an inline gloss here is the translation twice over and
+  // leaves the Translate control with half a job.
+  return `You are a ${role} for YKI exams. Evaluate the student's answer and provide constructive feedback in 3-4 sentences. Write entirely in Finnish: no English words, no translations in parentheses. Be encouraging but precise about grammar and vocabulary issues.`
+}
+
+/**
+ * The reviewer's instructions when the review also has to settle a mark.
+ *
+ * A test cannot be completed until every question is scored, and an open-ended answer has
+ * no correct string to compare against, so the examiner returns the mark alongside the
+ * prose rather than leaving it at the 0 that `scoreQuestion` used to give every time.
+ */
+export function buildReviewSystemPrompt(subtest: Subtest): string {
+  return [
+    buildEvaluationSystemPrompt(subtest),
+    "",
+    "Return JSON with two fields:",
+    '- "feedback": the 3-4 sentences, in Finnish only.',
+    '- "score": 1 if the answer genuinely addresses the task at this level, 0 if it is empty,',
+    "  off-topic, or too far from the task to count. Small grammar and spelling mistakes are",
+    "  normal at this level and should still score 1 — judge whether they did the task, not",
+    "  whether it was flawless.",
+  ].join("\n")
 }
 
 export function buildEvaluationPrompt(
