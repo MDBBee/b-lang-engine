@@ -152,6 +152,25 @@ export const tutorials = pgTable("tutorials", {
   generatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
+/**
+ * English translations of one lesson, kept out of `tutorials` so the Finnish stays the
+ * single source of truth — the same split taxi-exam makes with `taxi_exam_question_help`.
+ *
+ * One row per tutorial holding every block's pair, because a model asked for a block's
+ * English produces both renderings in the same breath; which one the student sees is a
+ * view choice, not a second generation.
+ */
+export const tutorialTranslations = pgTable("tutorial_translations", {
+  id: uuid().defaultRandom().primaryKey(),
+  tutorialId: uuid("tutorial_id").notNull().references(() => tutorials.id, { onDelete: "cascade" }).unique(),
+  /** SHA-256 of the lesson this was translated from. A mismatch means it is stale. */
+  contentHash: text("content_hash").notNull(),
+  /** `[{ source, logical, literal }]`, one entry per markdown block, in reading order. */
+  blocks: jsonb().notNull(),
+  model: text(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
 export const notes = pgTable("notes", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull(),
@@ -453,6 +472,13 @@ export const tutorialsRelations = relations(tutorials, ({ one }) => ({
   lecture: one(lectures, {
     fields: [tutorials.lectureId],
     references: [lectures.id],
+  }),
+}))
+
+export const tutorialTranslationsRelations = relations(tutorialTranslations, ({ one }) => ({
+  tutorial: one(tutorials, {
+    fields: [tutorialTranslations.tutorialId],
+    references: [tutorials.id],
   }),
 }))
 

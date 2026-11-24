@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
   TAXI_BANK_TOOLS,
+  allTools,
   findTool,
   isReadOnlyTool,
   toolAllowed,
   toolsForRole,
 } from "./registry.js"
+import { ADMIN_READ_ONLY, ADMIN_TOOLS } from "./admin-tools.js"
+import { STUDENT_READ_ONLY, STUDENT_TOOLS } from "./student-tools.js"
 import { ToolCallAccumulator, parseToolArguments, toolDeclarations } from "./chat-tools.js"
 
 /**
@@ -32,23 +35,53 @@ describe("tool access policy", () => {
     expect(names.filter((name) => !isReadOnlyTool(name)).sort()).toEqual([...WRITES].sort())
   })
 
-  it("offers a non-admin only the one auth-level tool", () => {
-    // Everything else is requireAdmin on its route, so it must not be offered.
-    const offered = toolsForRole("", { includeWrites: true }).map((tool) => tool.name)
-    expect(offered).toEqual(["list_sections"])
+  it("offers a non-admin the student's own tools and nothing admin-only", () => {
+    // A student may change their own rows, so being offered a mutating tool is correct
+    // here; what must never appear is an admin tool over the shared bank.
+    const offered = toolsForRole("user", { includeWrites: true })
+    expect(offered.map((tool) => tool.name)).toEqual([
+      "list_sections",
+      ...STUDENT_TOOLS.map((tool) => tool.name),
+    ])
+    expect(offered.every((tool) => tool.access !== "admin")).toBe(true)
   })
 
-  it("never offers a mutating tool to a non-admin", () => {
+  it("never offers an admin tool to a non-admin, whatever the role string", () => {
+    // "Admin" and "admin " must fail too: toolAllowed matches the role exactly.
     for (const role of ["", "user", "owner", "Admin", "admin "]) {
       const offered = toolsForRole(role, { includeWrites: true })
-      expect(offered.every((tool) => isReadOnlyTool(tool.name))).toBe(true)
+      expect(offered.every((tool) => tool.access !== "admin")).toBe(true)
     }
   })
 
+  it("keeps the cross-user admin tools admin-only and read-only", () => {
+    // These are the one override of the owner rule, so a slip to "auth" or "owner" here
+    // would hand every student a read over other people's accounts.
+    const offeredToStudent = toolsForRole("user", { includeWrites: true }).map((tool) => tool.name)
+    for (const tool of ADMIN_TOOLS) {
+      expect(tool.access).toBe("admin")
+      expect(isReadOnlyTool(tool.name)).toBe(true)
+      expect(offeredToStudent).not.toContain(tool.name)
+    }
+  })
+
+  it("keeps every student tool owner-level, with no name clashing the bank", () => {
+    // A clash would silently resolve to the bank tool, which findTool reaches first —
+    // an admin-only route called in place of the student's own.
+    const bankNames = new Set(TAXI_BANK_TOOLS.map((tool) => tool.name))
+    for (const tool of STUDENT_TOOLS) {
+      expect(tool.access).toBe("owner")
+      expect(bankNames.has(tool.name)).toBe(false)
+    }
+
+    const names = allTools().map((tool) => tool.name)
+    expect(new Set(names).size).toBe(names.length)
+  })
+
   it("offers an admin the whole catalogue, and only reads when writes are excluded", () => {
-    expect(toolsForRole("admin", { includeWrites: true })).toHaveLength(TAXI_BANK_TOOLS.length)
+    expect(toolsForRole("admin", { includeWrites: true })).toHaveLength(allTools().length)
     expect(toolsForRole("admin", { includeWrites: false }).map((tool) => tool.name).sort()).toEqual(
-      [...READ_ONLY].sort(),
+      [...READ_ONLY, ...STUDENT_READ_ONLY, ...ADMIN_READ_ONLY].sort(),
     )
   })
 
@@ -72,8 +105,8 @@ describe("tool access policy", () => {
 
 describe("tool declarations", () => {
   it("converts every tool to a serialisable object schema", () => {
-    const declarations = toolDeclarations(TAXI_BANK_TOOLS)
-    expect(declarations).toHaveLength(TAXI_BANK_TOOLS.length)
+    const declarations = toolDeclarations(allTools())
+    expect(declarations).toHaveLength(allTools().length)
 
     for (const declaration of declarations) {
       const parameters = declaration.function.parameters as Record<string, unknown>

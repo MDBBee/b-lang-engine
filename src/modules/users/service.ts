@@ -9,7 +9,7 @@
  * deleted explicitly before the `user` row goes. One transaction so a partial delete can
  * never leave orphan data behind.
  */
-import { and, count, eq, inArray, isNotNull, ne, sql } from "drizzle-orm"
+import { and, count, eq, ilike, inArray, isNotNull, ne, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   appSettings,
@@ -68,9 +68,20 @@ function toUserRow(row: typeof user.$inferSelect): UserRow {
   }
 }
 
-/** Every registered user and their activity counts, newest first. */
-export async function listUsers(): Promise<UserListRow[]> {
-  const rows = await db.select().from(user).orderBy(sql`${user.createdAt} desc`)
+/**
+ * Registered users and their activity counts, newest first.
+ *
+ * `search` matches name or email, case-insensitively, so an admin can ask for one person
+ * by name instead of pulling the whole table — which matters when an agent reads this,
+ * because the whole table would not fit in a tool result.
+ */
+export async function listUsers(search?: string): Promise<UserListRow[]> {
+  const term = search?.trim()
+  const rows = await db
+    .select()
+    .from(user)
+    .where(term ? or(ilike(user.name, `%${term}%`), ilike(user.email, `%${term}%`)) : undefined)
+    .orderBy(sql`${user.createdAt} desc`)
   if (rows.length === 0) return []
 
   const userIds = rows.map((row) => row.id)

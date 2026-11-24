@@ -11,6 +11,7 @@ import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureOwnership } from "../lectures/service.js"
 import { generationModels, getUserSettings } from "../settings/service.js"
+import type { UpdateTestQuestionInput } from "./validation.js"
 
 export class TestError extends Error {
   constructor(
@@ -475,4 +476,49 @@ async function streamEvaluation(
     content: feedback,
   })
   return feedback
+}
+
+/**
+ * Correct one question in the student's own test.
+ *
+ * Scoped to a test the caller owns, and refused once the test is scored — editing the
+ * correct answer after the fact would leave `testSessions.score` describing a question
+ * that no longer exists. A missing test and someone else's test are the same 404, so
+ * the response never confirms a test exists.
+ */
+export async function updateTestQuestion(
+  testId: string,
+  questionId: string,
+  userId: string,
+  changes: UpdateTestQuestionInput
+) {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test || test.userId !== userId) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.status === "completed") {
+    throw new TestError(
+      "This test is already scored, so its questions can no longer be changed.",
+      "TEST_COMPLETED",
+      409
+    )
+  }
+
+  const [question] = await db
+    .update(testQuestions)
+    .set(changes)
+    .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+    .returning()
+
+  if (!question) {
+    throw new TestError("Question not found", "QUESTION_NOT_FOUND", 404)
+  }
+
+  return { question }
 }

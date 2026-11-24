@@ -33,3 +33,23 @@ export const historyQuerySchema = z.object({
 })
 
 export type HistoryQuery = z.infer<typeof historyQuerySchema>
+
+/**
+ * Fields of a question in the student's own test that they may correct.
+ *
+ * `score`, `feedback` and `userAnswer` are deliberately absent: the first two are
+ * evaluation output (editable, a student could grade themselves) and the third belongs
+ * to `saveAnswersSchema`.
+ */
+export const updateTestQuestionSchema = z
+  .object({
+    question: z.string().min(1, "Question cannot be empty").max(2000).optional(),
+    passage: z.string().max(10000).nullable().optional(),
+    options: z.array(z.string().min(1).max(700)).min(2, "A question needs at least two options").max(6).optional(),
+    correctAnswer: z.string().min(1, "Correct answer cannot be empty").max(2000).optional(),
+  })
+  .refine((changes) => Object.keys(changes).length > 0, {
+    message: "Provide at least one field to change",
+  })
+
+export type UpdateTestQuestionInput = z.infer<typeof updateTestQuestionSchema>

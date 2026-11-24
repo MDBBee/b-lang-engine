@@ -10,7 +10,7 @@ import {
   parseToolArguments,
   toolDeclarations,
 } from "../../core/tools/chat-tools.js"
-import { findTool, isReadOnlyTool, toolsForRole } from "../../core/tools/registry.js"
+import { findTool, isDestructiveTool, isReadOnlyTool, toolsForRole } from "../../core/tools/registry.js"
 import { executeTool } from "../../core/tools/runners.js"
 import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/prompts.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
@@ -271,6 +271,7 @@ export async function streamChatMessage(
               id: call.id,
               name: call.name,
               title,
+              destructive: isDestructiveTool(call.name),
               arguments: safeToolArguments(call.arguments),
             })
             proposed = true

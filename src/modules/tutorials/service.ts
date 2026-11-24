@@ -179,8 +179,10 @@ const uploadSystemPrompt = (levelGuidance: string) =>
   [
     "You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format "
     + "based on the provided lecture content. Structure it for learning with clear sections, "
-    + "examples, and explanations. Preserve any tables from the source material. Output in "
-    + "Finnish with English translations for key terms.",
+    + "examples, and explanations. Preserve any tables from the source material. Write the "
+    + "Finnish material without inline English translations — the student adds English with "
+    + "the lesson's Translation control — but keep headings, explanations and any vocabulary "
+    + "glossary in English.",
     "",
     // The source material fixes the topic; this fixes how demanding the Finnish around
     // it is, so one upload can serve a beginner and an advanced student.

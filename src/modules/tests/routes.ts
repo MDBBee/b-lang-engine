@@ -1,11 +1,17 @@
 import { Router } from "express"
 import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { createTestSchema, saveAnswersSchema, historyQuerySchema } from "./validation.js"
+import {
+  createTestSchema,
+  saveAnswersSchema,
+  historyQuerySchema,
+  updateTestQuestionSchema,
+} from "./validation.js"
 import {
   generateTest,
   getTestWithQuestions,
   saveAnswers,
+  updateTestQuestion,
   getUserTests,
   completeTest,
   evaluateTestStream,
@@ -176,5 +182,41 @@ router.post("/:id/evaluate-stream", requireAuth, async (req: AuthRequest, res: R
     }
   }
 })
+
+// PATCH /api/tests/:id/questions/:questionId - Correct a question in your own test
+router.patch(
+  "/:id/questions/:questionId",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const testId = req.params.id as string
+      const questionId = req.params.questionId as string
+      const userId = req.user!.id
+      const changes = updateTestQuestionSchema.parse(req.body)
+
+      const result = await updateTestQuestion(testId, questionId, userId, changes)
+      res.json(result)
+    } catch (error) {
+      if (error instanceof TestError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+        })
+      } else if (error instanceof Error && error.name === "ZodError") {
+        const zodError = error as any
+        res.status(400).json({
+          error: zodError.issues?.[0]?.message || "Validation failed",
+          code: "VALIDATION_ERROR",
+        })
+      } else {
+        console.error("Update test question error:", error)
+        res.status(500).json({
+          error: "Internal server error",
+          code: "INTERNAL_ERROR",
+        })
+      }
+    }
+  }
+)
 
 export default router

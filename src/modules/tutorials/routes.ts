@@ -3,6 +3,7 @@ import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateTutorialSchema } from "./validation.js"
 import * as service from "./service.js"
+import { getOrGenerateTutorialTranslation } from "./translation.service.js"
 
 const router = Router({ mergeParams: true })
 
@@ -52,6 +53,22 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: Next
     if (!res.headersSent) {
       next(err)
     }
+  }
+})
+
+/**
+ * The lesson's English translations, generated on the first ask and reused afterwards.
+ *
+ * POST rather than GET because a miss spends credits. The response carries every block
+ * with both renderings; the student picks which to show.
+ */
+router.post("/translation", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const lectureId = req.params.id as string
+    const translation = await getOrGenerateTutorialTranslation(lectureId, req.user!.id)
+    res.json(translation)
+  } catch (err) {
+    next(err)
   }
 })
 

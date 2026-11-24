@@ -18,11 +18,13 @@ import {
   generatedTaxiExamQuestionSchema,
   taxiExamSectionIdSchema,
 } from "../../modules/taxi-exam/validators/index.js"
+import { ADMIN_READ_ONLY, ADMIN_TOOLS } from "./admin-tools.js"
+import { STUDENT_READ_ONLY, STUDENT_TOOLS } from "./student-tools.js"
 
 /** The access ladder: auth < owner < admin. Matches the engine's own route guards. */
 export type ToolAccess = "auth" | "owner" | "admin"
 
-type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE"
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 /** How the MCP door turns a validated tool call into one engine HTTP request. */
 export type ToolRequest = { method: HttpMethod; path: string; body?: unknown }
@@ -44,16 +46,36 @@ export type ToolDefinition = {
  * Tools that only read. Everything else mutates and needs an explicit user Confirm in
  * the chat panel, so this split is policy, not a hint.
  */
-const READ_ONLY = new Set([
+const READ_ONLY = new Set<string>([
   "list_sections",
   "list_questions",
   "get_question",
   "get_section_sources",
   "find_duplicate_questions",
+  ...STUDENT_READ_ONLY,
+  ...ADMIN_READ_ONLY,
 ])
 
 export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY.has(name)
+}
+
+/**
+ * Tools whose effect cannot be undone. Declared here, beside the read-only set, so the
+ * policy lives with the catalogue rather than being guessed from a name prefix in the UI.
+ *
+ * The Confirm card shows these differently: a student confirming a delete sees only an id
+ * in the arguments, which tells them nothing about what they are losing.
+ */
+const DESTRUCTIVE = new Set<string>([
+  "delete_question",
+  "delete_my_lecture",
+  "delete_my_lecture_file",
+  "delete_vocabulary_word",
+])
+
+export function isDestructiveTool(name: string): boolean {
+  return DESTRUCTIVE.has(name)
 }
 
 /**
@@ -65,8 +87,20 @@ export function toolAllowed(access: ToolAccess, role: string): boolean {
   return access === "admin" ? role === "admin" : true
 }
 
+/**
+ * Every tool the in-app door knows: the shared taxi bank (admin), the caller's own data
+ * (owner), and the cross-user admin reads. A function, not a const, because
+ * `TAXI_BANK_TOOLS` is declared below.
+ *
+ * The external MCP server deliberately keeps importing `TAXI_BANK_TOOLS` alone — it signs
+ * in as an admin to curate the shared bank and has no student session to act for.
+ */
+export function allTools(): ToolDefinition[] {
+  return [...TAXI_BANK_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS]
+}
+
 export function findTool(name: string): ToolDefinition | undefined {
-  return TAXI_BANK_TOOLS.find((tool) => tool.name === name)
+  return allTools().find((tool) => tool.name === name)
 }
 
 /**
@@ -76,7 +110,7 @@ export function findTool(name: string): ToolDefinition | undefined {
  * in, because that is the trust boundary.
  */
 export function toolsForRole(role: string, options: { includeWrites: boolean }): ToolDefinition[] {
-  return TAXI_BANK_TOOLS.filter(
+  return allTools().filter(
     (tool) => toolAllowed(tool.access, role) && (options.includeWrites || isReadOnlyTool(tool.name)),
   )
 }
