@@ -20,6 +20,9 @@ router.get("/bank/sources", requireAuth, requireAdmin, (req, res) => bankControl
 router.get("/bank/duplicates", requireAuth, requireAdmin, (req, res) => bankController.findDuplicates(req, res));
 router.post("/bank/questions/save", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }));
 router.post("/bank/questions/generate", requireAuth, requireAdmin, (req, res) => bankController.generateQuestions(req, res));
+// Literal paths before the ":id" routes below, or Express matches them as an id.
+router.get("/bank/questions/pending-review", requireAuth, requireAdmin, (req, res) => bankController.listPendingReview(req, res));
+router.post("/bank/questions/reviewed", requireAuth, requireAdmin, (req, res) => bankController.markManyReviewed(req, res));
 router.get("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => bankController.getQuestion(req, res));
 router.get("/bank/sections/:sectionId/questions/at/:position", requireAuth, requireAdmin, (req, res) => bankController.getQuestionAt(req, res));
 router.patch("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => bankController.updateQuestion(req, res));

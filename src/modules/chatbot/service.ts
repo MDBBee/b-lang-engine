@@ -2,8 +2,9 @@ import { and, eq, inArray } from "drizzle-orm"
 import type OpenAI from "openai"
 import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
-import { createLLMClient, LLMError } from "../../core/llm/client.js"
+import { LLMError } from "../../core/llm/client.js"
 import { isRateLimitError } from "../../core/llm/models.js"
+import { isQuotaError, LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor, getModelList, getToolCallingChatModels } from "../../core/llm/catalogue.js"
 import {
   ToolCallAccumulator,
@@ -138,7 +139,7 @@ export async function streamChatMessage(
 
   const availableModels = await getModelList("chatbot")
   const settings = await getUserSettings(user.id)
-  const preferredModel = availableModels.includes(settings.defaultModel)
+  const model = availableModels.includes(settings.defaultModel)
     ? settings.defaultModel
     : availableModels[0]
 
@@ -149,19 +150,9 @@ export async function streamChatMessage(
   const offeredTools = toolsForRole(user.role, { includeWrites: true })
   const declarations = toolDeclarations(offeredTools)
 
-  // Fallbacks keep the tools. A model that cannot call them answers questions about the
-  // bank with "I have no access", which reads as a missing feature rather than a rate
-  // limit, so it is tried only after every tool-capable model has failed. The user's own
-  // default still leads the chain, tool-capable or not.
-  const fallbacks = availableModels.filter((model) => model !== preferredModel)
-  const models =
-    declarations.length > 0
-      ? [
-          preferredModel,
-          ...fallbacks.filter((model) => toolCapable.has(model)),
-          ...fallbacks.filter((model) => !toolCapable.has(model)),
-        ]
-      : [preferredModel, ...fallbacks]
+  // One message, one model: the one the user chose. Answering from a substitute hides
+  // why the bank went missing, and any ordering here would shift whenever an admin adds,
+  // removes or re-probes a model. A failure names the model and says what to do instead.
   const toolSummary = offeredTools.map((tool) => ({
     name: tool.name,
     title: tool.title,
@@ -175,7 +166,6 @@ export async function streamChatMessage(
   const send = (event: string, payload: unknown) =>
     res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
 
-  let lastError: Error | null = null
   let accumulatedContent = ""
   let aborted = false
 
@@ -184,225 +174,242 @@ export async function streamChatMessage(
   }
   res.on("close", onClose)
 
-  for (const model of models) {
-    accumulatedContent = ""
-    let actualModel: string = model
-    let responseId: string | null = null
-    let finishReason: string | null = null
-    let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
+  let actualModel: string = model
+  let responseId: string | null = null
+  let finishReason: string | null = null
+  let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
 
-    const toolsEnabled = declarations.length > 0 && toolCapable.has(model)
-    const systemPrompt = buildChatbotSystemPrompt(
-      context,
-      toolsEnabled ? toolSummary : undefined,
-      input.language,
-    )
+  const toolsEnabled = declarations.length > 0 && toolCapable.has(model)
+  const systemPrompt = buildChatbotSystemPrompt(
+    context,
+    toolsEnabled ? toolSummary : undefined,
+    input.language,
+  )
 
-    try {
-      const client = createLLMClient(await apiKeyFor(model))
-      send("model_info", { model })
-      send("tools_info", {
-        enabled: toolsEnabled,
-        names: toolsEnabled ? offeredTools.map((tool) => tool.name) : [],
+  try {
+    const factory = LLMClientFactory.getInstance()
+    const client = factory.getClient(await apiKeyFor(model))
+    send("model_info", { model })
+    send("tools_info", {
+      enabled: toolsEnabled,
+      names: toolsEnabled ? offeredTools.map((tool) => tool.name) : [],
+    })
+    if (declarations.length > 0 && !toolsEnabled) {
+      send("warning", {
+        message:
+          `${model} cannot call tools, so the question bank and your own data are ` +
+          `out of reach in this chat. Switch to a tool-capable model in Settings.`,
       })
+    }
 
-      const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: "system", content: systemPrompt },
-        ...messageHistory.map((m) => ({
-          role: m.role as "user" | "assistant",
-          content: m.content,
-        })),
-        { role: "user", content: input.content },
-      ]
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      { role: "system", content: systemPrompt },
+      ...messageHistory.map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
+      { role: "user", content: input.content },
+    ]
 
-      let proposed = false
-      let rounds = 0
+    let proposed = false
+    let rounds = 0
 
-      while (true) {
-        const accumulator = new ToolCallAccumulator()
-        let roundContent = ""
+    while (true) {
+      const accumulator = new ToolCallAccumulator()
+      let roundContent = ""
 
-        const stream = await client.chat.completions.create({
-          model,
-          messages,
-          stream: true,
-          max_tokens: 4000,
-          ...(toolsEnabled ? { tools: declarations } : {}),
-        })
+      const stream = await factory.executeWithRetry(
+        () =>
+          client.chat.completions.create({
+            model,
+            messages,
+            stream: true,
+            max_tokens: 4000,
+            ...(toolsEnabled ? { tools: declarations } : {}),
+          }),
+        { operation: "chatbot.send_message", model },
+      )
 
-        for await (const chunk of stream) {
-          if (aborted) break
-
-          responseId = chunk.id || responseId
-          if (chunk.model) actualModel = chunk.model
-          finishReason = chunk.choices[0]?.finish_reason ?? finishReason
-          if (chunk.usage) {
-            usage = {
-              inputTokens: chunk.usage.prompt_tokens,
-              outputTokens: chunk.usage.completion_tokens,
-              totalTokens: chunk.usage.total_tokens,
-            }
-          }
-
-          const delta = chunk.choices[0]?.delta
-          if (delta?.content) {
-            roundContent += delta.content
-            accumulatedContent += delta.content
-            send("token", { content: delta.content })
-          }
-          accumulator.add(delta?.tool_calls)
-        }
-
+      for await (const chunk of stream) {
         if (aborted) break
 
-        const calls = accumulator.list().filter((call) => call.name)
-        if (calls.length === 0) break
+        responseId = chunk.id || responseId
+        if (chunk.model) actualModel = chunk.model
+        finishReason = chunk.choices[0]?.finish_reason ?? finishReason
+        if (chunk.usage) {
+          usage = {
+            inputTokens: chunk.usage.prompt_tokens,
+            outputTokens: chunk.usage.completion_tokens,
+            totalTokens: chunk.usage.total_tokens,
+          }
+        }
 
-        if (rounds >= MAX_TOOL_ROUNDS) {
-          send("warning", { message: "Tool limit reached for this message." })
+        const delta = chunk.choices[0]?.delta
+        if (delta?.content) {
+          roundContent += delta.content
+          accumulatedContent += delta.content
+          send("token", { content: delta.content })
+        }
+        accumulator.add(delta?.tool_calls)
+      }
+
+      if (aborted) break
+
+      const calls = accumulator.list().filter((call) => call.name)
+      if (calls.length === 0) break
+
+      if (rounds >= MAX_TOOL_ROUNDS) {
+        send("warning", { message: "Tool limit reached for this message." })
+        break
+      }
+      rounds += 1
+
+      messages.push({
+        role: "assistant",
+        content: roundContent || null,
+        tool_calls: calls.map((call) => ({
+          id: call.id,
+          type: "function" as const,
+          function: { name: call.name, arguments: call.arguments },
+        })),
+      })
+
+      for (const call of calls) {
+        const title = findTool(call.name)?.title ?? call.name
+
+        // A mutating tool is proposed, never run here: the turn ends and nothing
+        // happens until the user clicks Confirm, which posts it back to /tools/execute.
+        if (!isReadOnlyTool(call.name)) {
+          send("tool_proposal", {
+            id: call.id,
+            name: call.name,
+            title,
+            destructive: isDestructiveTool(call.name),
+            arguments: safeToolArguments(call.arguments),
+          })
+          proposed = true
           break
         }
-        rounds += 1
 
-        messages.push({
-          role: "assistant",
-          content: roundContent || null,
-          tool_calls: calls.map((call) => ({
+        send("tool_call", { id: call.id, name: call.name, title })
+        try {
+          const result = await executeTool(call.name, parseToolArguments(call), {
+            userId: user.id,
+            role: user.role,
+            cookie: user.cookie,
+          })
+          const serialized = JSON.stringify(result ?? null)
+          const oversized = serialized.length > TOOL_RESULT_LIMIT
+          send("tool_result", {
             id: call.id,
-            type: "function" as const,
-            function: { name: call.name, arguments: call.arguments },
-          })),
-        })
-
-        for (const call of calls) {
-          const title = findTool(call.name)?.title ?? call.name
-
-          // A mutating tool is proposed, never run here: the turn ends and nothing
-          // happens until the user clicks Confirm, which posts it back to /tools/execute.
-          if (!isReadOnlyTool(call.name)) {
-            send("tool_proposal", {
-              id: call.id,
-              name: call.name,
-              title,
-              destructive: isDestructiveTool(call.name),
-              arguments: safeToolArguments(call.arguments),
-            })
-            proposed = true
-            break
-          }
-
-          send("tool_call", { id: call.id, name: call.name, title })
-          try {
-            const result = await executeTool(call.name, parseToolArguments(call), {
-              userId: user.id,
-              role: user.role,
-              cookie: user.cookie,
-            })
-            send("tool_result", { id: call.id, name: call.name, ok: true })
-            messages.push({
-              role: "tool",
-              tool_call_id: call.id,
-              content: JSON.stringify(result ?? null).slice(0, TOOL_RESULT_LIMIT),
-            })
-          } catch (toolError) {
-            const message = toolError instanceof Error ? toolError.message : String(toolError)
-            send("tool_result", { id: call.id, name: call.name, ok: false, error: message })
-            messages.push({
-              role: "tool",
-              tool_call_id: call.id,
-              content: JSON.stringify({ error: message }),
-            })
-          }
+            name: call.name,
+            ok: !oversized,
+            ...(oversized
+              ? { error: `Result too large to read (${serialized.length} characters).` }
+              : {}),
+          })
+          messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: oversized ? oversizedNotice(call.name, serialized.length) : serialized,
+          })
+        } catch (toolError) {
+          const message = toolError instanceof Error ? toolError.message : String(toolError)
+          send("tool_result", { id: call.id, name: call.name, ok: false, error: message })
+          messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: JSON.stringify({ error: message }),
+          })
         }
-
-        if (proposed) break
       }
 
-      logLLMResponse({
-        operation: "chatbot.send_message",
-        model: actualModel,
-        responseId,
-        finishReason,
-        usage,
-        content: accumulatedContent,
-        partial: aborted,
-      })
+      if (proposed) break
+    }
 
-      if (aborted) {
-        res.removeListener("close", onClose)
-        return
-      }
+    logLLMResponse({
+      operation: "chatbot.send_message",
+      model: actualModel,
+      responseId,
+      finishReason,
+      usage,
+      content: accumulatedContent,
+      partial: aborted,
+    })
 
-      // A turn that ends in a proposal legitimately carries no prose.
-      if (!accumulatedContent && !proposed) {
-        throw new LLMError("No content generated", "CHATBOT_EMPTY_RESPONSE")
-      }
-
+    if (aborted) {
       res.removeListener("close", onClose)
-      send("session_info", {
-        provider: "OpenRouter",
-        model,
-        actualModel,
-        inputTokens: usage?.inputTokens ?? null,
-        outputTokens: usage?.outputTokens ?? null,
-        lastTotalTokens: usage?.totalTokens ?? null,
-      })
-      send("done", { success: true })
-      res.end()
       return
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error))
-      logLLMResponse({
-        operation: "chatbot.send_message",
-        model: actualModel,
-        responseId,
-        finishReason,
-        usage,
-        content: accumulatedContent,
-        partial: true,
-        error: lastError.message,
-      })
-      logDevelopmentEvent("llm.request_failed", {
-        operation: "chatbot.send_message",
-        model,
-        error: lastError.message,
-      })
+    }
 
-      if (isRateLimitError(error)) {
-        res.write(
-          `event: warning\ndata: ${JSON.stringify({
-            message: `Model ${model} rate limited, trying next...`,
-          })}\n\n`
-        )
-        continue
-      }
+    // A turn that ends in a proposal legitimately carries no prose.
+    if (!accumulatedContent && !proposed) {
+      throw new LLMError("No content generated", "CHATBOT_EMPTY_RESPONSE")
+    }
 
-      if (isTransientError(error)) {
-        res.write(
-          `event: warning\ndata: ${JSON.stringify({
-            message: `Model ${model} error, trying next...`,
-          })}\n\n`
-        )
-        continue
-      }
+    res.removeListener("close", onClose)
+    send("session_info", {
+      provider: "OpenRouter",
+      model,
+      actualModel,
+      inputTokens: usage?.inputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null,
+      lastTotalTokens: usage?.totalTokens ?? null,
+    })
+    send("done", { success: true })
+    res.end()
+    return
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error))
+    logLLMResponse({
+      operation: "chatbot.send_message",
+      model: actualModel,
+      responseId,
+      finishReason,
+      usage,
+      content: accumulatedContent,
+      partial: true,
+      error: failure.message,
+    })
+    logDevelopmentEvent("llm.request_failed", {
+      operation: "chatbot.send_message",
+      model,
+      error: failure.message,
+    })
 
-      res.removeListener("close", onClose)
-      throw error
+    res.removeListener("close", onClose)
+    const { code, message } = describeModelFailure(model, failure)
+    send("error", { code, message })
+    res.end()
+  }
+}
+
+/**
+ * What to tell the user when their model fails. The model is named because the remedy is
+ * theirs — switch models in settings — and the causes need different actions, so they
+ * must not collapse into one "all models failed". Retries have already happened by here.
+ */
+function describeModelFailure(model: string, error: Error): { code: string; message: string } {
+  if (isQuotaError(error)) {
+    return {
+      code: "CHATBOT_QUOTA_EXCEEDED",
+      message:
+        `${model} is a free model and its usage allowance is used up for now. ` +
+        `Switch to a paid model, or another free one, in Settings.`,
     }
   }
-
-  res.removeListener("close", onClose)
-  const errorCode = isRateLimitError(lastError)
-    ? "CHATBOT_RATE_LIMITED"
-    : "CHATBOT_STREAM_FAILED"
-
-  res.write(
-    `event: error\ndata: ${JSON.stringify({
-      code: errorCode,
-      message: "All models failed",
-    })}\n\n`
-  )
-  res.end()
+  if (isRateLimitError(error)) {
+    return {
+      code: "CHATBOT_RATE_LIMITED",
+      message:
+        `${model} is rate limited and did not answer after retrying. ` +
+        `Wait a moment, or switch model in Settings.`,
+    }
+  }
+  return {
+    code: "CHATBOT_STREAM_FAILED",
+    message: `${model} could not answer: ${error.message}`,
+  }
 }
 
 export async function prepareLocalChat(
@@ -441,6 +448,22 @@ export async function prepareLocalChat(
   }
 }
 
+/**
+ * A result that does not fit is reported, not cut. Slicing JSON mid-structure hands the
+ * model invalid data it cannot recognise as incomplete: it then invents the ids it could
+ * not see and calls back with them. Being told to ask for less is recoverable.
+ */
+function oversizedNotice(name: string, chars: number): string {
+  return JSON.stringify({
+    error:
+      `The ${name} result is ${chars} characters, more than the ${TOOL_RESULT_LIMIT} this chat ` +
+      `can read, so none of it was returned.`,
+    hint:
+      "Ask for less and call again: narrow the arguments, or read one item at a time " +
+      "(get_question takes sectionId and a 1-based position).",
+  })
+}
+
 /** Best-effort parse for display and confirmation; malformed JSON becomes {}. */
 function safeToolArguments(raw: string): Record<string, unknown> {
   try {
@@ -470,10 +493,3 @@ export async function runConfirmedTool(user: ChatUser, input: ExecuteToolInput):
   })
 }
 
-function isTransientError(error: unknown): boolean {
-  if (error && typeof error === "object") {
-    const status = (error as { status?: number }).status
-    if (status && status >= 500) return true
-  }
-  return false
-}

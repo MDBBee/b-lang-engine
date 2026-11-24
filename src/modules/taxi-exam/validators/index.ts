@@ -227,6 +227,20 @@ export type UpdateTaxiExamAttemptInput = z.infer<typeof updateTaxiExamAttemptSch
 export const bankQuestionListQuerySchema = z.object({
   sectionId: taxiExamSectionIdSchema,
   difficulty: z.enum(["normal", "hard"]).optional(),
+  /** Bounded reads. Omitted means the whole section, which the admin UI paginates itself. */
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+/** The review queue: how many are pending, and the first `limit` of them. */
+export const bankPendingReviewQuerySchema = z.object({
+  sectionId: taxiExamSectionIdSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+/** Clearing a generated batch in one action rather than one call per question. */
+export const bankMarkManyReviewedSchema = z.object({
+  questionIds: z.array(z.string().uuid()).min(1).max(50),
 });
 
 /**
@@ -270,5 +284,7 @@ export const createBankQuestionSchema = z.object({
 });
 
 export type BankQuestionListQuery = z.infer<typeof bankQuestionListQuerySchema>;
+export type BankPendingReviewQuery = z.infer<typeof bankPendingReviewQuerySchema>;
+export type BankMarkManyReviewedInput = z.infer<typeof bankMarkManyReviewedSchema>;
 export type UpdateBankQuestionInput = z.infer<typeof updateBankQuestionSchema>;
 export type GenerateBankQuestionsInput = z.infer<typeof generateBankQuestionsSchema>;

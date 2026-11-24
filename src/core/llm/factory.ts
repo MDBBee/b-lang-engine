@@ -215,7 +215,7 @@ export class LLMClientFactory {
 }
 
 /** True when the provider reports an exhausted allowance rather than a short pause. */
-function isQuotaError(error: unknown): boolean {
+export function isQuotaError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   if (!/429|rate limit/i.test(message)) return false;
   return /per[- ]?day|daily|quota|credits|insufficient/i.test(message);

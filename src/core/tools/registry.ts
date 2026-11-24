@@ -49,6 +49,7 @@ export type ToolDefinition = {
 const READ_ONLY = new Set<string>([
   "list_sections",
   "list_questions",
+  "list_questions_needing_review",
   "get_question",
   "get_section_sources",
   "find_duplicate_questions",
@@ -125,6 +126,26 @@ const optionSchema = z.object({
 const field = (payload: unknown, key: string): unknown =>
   payload && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined
 
+/**
+ * The listing projection: who a question is and what state it is in, without the answers,
+ * rationales or sources. A section's full text runs to six figures of characters, which no
+ * chat context can read, so a list that carried it was truncated into invalid JSON and the
+ * reader guessed. get_question reads one question in full.
+ */
+function summariseBankQuestion(row: unknown): unknown {
+  if (!row || typeof row !== "object") return row
+  const entry = row as Record<string, unknown>
+  const question = (entry.question ?? {}) as Record<string, unknown>
+  return {
+    questionId: entry.questionId,
+    difficulty: entry.difficulty,
+    acceptedAt: entry.acceptedAt,
+    reviewedAt: entry.reviewedAt,
+    needsReview: question.needsReview === true,
+    finnish: question.finnish,
+  }
+}
+
 /** Build `?a=1&b=2`, skipping undefined values, with a leading `?` when non-empty. */
 function query(params: Record<string, string | undefined>): string {
   const search = new URLSearchParams()
@@ -148,16 +169,34 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     name: "list_questions",
     title: "List bank questions",
     access: "admin",
-    description: "Read the approved questions in one section. All question content is Finnish.",
-    inputSchema: { sectionId: taxiExamSectionIdSchema, difficulty: difficultySchema.optional() },
+    description: [
+      "List one section's questions: id, difficulty, acceptedAt, reviewedAt, needsReview",
+      "and the Finnish stem. Answers, rationales, sources and the learning objective are",
+      "left out so a whole section fits — read one question in full with get_question.",
+      "reviewedAt null means nobody has cleared it yet; needsReview true means the",
+      "generator or the repeat guard flagged it. All question content is Finnish.",
+    ].join(" "),
+    inputSchema: {
+      sectionId: taxiExamSectionIdSchema,
+      difficulty: difficultySchema.optional(),
+      limit: z.number().int().min(1).max(50).optional().describe("Default 20."),
+      offset: z.number().int().min(0).optional().describe("Skip this many, for the next page."),
+    },
     request: (args) => ({
       method: "GET",
       path: `/api/taxi-exam/bank/questions${query({
         sectionId: args.sectionId as string,
         difficulty: args.difficulty as string | undefined,
+        // Bounded by default: a section runs to dozens of questions, and no task needs
+        // all of them at once. Page through deliberately, or ask a narrower question.
+        limit: String(typeof args.limit === "number" ? args.limit : 20),
+        offset: typeof args.offset === "number" ? String(args.offset) : undefined,
       })}`,
     }),
-    extract: (payload) => field(payload, "questions"),
+    extract: (payload) => {
+      const questions = field(payload, "questions")
+      return Array.isArray(questions) ? questions.map(summariseBankQuestion) : questions
+    },
   },
   {
     name: "get_question",
@@ -208,6 +247,55 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
       })}`,
     }),
     extract: (payload) => field(payload, "passages"),
+  },
+  {
+    name: "list_questions_needing_review",
+    title: "List questions needing review",
+    access: "admin",
+    description: [
+      "The review queue: questions nobody has cleared yet (reviewedAt null) or that a",
+      "generator flagged (needsReview true), newest first, with per-section totals.",
+      "Use this to answer how many are pending or which they are — do not list whole",
+      "sections to work that out. Clear them with mark_questions_reviewed.",
+    ].join(" "),
+    inputSchema: {
+      sectionId: taxiExamSectionIdSchema.optional().describe("Omit for the whole bank."),
+      limit: z.number().int().min(1).max(50).optional().describe("How many questions to return. Default 25."),
+    },
+    request: (args) => ({
+      method: "GET",
+      path: `/api/taxi-exam/bank/questions/pending-review${query({
+        sectionId: args.sectionId as string | undefined,
+        limit: typeof args.limit === "number" ? String(args.limit) : undefined,
+      })}`,
+    }),
+    extract: (payload) => {
+      if (!payload || typeof payload !== "object") return payload
+      const body = payload as Record<string, unknown>
+      return {
+        ...body,
+        questions: Array.isArray(body.questions)
+          ? body.questions.map(summariseBankQuestion)
+          : body.questions,
+      }
+    },
+  },
+  {
+    name: "mark_questions_reviewed",
+    title: "Mark several questions reviewed",
+    access: "admin",
+    description: [
+      "Clear the new / needs-review tags on up to 50 questions in one call, the same as",
+      "pressing Reviewed on each in the admin UI. Use this to clear a generated batch;",
+      "get the ids from list_questions_needing_review. Reports each id's outcome, so one",
+      "stale id does not undo the rest.",
+    ].join(" "),
+    inputSchema: { questionIds: z.array(z.string().min(1)).min(1).max(50) },
+    request: (args) => ({
+      method: "POST",
+      path: "/api/taxi-exam/bank/questions/reviewed",
+      body: args,
+    }),
   },
   {
     name: "create_question",

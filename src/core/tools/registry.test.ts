@@ -17,13 +17,21 @@ import { ToolCallAccumulator, parseToolArguments, toolDeclarations } from "./cha
  * DATABASE_URL, so the trust boundary stays testable without one.
  */
 
-const READ_ONLY = ["list_sections", "list_questions", "get_question", "get_section_sources", "find_duplicate_questions"]
+const READ_ONLY = [
+  "list_sections",
+  "list_questions",
+  "list_questions_needing_review",
+  "get_question",
+  "get_section_sources",
+  "find_duplicate_questions",
+]
 const WRITES = [
   "create_question",
   "generate_questions",
   "update_question",
   "generate_question_help",
   "mark_question_reviewed",
+  "mark_questions_reviewed",
   "delete_question",
 ]
 

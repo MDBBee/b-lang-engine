@@ -1,6 +1,8 @@
 import type { Response } from "express";
 import type { AuthRequest } from "../../../core/auth/middleware.js";
 import {
+  bankMarkManyReviewedSchema,
+  bankPendingReviewQuerySchema,
   bankQuestionListQuerySchema,
   bankSourcesQuerySchema,
   createBankQuestionSchema,
@@ -29,6 +31,7 @@ export class BankController {
       const questions = await this.bankService.listSectionQuestions(
         parsed.data.sectionId,
         parsed.data.difficulty,
+        { limit: parsed.data.limit, offset: parsed.data.offset },
       );
       res.json({ questions });
     } catch (error) {
@@ -163,6 +166,40 @@ export class BankController {
       res.json({ duplicates: await this.bankService.findDuplicates(parsed.data) });
     } catch (error) {
       respondWithError(res, error, "Find bank duplicates failed:", "Could not audit the bank for duplicates.");
+    }
+  }
+
+  /** GET /api/taxi-exam/bank/questions/pending-review - The review queue. */
+  async listPendingReview(req: AuthRequest, res: Response) {
+    const parsed = bankPendingReviewQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid review queue query.",
+        code: "VALIDATION_ERROR",
+      });
+    }
+
+    try {
+      res.json(await this.bankService.listPendingReview(parsed.data.sectionId, parsed.data.limit));
+    } catch (error) {
+      respondWithError(res, error, "List pending review failed:", "Could not read the review queue.");
+    }
+  }
+
+  /** POST /api/taxi-exam/bank/questions/reviewed - Clear the tags on several questions. */
+  async markManyReviewed(req: AuthRequest, res: Response) {
+    const parsed = bankMarkManyReviewedSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid question id list.",
+        code: "VALIDATION_ERROR",
+      });
+    }
+
+    try {
+      res.json(await this.bankService.markManyReviewed(parsed.data.questionIds));
+    } catch (error) {
+      respondWithError(res, error, "Mark bank questions reviewed failed:", "Could not mark these questions reviewed.");
     }
   }
 

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank } from "../../../core/database/schema.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
@@ -91,6 +91,7 @@ export class TaxiExamBankService {
   async listSectionQuestions(
     sectionId: TaxiExamSectionId,
     difficulty?: TaxiExamDifficulty,
+    page?: { limit?: number; offset?: number },
   ): Promise<BankQuestion[]> {
     const rows = await db.select({
       questionId: taxiExamQuestionBank.questionId,
@@ -106,7 +107,10 @@ export class TaxiExamBankService {
       ))
       // A batch save stamps every question with one acceptedAt, so the id breaks
       // the tie and keeps the review order stable across reloads.
-      .orderBy(desc(taxiExamQuestionBank.acceptedAt), asc(taxiExamQuestionBank.questionId));
+      .orderBy(desc(taxiExamQuestionBank.acceptedAt), asc(taxiExamQuestionBank.questionId))
+      // Unbounded by default: the admin UI reads a section and paginates it itself.
+      .limit(page?.limit ?? Number.MAX_SAFE_INTEGER)
+      .offset(page?.offset ?? 0);
 
     return rows.map((row) => toBankQuestion(row));
   }
@@ -344,6 +348,70 @@ export class TaxiExamBankService {
     if (!updated) throw new TaxiExamError("Question not found.", 404, "QUESTION_NOT_FOUND");
 
     return toBankQuestion(updated);
+  }
+
+  /**
+   * The review queue: published questions nobody has cleared yet, or that a generator
+   * flagged, newest first, with per-section totals.
+   *
+   * This exists because the queue is the job an admin actually has — "what still needs
+   * looking at", "clear the batch I just generated". Without it, the only way to find
+   * them was to read every question in every section and work it out, which is far more
+   * than either a person or an agent should have to hold.
+   */
+  async listPendingReview(sectionId?: TaxiExamSectionId, limit = 25) {
+    const rows = await db.select({
+      sectionId: taxiExamQuestionBank.sectionId,
+      questionId: taxiExamQuestionBank.questionId,
+      difficulty: taxiExamQuestionBank.difficulty,
+      acceptedAt: taxiExamQuestionBank.acceptedAt,
+      reviewedAt: taxiExamQuestionBank.reviewedAt,
+      question: taxiExamQuestionBank.question,
+    }).from(taxiExamQuestionBank)
+      .where(and(
+        eq(taxiExamQuestionBank.status, "published"),
+        ...(sectionId ? [eq(taxiExamQuestionBank.sectionId, sectionId)] : []),
+        or(
+          isNull(taxiExamQuestionBank.reviewedAt),
+          sql`${taxiExamQuestionBank.question}->>'needsReview' = 'true'`,
+        ),
+      ))
+      .orderBy(desc(taxiExamQuestionBank.acceptedAt), asc(taxiExamQuestionBank.questionId));
+
+    const bySection = new Map<string, number>();
+    for (const row of rows) bySection.set(row.sectionId, (bySection.get(row.sectionId) ?? 0) + 1);
+
+    return {
+      pendingTotal: rows.length,
+      bySection: [...bySection].map(([id, pending]) => ({ sectionId: id, pending })),
+      returned: Math.min(rows.length, limit),
+      questions: rows.slice(0, limit).map(toBankQuestion),
+    };
+  }
+
+  /**
+   * Mark several questions reviewed in one call, so clearing a generated batch is one
+   * action rather than one per question. Each id goes through markReviewed, so the tags
+   * cleared are identical to the single-question path.
+   *
+   * Outcomes are reported per id instead of aborting the batch: a stale id in a list of
+   * forty should not silently undo the thirty-nine that worked.
+   */
+  async markManyReviewed(questionIds: string[]) {
+    const reviewed: string[] = [];
+    const failed: { questionId: string; error: string }[] = [];
+    for (const questionId of questionIds) {
+      try {
+        await this.markReviewed(questionId);
+        reviewed.push(questionId);
+      } catch (error) {
+        failed.push({
+          questionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { reviewed, failed, reviewedCount: reviewed.length, failedCount: failed.length };
   }
 
   /** Audit the bank for exact repeats. Read-only. */
