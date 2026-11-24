@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../core/database/index.js";
 import { testSessions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
 
@@ -40,4 +40,22 @@ export async function getUserHistory(userId: string) {
   ]);
 
   return { lectureTests, taxiExamHistory };
+}
+
+export async function deleteUserHistoryItem(
+  userId: string,
+  type: "lecture-tests" | "taxi-exams",
+  id: string,
+) {
+  const deleted = type === "lecture-tests"
+    ? await db
+      .delete(testSessions)
+      .where(and(eq(testSessions.id, id), eq(testSessions.userId, userId)))
+      .returning({ id: testSessions.id })
+    : await db
+      .delete(taxiExamAttempts)
+      .where(and(eq(taxiExamAttempts.id, id), eq(taxiExamAttempts.userId, userId)))
+      .returning({ id: taxiExamAttempts.id });
+
+  return deleted.length > 0;
 }

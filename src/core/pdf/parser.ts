@@ -55,7 +55,9 @@ export async function parsePdf(buffer: Buffer): Promise<ParsedDocument> {
           raw: {
             width: img.width,
             height: img.height,
-            channels: img.channels,
+            // unpdf 2 always hands back RGBA, four bytes per pixel, and dropped the
+            // `channels` field it used to carry because it can no longer vary.
+            channels: 4,
           },
         })
           .png()

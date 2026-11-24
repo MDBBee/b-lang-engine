@@ -1,3 +1,8 @@
 allowBuilds:
   esbuild: true
   tesseract.js: true
+
+# esbuild <=0.24.2 (GHSA-67mh-4wv8-2f99) arrives through drizzle-kit's deprecated
+# @esbuild-kit/* packages, which have no newer release, so pinning it here is the only fix.
+overrides:
+  esbuild: ">=0.25.0"
