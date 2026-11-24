@@ -18,6 +18,7 @@ import { zodResponseFormat } from "openai/helpers/zod"
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { tutorials, tutorialTranslations } from "../../core/database/schema.js"
+import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { generationModels } from "../settings/service.js"
@@ -48,44 +49,45 @@ const translationSchema = z.object({
  * resent per call, a couple of hundred tokens, which is noise against the translation.
  */
 const BATCH_CHARACTERS = 1500
-const MAX_BATCH_TOKENS = 4000
 
 /**
- * Split markdown on blank lines, keeping fenced code whole.
+ * Also cap a batch by block count.
  *
- * Mirrors the splitter the lesson view already uses for pagination. It stays character
- * for character the same so a block here is the block a student sees; the view no longer
- * needs its own copy for translations, because it renders the `source` stored beside each
- * pair.
+ * A dialogue turn is a few dozen characters, so the character budget alone packed twenty
+ * of them into one request — well past the dozen-ish the two-pass retry below was
+ * measured against. The more blocks in a request, the more the model drops, and dropped
+ * blocks are what the retry has to unwind.
  */
-export function splitMarkdownBlocks(content: string): string[] {
-  const blocks: string[] = []
-  let lines: string[] = []
-  let insideFence = false
+const MAX_BLOCKS_PER_BATCH = 12
+const MAX_BATCH_TOKENS = 4000
 
-  for (const line of content.split("\n")) {
-    if (/^\s*```/.test(line)) insideFence = !insideFence
-    if (!insideFence && !line.trim()) {
-      if (lines.length) blocks.push(lines.join("\n").trim())
-      lines = []
-    } else {
-      lines.push(line)
-    }
-  }
 
-  if (lines.length) blocks.push(lines.join("\n").trim())
-  return blocks
+/**
+ * Does this block already show its own English?
+ *
+ * The generated vocabulary table carries an English column and section headings are
+ * written "Suomi / English", so a translation of either only repeats what is already on
+ * screen — and spends credits to do it. Deliberately narrow: a Finnish-only table is
+ * translated like any other block, and prose that merely happens to contain " / " is not
+ * mistaken for a bilingual line.
+ */
+function isBilingualBlock(source: string): boolean {
+  const first = source.split("\n")[0] ?? ""
+  if (first.trimStart().startsWith("|")) return /\|[^|]*\benglish\b[^|]*\|/i.test(first)
+  if (first.startsWith("#")) return / \/ /.test(first)
+  return false
 }
 
 /** Group blocks into requests, keeping each block's position for the alignment check. */
-function batchBlocks(blocks: string[]): { index: number; text: string }[][] {
+function batchBlocks(blocks: { index: number; text: string }[]): { index: number; text: string }[][] {
   const batches: { index: number; text: string }[][] = []
   let batch: { index: number; text: string }[] = []
   let size = 0
 
-  blocks.forEach((text, index) => {
+  blocks.forEach(({ index, text }) => {
     // A single block over the budget still goes on its own rather than being cut.
-    if (batch.length > 0 && size + text.length > BATCH_CHARACTERS) {
+    const full = size + text.length > BATCH_CHARACTERS || batch.length >= MAX_BLOCKS_PER_BATCH
+    if (batch.length > 0 && full) {
       batches.push(batch)
       batch = []
       size = 0
@@ -98,7 +100,19 @@ function batchBlocks(blocks: string[]): { index: number; text: string }[][] {
   return batches
 }
 
-const contentHash = (content: string) => createHash("sha256").update(content).digest("hex")
+/**
+ * Version of the block format, and part of the hash on purpose.
+ *
+ * A stored translation is one pair per block, found again by its `source` string. Change
+ * how a lesson splits and those stored sources describe blocks that no longer exist, so
+ * the English would quietly stop appearing rather than fail loudly. Bumping this marks
+ * every stored translation stale instead: it costs one re-translation per lesson, and it
+ * is the only way a lesson generated earlier picks up a new split without being edited.
+ */
+const BLOCK_FORMAT_VERSION = "2-dialogue-turns"
+
+const contentHash = (content: string) =>
+  createHash("sha256").update(`${BLOCK_FORMAT_VERSION}\n${content}`).digest("hex")
 
 export type TranslationTarget = {
   tutorialId: string
@@ -213,7 +227,24 @@ data: ${JSON.stringify(payload)}
   try {
     // Sequential: the batches share one rate limit, and firing them together would turn a
     // long lesson into a burst of 429s that `executeWithRetry` then has to unwind.
-    for (const batch of batchBlocks(sources)) {
+    // A bilingual block keeps its empty pair, which the page already renders as plain
+    // Finnish. Skipping it here rather than hiding it in the view also keeps it out of
+    // the retry set below, so it is never reported as a paragraph that failed.
+    const translatable = sources
+      .map((text, index) => ({ index, text }))
+      .filter((entry) => !isBilingualBlock(entry.text))
+
+    // Announce the skipped blocks before the first request. `meta.total` counts every
+    // block, and the page counts what it has received, so leaving these out would park
+    // the progress line short of the total forever. It also makes the live stream carry
+    // the same blocks as a cached replay.
+    const skipped = sources
+      .map((source, index) => ({ index, source }))
+      .filter((entry) => isBilingualBlock(entry.source))
+      .map((entry) => ({ index: entry.index, ...translated[entry.index]! }))
+    if (skipped.length > 0) send("batch", { blocks: skipped })
+
+    for (const batch of batchBlocks(translatable)) {
       let pending = batch
 
       // Two passes. A model sometimes returns fewer blocks than it was given — measured

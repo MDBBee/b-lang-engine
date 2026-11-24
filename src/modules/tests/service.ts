@@ -3,11 +3,19 @@ import type { Response } from "express"
 import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions, tutorials } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
+import { LLMClientFactory } from "../../core/llm/factory.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
-import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
+import {
+  getPromptBuilder,
+  buildMixedPrompt,
+  buildEvaluationSystemPrompt,
+  buildEvaluationPrompt,
+} from "../../core/llm/prompts.js"
 import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
+import { SUBTESTS } from "./validation.js"
+import type { TestSkill } from "./validation.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureOwnership } from "../lectures/service.js"
 import { generationModels, getUserSettings } from "../settings/service.js"
@@ -26,10 +34,50 @@ export class TestError extends Error {
 
 interface GeneratedQuestion {
   type: "multiple_choice" | "true_false" | "open_ended" | "fill_blank"
+  /** Only an "all" test asks for this; a single-skill test already knows its skill. */
+  subtest?: string
   passage?: string
   question: string
   options?: string[]
   correctAnswer: string
+}
+
+/**
+ * Resolve a correct answer that names an option by letter or number to the option itself.
+ *
+ * The browser submits the option's full text as the answer, so a `correctAnswer` of "A"
+ * could never match and every multiple-choice question scored zero. The prompts now ask
+ * for the option text, but models still answer with the letter often enough that the
+ * stored question has to be repaired here rather than at scoring time.
+ */
+function resolveChoiceAnswer(options: string[] | undefined, correctAnswer: string): string {
+  const answer = correctAnswer.trim()
+  if (!options || options.length === 0) return answer
+  if (options.some((option) => option.trim() === answer)) return answer
+
+  const label = /^[(\[]?([A-Za-z0-9])[)\].:]?$/.exec(answer)?.[1]
+  if (!label) return answer
+
+  const index = /[0-9]/.test(label) ? Number(label) - 1 : label.toUpperCase().charCodeAt(0) - 65
+  return options[index] ?? answer
+}
+
+/** Which skill a generated question belongs to, for an "all" test. */
+function questionSkill(generated: GeneratedQuestion, sessionSkill: TestSkill): Subtest | null {
+  if (sessionSkill !== "all") return null
+  const claimed = generated.subtest?.trim().toLowerCase()
+  if (claimed && (SUBTESTS as readonly string[]).includes(claimed)) return claimed as Subtest
+
+  // A model that dropped the field still produced a question of some shape; map it to the
+  // skill whose prompt asks for that shape so evaluation and progress stay meaningful.
+  switch (generated.type) {
+    case "fill_blank":
+      return "spelling"
+    case "open_ended":
+      return "writing"
+    default:
+      return "reading"
+  }
 }
 
 export async function getLectureContent(userId: string, lectureId: string): Promise<string> {
@@ -58,14 +106,15 @@ export async function getLectureContent(userId: string, lectureId: string): Prom
 export async function generateTest(
   userId: string,
   lectureId: string,
-  subtest: Subtest,
+  subtest: TestSkill,
   level: YKILevel,
   questionCount: number
 ) {
   const content = await getLectureContent(userId, lectureId)
 
-  // Build prompt
-  const promptBuilder = getPromptBuilder(subtest)
+  // "all" is one call across the five skills, not five calls: a test the student waits
+  // for in a dialog cannot afford five round trips.
+  const promptBuilder = subtest === "all" ? buildMixedPrompt : getPromptBuilder(subtest)
   const prompt = promptBuilder(content, level, questionCount)
 
   // The user's generation model from settings, resolved against the catalogue by
@@ -80,28 +129,37 @@ export async function generateTest(
     )
   }
 
-  const openai = createLLMClient(await apiKeyFor(model))
-  const completion = await openai.chat.completions.create({
-    model,
-    messages: [
-      {
-        role: "system",
-        content: "You are a Finnish language test generator. Always respond with valid JSON only, no markdown formatting.",
-      },
-      {
-        role: "user",
-        content: prompt,
-      },
-    ],
-    temperature: 0.7,
-  }).catch((error: unknown) => {
-    logDevelopmentEvent("llm.request_failed", {
-      operation: "tests.generate",
-      model,
-      error: error instanceof Error ? error.message : String(error),
+  // Through the factory, so the call gets the shared retry, Retry-After handling and
+  // 429 backoff. A bare client made generation fail outright on the first rate limit.
+  const factory = LLMClientFactory.getInstance()
+  const openai = factory.getClient(await apiKeyFor(model))
+  const completion = await factory
+    .executeWithRetry(
+      () =>
+        openai.chat.completions.create({
+          model,
+          messages: [
+            {
+              role: "system",
+              content: "You are a Finnish language test generator. Always respond with valid JSON only, no markdown formatting.",
+            },
+            {
+              role: "user",
+              content: prompt,
+            },
+          ],
+          temperature: 0.7,
+        }),
+      { model, operation: "tests.generate" },
+    )
+    .catch((error: unknown) => {
+      logDevelopmentEvent("llm.request_failed", {
+        operation: "tests.generate",
+        model,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      throw error
     })
-    throw error
-  })
 
   const choice = completion.choices[0]
   const response = choice?.message?.content ?? null
@@ -149,11 +207,12 @@ export async function generateTest(
     .values(
       questions.map((q) => ({
         sessionId: testSession.id,
+        subtest: questionSkill(q, subtest),
         questionType: q.type,
         question: q.question,
         passage: q.passage || null,
         options: q.options || null,
-        correctAnswer: q.correctAnswer,
+        correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
       }))
     )
     .returning()
@@ -305,10 +364,18 @@ export async function completeTest(testId: string, userId: string) {
     .where(eq(testSessions.id, testId))
     .returning()
 
-  await addXP(userId, 50 + (completed.score! * 10))
-  await addXP(userId, correctCount * 10)
+  // 50 for finishing, 10 per correct answer. The second addXP here paid the per-answer
+  // bonus twice, because `completed.score` and `correctCount` are the same number.
+  await addXP(userId, 50 + correctCount * 10)
   await recordActivity(userId)
-  await updateSkillLevel(userId, test.subtest as Subtest)
+
+  // An "all" test feeds every skill it actually covered, not a skill called "all".
+  const skills: Subtest[] = test.subtest === "all"
+    ? [...new Set(questions.map((question) => question.subtest).filter((skill): skill is Subtest => skill !== null))]
+    : [test.subtest as Subtest]
+  for (const skill of skills) {
+    await updateSkillLevel(userId, skill)
+  }
 
   return { success: true, score: completed.score! }
 }
@@ -372,11 +439,15 @@ export async function evaluateTestStream(
 
     for (const model of models) {
       try {
-        const client = createLLMClient(await apiKeyFor(model))
+        // Cached by API key. Not wrapped in executeWithRetry: a retry after the first
+        // chunk has reached the browser would append a second answer to the first.
+        const client = LLMClientFactory.getInstance().getClient(await apiKeyFor(model))
         feedback = await streamEvaluation(
           client,
           model,
-          test.subtest as Subtest,
+          // On an "all" test the session says "all", which would make the examiner
+          // prompt read "Evaluate this all answer"; the question knows its own skill.
+          (question.subtest as Subtest | null) ?? (test.subtest as Subtest),
           test.level as YKILevel,
           question.question,
           question.userAnswer || "",
@@ -398,16 +469,25 @@ export async function evaluateTestStream(
           )
           continue
         }
-        throw error
+        // The response is already streaming, so the route's JSON error handler cannot
+        // run: an SSE error event is the only way the browser hears about this at all,
+        // instead of the stream going quiet mid-answer.
+        return failStream(res, error instanceof Error ? error.message : "Evaluation failed")
       }
     }
 
     if (!feedback) {
-      throw new TestError("All models failed to evaluate", "TEST_EVALUATION_FAILED", 500)
+      return failStream(res, "Every model failed to evaluate this answer.")
     }
   }
 
   res.write(`event: done\ndata: ${JSON.stringify({ success: true })}\n\n`)
+  res.end()
+}
+
+/** Report a failure that happened after the SSE headers went out, then close the stream. */
+function failStream(res: Response, message: string): void {
+  res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`)
   res.end()
 }
 

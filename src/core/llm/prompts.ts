@@ -24,8 +24,8 @@ REQUIREMENTS:
 - Questions must be in Finnish (with English translations where helpful)
 - Difficulty must match ${level} level
 - Include a reading passage in Finnish
-- Provide 4 options for multiple-choice questions (A, B, C, D)
-- Mark the correct answer
+- Provide 4 options for multiple-choice questions
+- "correctAnswer" must be the full text of the correct option, copied exactly from "options" — never a letter or an index
 - Return ONLY valid JSON array, no markdown, no explanation
 
 OUTPUT FORMAT:
@@ -34,8 +34,8 @@ OUTPUT FORMAT:
     "type": "multiple_choice",
     "passage": "Finnish passage here",
     "question": "What is the main topic?",
-    "options": ["Option A", "Option B", "Option C", "Option D"],
-    "correctAnswer": "B"
+    "options": ["Perhe", "Ruoka", "Työ", "Sää"],
+    "correctAnswer": "Ruoka"
   },
   {
     "type": "true_false",
@@ -82,7 +82,8 @@ REQUIREMENTS:
 - Create realistic listening scenarios (dialogues, announcements, conversations)
 - Write scenarios in Finnish with English translation
 - Multiple-choice questions about the scenario
-- 4 options per question (A, B, C, D)
+- 4 options per question
+- "correctAnswer" must be the full text of the correct option, copied exactly from "options" — never a letter or an index
 - Difficulty must match ${level} level
 - Return ONLY valid JSON array, no markdown, no explanation
 
@@ -93,7 +94,7 @@ OUTPUT FORMAT:
     "passage": "Scenario: Two people discussing weather. 'Hei, miten menee? - Ihan hyvin, kiitos. Sää on tänään kaunis, eikö niin? - Kyllä, aurinko paistaa ja on lämmin.'",
     "question": "What are they talking about?",
     "options": ["Food", "Weather", "Work", "Family"],
-    "correctAnswer": "B"
+    "correctAnswer": "Weather"
   }
 ]`
 }
@@ -142,6 +143,89 @@ REQUIREMENTS:
 OUTPUT FORMAT:
 [
   {
+    "type": "fill_blank",
+    "question": "Minulla on ___ (beautiful) koti.",
+    "correctAnswer": "kaunis",
+    "passage": "Vocabulary: kaunis = beautiful"
+  }
+]`
+}
+
+/**
+ * How many questions each skill gets in an "all" test.
+ *
+ * Spread as evenly as the count allows, with the remainder going to the earlier skills
+ * in SUBTESTS order. The three counts the UI offers (5, 10, 15) divide exactly by five,
+ * so in practice every skill gets the same number.
+ */
+export function allocateSkillCounts(questionCount: number): Record<Subtest, number> {
+  const base = Math.floor(questionCount / SUBTESTS.length)
+  let remainder = questionCount % SUBTESTS.length
+  const counts = {} as Record<Subtest, number>
+  for (const subtest of SUBTESTS) {
+    counts[subtest] = base + (remainder > 0 ? 1 : 0)
+    if (remainder > 0) remainder--
+  }
+  return counts
+}
+
+/** The JSON shape and content rule for each skill inside a mixed test. */
+const MIXED_SKILL_SPECS: Record<Subtest, string> = {
+  reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false".',
+  writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended".',
+  listening: 'a listening scenario (dialogue, announcement) written out in the passage. Use "multiple_choice" with 4 options.',
+  speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended".',
+  spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the missing word as "correctAnswer".',
+}
+
+/**
+ * One call that covers all five YKI skills.
+ *
+ * Every question carries its own `subtest`, because the session's subtest is "all" and
+ * nothing downstream could otherwise tell which skill a question belongs to.
+ */
+export function buildMixedPrompt(content: string, level: YKILevel, questionCount: number): string {
+  const counts = allocateSkillCounts(questionCount)
+  const breakdown = SUBTESTS
+    .filter((subtest) => counts[subtest] > 0)
+    .map((subtest) => `- ${counts[subtest]} x "subtest": "${subtest}" — ${MIXED_SKILL_SPECS[subtest]}`)
+    .join("\n")
+
+  return `You are a Finnish language test generator for YKI exams.
+Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Task: Generate exactly ${questionCount} questions covering all five YKI skills, based on this Finnish learning content.
+
+CONTENT:
+${content}
+
+EXACT MIX REQUIRED (every question must carry its "subtest"):
+${breakdown}
+
+REQUIREMENTS:
+- Questions must be in Finnish (with English translations where helpful)
+- Difficulty must match ${level} level
+- Group the questions by skill, in the order listed above
+- For a multiple-choice question, "correctAnswer" must be the full text of the correct option, copied exactly from "options" — not a letter
+- Return ONLY valid JSON array, no markdown, no explanation
+
+OUTPUT FORMAT:
+[
+  {
+    "subtest": "reading",
+    "type": "multiple_choice",
+    "passage": "Finnish passage here",
+    "question": "What is the main topic?",
+    "options": ["Perhe", "Ruoka", "Työ", "Sää"],
+    "correctAnswer": "Ruoka"
+  },
+  {
+    "subtest": "writing",
+    "type": "open_ended",
+    "question": "Kirjoita lyhyt teksti perheestäsi. (Write a short text about your family.)",
+    "correctAnswer": "open_ended"
+  },
+  {
+    "subtest": "spelling",
     "type": "fill_blank",
     "question": "Minulla on ___ (beautiful) koti.",
     "correctAnswer": "kaunis",
@@ -253,8 +337,9 @@ Response style:
         "depends on who you are talking to: a student gets tools over their own lectures, lessons,",
         "vocabulary, progress and tests; an admin also gets the shared taxi-exam question bank and",
         "can look up another user by name to see the tests that person has started.",
-        "Call them instead of guessing — do not claim you lack tool access, and never invent a",
-        "lecture, a saved word or a question you have not read with a tool.",
+        "Call them instead of guessing — never deny having the tools you were given here, and",
+        "never invent a lecture, a saved word or a question you have not read with a tool.",
+        "When a request has no tool of its own, the MISSING TOOLS rule below governs.",
         "",
         "Anything that changes or removes data is only a proposal: the person sees it and must press",
         "Confirm before it happens. So say plainly what you are about to do, then call the tool.",
@@ -266,11 +351,34 @@ Response style:
       ].join("\n")
     : ""
 
+
+  // Stated as a rule because the failure is invisible otherwise: asked for something
+  // with no tool behind it, a model quietly substitutes the tools it does have —
+  // reading a whole table to count it — and reports a confident answer built on
+  // whatever fitted in context. The person cannot tell that from a real answer, so the
+  // gap is theirs to hear about and the workaround theirs to approve.
+  const missingToolsSection = [
+    "",
+    "=== MISSING TOOLS ===",
+    "If what the person asks for has no tool, say so plainly and name what is missing.",
+    "Never quietly work around it. Assembling an answer out of tools meant for something",
+    "else is improvising, however sensible it looks: reading every record to count them,",
+    "paging a list to find one entry, or listing a whole section to judge a few items.",
+    "",
+    "If another route exists, ask before taking it:",
+    "1. say there is no tool for this,",
+    "2. state the plan in one or two lines — which tools you would call, how many times,",
+    "   and what the answer would rest on,",
+    "3. ask them to approve it, and wait. Call nothing until they say yes.",
+    "",
+    "If they decline or do not answer, leave it undone and say so. An admin would rather",
+    "add the missing tool than act on a guess.",
+  ].join("\n")
   const languageSection = ["", "=== LANGUAGE ===", LANGUAGE_RULES[language]].join("\n")
 
-  if (!context) return base + toolsSection + languageSection
+  if (!context) return base + toolsSection + missingToolsSection + languageSection
 
-  const parts = [base + toolsSection, "", "=== CURRENT CONTEXT ==="]
+  const parts = [base + toolsSection + missingToolsSection, "", "=== CURRENT CONTEXT ==="]
 
   if (context.lectureName && context.extractedText) {
     parts.push(
@@ -352,7 +460,7 @@ export function buildScenarioLectureSystemPrompt(pages: number, levelGuidance: s
 
 === REQUIRED SECTIONS, IN THIS ORDER ===
 1. "## Tilanne / The situation" — 2-4 sentences setting the scene, in Finnish. Name the speakers.
-2. "## Keskustelu / Dialogue" — a realistic exchange between those speakers. Put each turn as "**Name:** Finnish line", one turn per line and no translation under it. Long enough to carry the situation from beginning to end.
+2. "## Keskustelu / Dialogue" — a realistic exchange between those speakers. Put each turn as "**Name:** Finnish line", one turn per paragraph with a blank line between turns, and no translation under it. Long enough to carry the situation from beginning to end.
 3. "## Sanasto / Vocabulary" — a markdown table with the columns | Suomi | English | Huom. |, holding 12-25 of the words and expressions the dialogue actually used. The Huom. column must say something useful for every row — the case a noun takes here, the verb type, a consonant-gradation warning, or when the word would be rude or too formal. Never leave it empty or a dash.
 4. "## Rakenteet / Structures" — 2-4 grammar points this situation needs. Explain each in English, then give 2-3 Finnish examples. The explanation is in English; the examples stay Finnish only.
 5. "## Fraasit / Useful phrases" — 6-12 ready-made Finnish phrases the student can reuse, each with a short English note on when to use it, but not a translation of it.

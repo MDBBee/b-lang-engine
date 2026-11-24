@@ -197,6 +197,14 @@ export const testSessions = pgTable("test_sessions", {
 export const testQuestions = pgTable("test_questions", {
   id: uuid().defaultRandom().primaryKey(),
   sessionId: uuid().notNull().references(() => testSessions.id, { onDelete: "cascade" }),
+  /**
+   * Which YKI skill this one question tests.
+   *
+   * Null on a single-skill test, where `testSessions.subtest` already says it. Only an
+   * "all" test needs it, because there the session's own subtest is "all" and nothing
+   * else would tell a writing prompt from a speaking one at evaluation time.
+   */
+  subtest: text(),
   questionType: text().notNull(),
   question: text().notNull(),
   passage: text(),

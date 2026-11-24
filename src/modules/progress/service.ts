@@ -1,6 +1,6 @@
-import { eq, and, sql } from "drizzle-orm"
+import { eq, and, or, isNull, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { progressSummary, testSessions } from "../../core/database/schema.js"
+import { progressSummary, testQuestions, testSessions } from "../../core/database/schema.js"
 import type { Subtest } from "../tests/validation.js"
 
 export class ProgressError extends Error {
@@ -76,30 +76,41 @@ export async function recordActivity(userId: string): Promise<void> {
 }
 
 export async function updateSkillLevel(userId: string, subtest: Subtest): Promise<void> {
-  const tests = await db
-    .select({ score: testSessions.score })
-    .from(testSessions)
+  // Every question of this skill the student has completed. Read per question rather
+  // than per session so an "all" test, whose session subtest is "all", still counts
+  // towards each of the five skills it covered.
+  const answered = await db
+    .select({ score: testQuestions.score, questionType: testQuestions.questionType })
+    .from(testQuestions)
+    .innerJoin(testSessions, eq(testQuestions.sessionId, testSessions.id))
     .where(
       and(
         eq(testSessions.userId, userId),
-        eq(testSessions.subtest, subtest),
-        eq(testSessions.status, "completed")
+        eq(testSessions.status, "completed"),
+        or(
+          eq(testQuestions.subtest, subtest),
+          and(isNull(testQuestions.subtest), eq(testSessions.subtest, subtest))
+        )
       )
     )
 
-  if (tests.length === 0) return
+  // An open_ended answer gets written feedback from the tutor, never a score, so
+  // including it would drag every level down to 1 whatever the student wrote.
+  const scored = answered.filter((question) => question.questionType !== "open_ended")
+  if (scored.length === 0) return
 
-  const totalScore = tests.reduce((sum, t) => sum + (t.score || 0), 0)
-  const avgScore = totalScore / tests.length
+  // A percentage. `testSessions.score` is a count of correct answers, so comparing it
+  // to these thresholds directly — as this did — left every level stuck at 1.
+  const percent = (scored.filter((question) => question.score === 1).length / scored.length) * 100
 
   let newLevel: number
-  if (avgScore >= 90) {
+  if (percent >= 90) {
     newLevel = 5
-  } else if (avgScore >= 80) {
+  } else if (percent >= 80) {
     newLevel = 4
-  } else if (avgScore >= 60) {
+  } else if (percent >= 60) {
     newLevel = 3
-  } else if (avgScore >= 40) {
+  } else if (percent >= 40) {
     newLevel = 2
   } else {
     newLevel = 1
@@ -112,3 +123,4 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
     .set({ [levelColumn]: newLevel })
     .where(eq(progressSummary.userId, userId))
 }
+

@@ -5,10 +5,17 @@ export const SUBTESTS = ["reading", "writing", "listening", "speaking", "spellin
 export type Subtest = typeof SUBTESTS[number]
 export const QUESTION_COUNTS = [5, 10, 15] as const
 
+/**
+ * What the student may ask for. "all" is not a skill: it is one test session whose
+ * questions are spread across the five, each question tagged with its own skill.
+ */
+export const TEST_SKILLS = [...SUBTESTS, "all"] as const
+export type TestSkill = typeof TEST_SKILLS[number]
+
 export const createTestSchema = z.object({
   lectureId: z.string().uuid("Invalid lecture ID"),
-  subtest: z.literal(SUBTESTS).refine((val) => SUBTESTS.includes(val as any), {
-    message: "Invalid subtest. Must be one of: reading, writing, listening, speaking, spelling",
+  subtest: z.literal(TEST_SKILLS).refine((val) => TEST_SKILLS.includes(val as any), {
+    message: "Invalid subtest. Must be one of: reading, writing, listening, speaking, spelling, all",
   }),
   level: z.literal(YKI_LEVELS).refine((val) => YKI_LEVELS.includes(val as any), {
     message: "Invalid YKI level. Must be one of: A1, A2, B1, B2, C1, C2",

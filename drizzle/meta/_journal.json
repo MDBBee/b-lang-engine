@@ -183,6 +183,13 @@
       "when": 1795508117163,
       "tag": "0025_dusty_otto_octavius",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795532316311,
+      "tag": "0026_simple_silver_fox",
+      "breakpoints": true
     }
   ]
 }
