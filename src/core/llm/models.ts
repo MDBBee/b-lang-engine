@@ -33,13 +33,13 @@ export type LlmTask = (typeof LLM_TASKS)[number]
 export const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*_API_KEY$/
 
 /**
- * Fallback when a user's chosen model is not enabled for taxi-exam generation.
+ * There are deliberately no default-model constants here.
  *
- * A plain constant, not a query: `generateBankQuestionsSchema` uses it as a zod
- * default and must stay synchronous. It is also the seeded catalogue's only model
- * with `taxiExamBaseline: "passed"`.
+ * A hardcoded default outlives the catalogue row it names: delete that model as an
+ * admin and the constant still points at it, so every user without an explicit choice
+ * gets a model the app cannot call. Defaults are resolved from the `llm_models` table
+ * instead — see `modules/settings/service.ts`. The table is the only source of truth.
  */
-export const DEFAULT_TAXI_EXAM_MODEL = "openai/gpt-4o-mini"
 
 export function isRateLimitError(error: unknown): boolean {
   if (error && typeof error === "object") {

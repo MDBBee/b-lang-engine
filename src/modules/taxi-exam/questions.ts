@@ -14,15 +14,26 @@ export type TaxiExamProvider = "openrouter" | "ollama" | "question_bank";
 export type TaxiExamSetStatus = "ready";
 export type TaxiExamAttemptStatus = "in_progress" | "completed";
 
+/**
+ * The two translations shown under a Finnish sentence.
+ *
+ * `literal` follows the Finnish word by word, case endings and word order included,
+ * even where the English reads awkwardly — that is what shows the learner how the
+ * sentence is built. `logical` is the natural English for the same meaning. Two is
+ * the whole contract: anything more belongs in the tutor chat, not here.
+ */
+export type TaxiExamTranslation = {
+  literal: string;
+  logical: string;
+};
+
 export type TaxiExamOption = {
   id: "A" | "B" | "C" | "D";
   finnish: string;
-  english?: string;
   /** Finnish, generated with the question and reviewed by an admin. */
   rationale?: string;
-  /** English, from the on-demand help; kept apart from the Finnish `rationale`. */
-  englishRationale?: string;
-  breakdown?: TaxiExamQuestionHelp["questionBreakdown"];
+  /** The Literal/Logical pair for this answer, from the on-demand help. */
+  translation?: TaxiExamTranslation;
 };
 
 export type TaxiExamQuestionSource = {
@@ -44,8 +55,8 @@ export type TaxiExamQuestion = {
   topic: TaxiExamSectionId;
   learningObjective: string;
   finnish: string;
-  english?: string;
-  questionBreakdown?: TaxiExamQuestionHelp["questionBreakdown"];
+  /** The Literal/Logical pair for the question stem, from the on-demand help. */
+  translation?: TaxiExamTranslation;
   options: TaxiExamOption[];
   correctOption: TaxiExamOption["id"];
   sourceTitle: string;
@@ -56,30 +67,14 @@ export type TaxiExamQuestion = {
   similarTo?: { questionId: string; similarity: number };
 };
 
+/**
+ * A question's English help: one Literal/Logical pair for the stem, and one per
+ * answer. Each pair is rendered directly under the Finnish it translates.
+ */
 export type TaxiExamQuestionHelp = {
   questionId: string;
-  englishTranslation: string;
-  questionBreakdown: {
-    finnish: string;
-    baseForm: string;
-    english: string;
-    grammar: string;
-    exampleFinnish: string;
-    exampleEnglish: string;
-  }[];
-  optionBreakdowns: {
-    optionId: string;
-    english: string;
-    rationale: string;
-    breakdown: {
-      finnish: string;
-      baseForm: string;
-      english: string;
-      grammar: string;
-      exampleFinnish: string;
-      exampleEnglish: string;
-    }[];
-  }[];
+  question: TaxiExamTranslation;
+  options: ({ optionId: string } & TaxiExamTranslation)[];
 };
 
 export type TaxiExamDuplicateWarning = {

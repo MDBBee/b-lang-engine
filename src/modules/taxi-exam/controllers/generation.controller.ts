@@ -6,8 +6,8 @@ import { GenerationOrchestratorService } from "../services/orchestrator.service.
 import { AttemptService } from "../services/attempt.service.js";
 import { LocalGenerationService } from "../services/local-generation.service.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
-import { DEFAULT_TAXI_EXAM_MODEL, LLM_PROVIDERS } from "../../../core/llm/models.js";
-import { getModelsForTask, isModelEnabledFor, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
+import { LLM_PROVIDERS } from "../../../core/llm/models.js";
+import { getModelsForTask, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "../questions.js";
 import { getUserSettings } from "../../settings/service.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
@@ -151,10 +151,11 @@ export class GenerationController {
           contextWindow: model.contextWindow,
         })),
         sections: TAXI_EXAM_SECTIONS,
-        defaultProvider: settings.defaultProvider,
-        defaultModel: (await isModelEnabledFor(settings.defaultModel, "taxi-exam"))
-          ? settings.defaultModel
-          : DEFAULT_TAXI_EXAM_MODEL,
+        // The user's generation pair from Settings. getUserSettings has already
+        // resolved it against the catalogue, falling back when the saved model can no
+        // longer generate questions, so no hardcoded id is needed here either.
+        defaultProvider: settings.generateProvider,
+        defaultModel: settings.generateModel,
       });
     } catch (error) {
       console.error("Get taxi exam options error:", error);

@@ -89,8 +89,13 @@ export function createApp() {
         return;
       }
 
-      const anyErr = err as Error & { status?: number; statusCode?: number; code?: string };
-      const status = anyErr.status ?? anyErr.statusCode ?? 500;
+      // `status` is typed loosely on purpose: Better Auth throws errors carrying
+      // `status: "INTERNAL_SERVER_ERROR"` — a string — and the previous cast to
+      // `number` let it reach res.status(), which threw
+      // `TypeError: Invalid status code` *inside* this handler. The terminal handler
+      // crashing means the client gets a dropped socket instead of { error, code }.
+      const anyErr = err as Error & { status?: unknown; statusCode?: unknown; code?: string };
+      const status = httpStatus(anyErr.status) ?? httpStatus(anyErr.statusCode) ?? 500;
       const code = anyErr.code ?? 'INTERNAL_ERROR';
       if (status >= 500) {
         console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err);
@@ -103,4 +108,11 @@ export function createApp() {
   );
 
   return app;
+}
+
+/** A value usable as an HTTP status, or undefined so the caller can fall back to 500. */
+function httpStatus(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599
+    ? value
+    : undefined;
 }

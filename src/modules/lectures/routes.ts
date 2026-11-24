@@ -8,13 +8,49 @@ import {
 } from "./validation.js"
 import * as service from "./service.js"
 import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
+import {
+  CUSTOM_SCENARIO,
+  DEFAULT_DIFFICULTY,
+  LECTURE_DIFFICULTIES,
+  LECTURE_SCENARIOS,
+  MAX_SCENARIO_PAGES,
+  MIN_SCENARIO_PAGES,
+} from "./scenarios.js"
 
 const router = Router()
 
+/**
+ * The scenario catalogue, so the dialog renders the engine's list rather than keeping a
+ * second copy of these values in the view. A mismatch between the two would only show
+ * up as a validation error after the student had filled the form in.
+ *
+ * Above the ownership-checked routes but still behind requireAuth: it is app config,
+ * identical for every user.
+ */
+router.get("/scenarios", requireAuth, (_req: AuthRequest, res: Response) => {
+  res.json({
+    scenarios: [
+      { value: CUSTOM_SCENARIO, label: "Custom: describe the scenario" },
+      ...Object.entries(LECTURE_SCENARIOS).map(([value, preset]) => ({
+        value,
+        label: preset.label,
+      })),
+    ],
+    minPages: MIN_SCENARIO_PAGES,
+    maxPages: MAX_SCENARIO_PAGES,
+    difficulties: Object.entries(LECTURE_DIFFICULTIES).map(([value, level]) => ({
+      value,
+      label: level.label,
+      hint: level.hint,
+    })),
+    defaultDifficulty: DEFAULT_DIFFICULTY,
+  })
+})
+
 router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { name } = createLectureSchema.parse(req.body)
-    const lecture = await service.createLecture(req.user!.id, name)
+    const input = createLectureSchema.parse(req.body)
+    const lecture = await service.createLecture(req.user!.id, input)
     res.status(201).json(lecture)
   } catch (err) {
     next(err)

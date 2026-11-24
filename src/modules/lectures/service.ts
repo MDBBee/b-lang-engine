@@ -5,6 +5,7 @@ import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFile
 import { parsePdf } from "../../core/pdf/parser.js"
 import { recognizeText } from "../../core/ocr/tesseract.js"
 import { describeImage } from "../../core/vision/llm.js"
+import type { CreateLectureInput } from "./validation.js"
 
 async function describeImageSafe(buffer: Buffer): Promise<string> {
   try {
@@ -22,8 +23,25 @@ function safeFilename(name: string): string {
   return `${crypto.randomUUID().slice(0, 8)}-${base}`
 }
 
-export async function createLecture(userId: string, name: string) {
-  const [lecture] = await db.insert(lectures).values({ userId, name }).returning()
+export async function createLecture(userId: string, input: CreateLectureInput) {
+  // The scenario columns stay null for an upload, so a lecture never claims a situation
+  // it was not created from.
+  const [lecture] = await db
+    .insert(lectures)
+    .values({
+      userId,
+      name: input.name,
+      source: input.source,
+      difficulty: input.difficulty,
+      ...(input.source === "scenario"
+        ? {
+            scenario: input.scenario,
+            scenarioDescription: input.scenarioDescription ?? null,
+            scenarioPages: input.pages,
+          }
+        : {}),
+    })
+    .returning()
   return lecture
 }
 

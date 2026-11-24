@@ -1,10 +1,31 @@
 import { createLLMClient, VisionError } from "../llm/client.js"
-import { apiKeyFor } from "../llm/catalogue.js"
+import { apiKeyFor, getModelList } from "../llm/catalogue.js"
 import { logDevelopmentEvent, logLLMResponse } from "../logging.js"
 
-const VISION_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+/**
+ * The catalogue's first vision-capable model.
+ *
+ * This was a hardcoded id, which is the hazard the rest of the catalogue code is built
+ * to avoid: deleting that row as an admin left captioning pointing at a model the app
+ * could no longer call. It also meant the `vision` task existed in LLM_TASKS, with a
+ * real capability requirement, while nothing ever queried it.
+ *
+ * Not the user's generate model: captioning needs vision, which a generate model picked
+ * for json_schema output need not have.
+ */
+async function visionModel(): Promise<string> {
+  const [model] = await getModelList("vision")
+  if (!model) {
+    throw new VisionError(
+      "No model in the catalogue can describe images.",
+      "VISION_NO_MODEL",
+    )
+  }
+  return model
+}
 
 export async function describeImage(imageBuffer: Buffer): Promise<string> {
+  const VISION_MODEL = await visionModel()
   const openai = createLLMClient(await apiKeyFor(VISION_MODEL))
 
   const base64 = imageBuffer.toString("base64")

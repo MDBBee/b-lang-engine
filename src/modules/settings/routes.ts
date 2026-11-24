@@ -2,23 +2,27 @@ import { Router } from "express"
 import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateSettingsSchema } from "./validation.js"
-import { getUserSettings, updateUserSettings, SettingsError } from "./service.js"
+import { getUserSettings, updateUserSettings, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS } from "../../core/llm/models.js"
 import { getModelsForTask } from "../../core/llm/catalogue.js"
 
 const router = Router()
 
+// Projected on purpose: the view needs these four, not the probe bookkeeping.
+const toOption = (model: Awaited<ReturnType<typeof getModelsForTask>>[number]) => ({
+  value: model.value,
+  label: model.label,
+  // The option lists show who made the model; `provider` is now the API service.
+  provider: model.vendor,
+  contextWindow: model.contextWindow,
+})
+
 router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Response) => {
   res.json({
     providers: LLM_PROVIDERS,
-    // Projected on purpose: the view needs these four, not the probe bookkeeping.
-    models: (await getModelsForTask("chatbot")).map((model) => ({
-      value: model.value,
-      label: model.label,
-      // The option lists show who made the model; `provider` is now the API service.
-      provider: model.vendor,
-      contextWindow: model.contextWindow,
-    })),
+    models: (await getModelsForTask(CHAT_TASK)).map(toOption),
+    // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
+    generateModels: (await getModelsForTask(GENERATE_TASK)).map(toOption),
   })
 })
 
@@ -43,11 +47,7 @@ router.patch("/", requireAuth, async (req: AuthRequest, res: Response) => {
     const userId = req.user!.id
     const input = updateSettingsSchema.parse(req.body)
 
-    const settings = await updateUserSettings(
-      userId,
-      input.defaultProvider,
-      input.defaultModel
-    )
+    const settings = await updateUserSettings(userId, input)
 
     res.json(settings)
   } catch (error) {

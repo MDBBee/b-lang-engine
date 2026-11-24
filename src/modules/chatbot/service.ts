@@ -179,7 +179,11 @@ export async function streamChatMessage(
     let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null
 
     const toolsEnabled = declarations.length > 0 && toolCapable.has(model)
-    const systemPrompt = buildChatbotSystemPrompt(context, toolsEnabled ? toolSummary : undefined)
+    const systemPrompt = buildChatbotSystemPrompt(
+      context,
+      toolsEnabled ? toolSummary : undefined,
+      input.language,
+    )
 
     try {
       const client = createLLMClient(await apiKeyFor(model))
@@ -410,7 +414,10 @@ export async function prepareLocalChat(
     // tools. Out of scope: the local path declares none, and the panel says so.
     toolsEnabled: false,
     messages: [
-      { role: "system" as const, content: buildChatbotSystemPrompt(context) },
+      {
+        role: "system" as const,
+        content: buildChatbotSystemPrompt(context, undefined, input.language),
+      },
       ...history.map((message) => ({
         role: message.role,
         content: message.content,

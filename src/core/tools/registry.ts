@@ -254,7 +254,8 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     title: "Generate English help",
     access: "admin",
     description: [
-      "Generate the English translation and phrase breakdowns for one bank question.",
+      "Generate the English translation of one bank question: a literal and a logical rendering",
+      "of the stem and of each of the four answers, and nothing else.",
       "The question must be verified first (reviewed and not flagged for review); the help is",
       "generated once, cached on the question, and deleted automatically when it is edited.",
     ].join(" "),

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { CHAT_LANGUAGES } from "../../core/llm/prompts.js"
 
 export const sendMessageSchema = z.object({
   content: z.string().min(1, "Message is required").max(10000, "Message too long"),
@@ -11,6 +12,8 @@ export const sendMessageSchema = z.object({
   question: z.string().max(5000).optional(),
   vocabulary: z.array(z.string()).max(100).optional(),
   skipContext: z.boolean().optional(),
+  /** Which language Ope answers in. Finnish unless the student picks otherwise. */
+  language: z.enum(CHAT_LANGUAGES).default("fi"),
   // Page-agnostic attachments: the browser sends the item's label and body directly,
   // so any page can attach anything without the engine knowing its kind. A set,
   // possibly of mixed kinds; see ChatbotContext.items.

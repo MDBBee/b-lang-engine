@@ -79,6 +79,30 @@ export const lectures = pgTable("lectures", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull(),
   name: text().notNull(),
+  /**
+   * Where this lecture's material comes from.
+   *
+   * "upload": the original path — the student's PDFs and images, extracted into
+   * lecture_files.extractedText. "scenario": no files at all; the lesson is written by
+   * the model from the situation below. The tutorial pipeline branches on this, which
+   * is why it is on the lecture and not inferred from `files.length === 0` — an upload
+   * lecture whose files were all deleted is not a scenario lecture.
+   */
+  source: text().notNull().default("upload"),
+  /** A key from LECTURE_SCENARIOS, or "custom". Null for uploads. */
+  scenario: text(),
+  /** The student's own situation, required when `scenario` is "custom". */
+  scenarioDescription: text(),
+  /** How long the generated lesson should be, 1-3. Null for uploads. */
+  scenarioPages: integer(),
+  /**
+   * How demanding the generated lesson should be: "normal" or "hard".
+   *
+   * Not scenario-only. An upload lecture's tutorial is generated too, so the same
+   * choice steers how densely its source material is explained. Defaults to "normal",
+   * which is what every existing lecture was written at.
+   */
+  difficulty: text().notNull().default("normal"),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
@@ -229,7 +253,13 @@ export const appSettings = pgTable("app_settings", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull().unique(),
   defaultProvider: text().notNull().default("openrouter"),
-  defaultModel: text().notNull().default("openrouter/free"),
+  // No column default: a model id here would outlive the llm_models row it names.
+  // Defaults are resolved from the catalogue in modules/settings/service.ts.
+  defaultModel: text().notNull(),
+  // The generation pair (tests, taxi-exam questions). Nullable because existing rows
+  // predate the split: null means "resolve from the catalogue" like a missing row does.
+  generateProvider: text().notNull().default("openrouter"),
+  generateModel: text(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
@@ -350,9 +380,10 @@ export const taxiExamQuestionHelp = pgTable("taxi_exam_question_help", {
   id: uuid().defaultRandom().primaryKey(),
   setId: uuid("set_id").notNull().references(() => taxiExamSets.id, { onDelete: "cascade" }),
   questionId: text("question_id").notNull(),
-  englishTranslation: text("english_translation"),
-  questionBreakdown: jsonb("question_breakdown"),
-  optionBreakdowns: jsonb("option_breakdowns"),
+  /** `{ literal, logical }` for the question stem. */
+  questionTranslation: jsonb("question_translation"),
+  /** `[{ optionId, literal, logical }]`, one per answer. */
+  optionTranslations: jsonb("option_translations"),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   index("taxi_exam_question_help_set_question_idx").on(t.setId, t.questionId),

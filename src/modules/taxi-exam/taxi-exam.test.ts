@@ -212,16 +212,15 @@ describe("bank question edits", () => {
       topic: "customer-service",
       learningObjective: "Tunnistaa asiakaspalvelun perusvelvollisuudet",
       finnish: "Mitä kuljettajan on tehtävä ennen matkan alkua?",
-      english: "What must the driver do before the trip starts?",
-      questionBreakdown: [
-        { finnish: "kuljettajan", baseForm: "kuljettaja", english: "driver", grammar: "genitive", exampleFinnish: "kuljettajan tehtävä", exampleEnglish: "the driver's task" },
-        { finnish: "matkan", baseForm: "matka", english: "trip", grammar: "genitive", exampleFinnish: "matkan hinta", exampleEnglish: "the price of the trip" },
-      ],
+      translation: {
+        literal: "What of-the-driver is to-be-done before of-the-journey start?",
+        logical: "What must the driver do before the trip starts?",
+      },
       options: [
-        { id: "A", finnish: "Ilmoittaa hinta-arvio", english: "State a price estimate", rationale: "Oikein.", breakdown: [] },
-        { id: "B", finnish: "Pestä auto", english: "Wash the car", rationale: "Väärin.", breakdown: [] },
-        { id: "C", finnish: "Soittaa verohallintoon", english: "Call the tax office", rationale: "Väärin." },
-        { id: "D", finnish: "Punnita matkustaja", english: "Weigh the passenger", rationale: "Väärin." },
+        { id: "A", finnish: "Ilmoittaa hinta-arvio", rationale: "Oikein.", translation: { literal: "To-state price-estimate", logical: "State a price estimate" } },
+        { id: "B", finnish: "Pestä auto", rationale: "Väärin.", translation: { literal: "To-wash car", logical: "Wash the car" } },
+        { id: "C", finnish: "Soittaa verohallintoon", rationale: "Väärin.", translation: { literal: "To-call to-the-tax-office", logical: "Call the tax office" } },
+        { id: "D", finnish: "Punnita matkustaja", rationale: "Väärin.", translation: { literal: "To-weigh passenger", logical: "Weigh the passenger" } },
       ],
       correctOption: "A",
       sourceTitle: "Taksiliikennettä koskevat velvollisuudet",
@@ -232,12 +231,9 @@ describe("bank question edits", () => {
   }
 
   function expectHelpDropped(merged: TaxiExamQuestion) {
-    expect(merged.english).toBeUndefined();
-    expect(merged.questionBreakdown).toBeUndefined();
+    expect(merged.translation).toBeUndefined();
     for (const option of merged.options) {
-      expect(option.english).toBeUndefined();
-      expect(option.englishRationale).toBeUndefined();
-      expect(option.breakdown).toBeUndefined();
+      expect(option.translation).toBeUndefined();
     }
   }
 
@@ -284,16 +280,15 @@ describe("bank question edits", () => {
       ],
     });
     expect(merged.options[0].rationale).toBe("Uusi perustelu.");
-    expect(merged.english).toBe(stored.english);
-    expect(merged.questionBreakdown).toHaveLength(2);
-    expect(merged.options[1].english).toBe("Wash the car");
+    expect(merged.translation).toEqual(stored.translation);
+    expect(merged.options[1].translation?.logical).toBe("Wash the car");
   });
 
   it("keeps the English help on a no-op edit", () => {
     const stored = storedQuestion();
     const merged = mergeQuestionEdit(stored, { finnish: stored.finnish, needsReview: true });
-    expect(merged.english).toBe(stored.english);
-    expect(merged.questionBreakdown).toHaveLength(2);
+    expect(merged.translation).toEqual(stored.translation);
+    expect(merged.options[0].translation?.literal).toBe("To-state price-estimate");
     expect(merged.needsReview).toBe(true);
   });
 

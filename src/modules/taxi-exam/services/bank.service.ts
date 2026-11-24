@@ -3,6 +3,7 @@ import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank } from "../../../core/database/schema.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
 import { getModelList, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
+import { generationModels } from "../../settings/service.js";
 import { generateQuestionHelp } from "./question-help.service.js";
 import type {
   TaxiExamDifficulty,
@@ -39,26 +40,18 @@ function helpFromQuestion(
   questionId: string,
   question: TaxiExamQuestion,
 ): TaxiExamQuestionHelp | null {
-  if (!question.english || !question.questionBreakdown) return null;
+  if (!question.translation) return null;
 
-  const optionBreakdowns = question.options.flatMap((option) =>
-    option.english && option.englishRationale && option.breakdown
-      ? [{
-          optionId: option.id,
-          english: option.english,
-          rationale: option.englishRationale,
-          breakdown: option.breakdown,
-        }]
+  const options = question.options.flatMap((option) =>
+    option.translation
+      ? [{ optionId: option.id, ...option.translation }]
       : [],
   );
-  if (optionBreakdowns.length !== question.options.length) return null;
+  // All four or none: a half-translated question is regenerated rather than shown
+  // with blanks under some answers.
+  if (options.length !== question.options.length) return null;
 
-  return {
-    questionId,
-    englishTranslation: question.english,
-    questionBreakdown: question.questionBreakdown,
-    optionBreakdowns,
-  };
+  return { questionId, question: question.translation, options };
 }
 
 /**
@@ -262,7 +255,7 @@ export class TaxiExamBankService {
    * verified question (reviewedAt set and needsReview false), so an unverified question
    * that could still change is not translated yet.
    */
-  async questionHelp(questionId: string): Promise<TaxiExamQuestionHelp> {
+  async questionHelp(questionId: string, userId: string): Promise<TaxiExamQuestionHelp> {
     const [row] = await db.select({
       question: taxiExamQuestionBank.question,
       reviewedAt: taxiExamQuestionBank.reviewedAt,
@@ -288,7 +281,7 @@ export class TaxiExamBankService {
       );
     }
 
-    const [model] = await getModelList("taxi-exam");
+    const [model] = await generationModels(userId, "taxi-exam");
     if (!model) {
       throw new TaxiExamError(
         "No model in the catalogue can generate English help.",
@@ -300,14 +293,11 @@ export class TaxiExamBankService {
     const generated = await generateQuestionHelp(question, model);
     const merged: TaxiExamQuestion = {
       ...question,
-      english: generated.englishTranslation,
-      questionBreakdown: generated.questionBreakdown,
+      translation: generated.question,
       options: question.options.map((option) => {
-        const help = generated.optionBreakdowns.find((item) => item.optionId === option.id);
-        // The Finnish `rationale` is left untouched; English goes to englishRationale.
-        return help
-          ? { ...option, english: help.english, englishRationale: help.rationale, breakdown: help.breakdown }
-          : option;
+        const help = generated.options.find((item) => item.optionId === option.id);
+        // The Finnish `rationale` is left untouched — only the translation is added.
+        return help ? { ...option, translation: { literal: help.literal, logical: help.logical } } : option;
       }),
     };
 
@@ -315,12 +305,7 @@ export class TaxiExamBankService {
       .set({ question: merged })
       .where(eq(taxiExamQuestionBank.questionId, questionId));
 
-    return {
-      questionId,
-      englishTranslation: generated.englishTranslation,
-      questionBreakdown: generated.questionBreakdown,
-      optionBreakdowns: generated.optionBreakdowns,
-    };
+    return { questionId, question: generated.question, options: generated.options };
   }
 
   /**
@@ -414,12 +399,27 @@ export class TaxiExamBankService {
    * instead of ending the run.
    */
   async generateQuestions(userId: string, input: GenerateBankQuestionsInput) {
+    // No model named in the request means "whatever the catalogue offers". Resolved
+    // here rather than defaulted in the zod schema, because a model id written into
+    // the code would outlive the llm_models row it names.
+    const [firstEligible] = input.model
+      ? [input.model]
+      : await generationModels(userId, "taxi-exam");
+    const model = firstEligible;
+    if (!model) {
+      throw new TaxiExamError(
+        "No model in the catalogue can generate questions. Add one that supports JSON-schema output.",
+        409,
+        "NO_MODEL_AVAILABLE",
+      );
+    }
+
     const settings = generateTaxiExamSchema.parse({
       questionCount: input.count,
       sectionId: input.sectionId,
       difficulty: input.difficulty,
       provider: "openrouter",
-      model: input.model,
+      model,
       customPrompt: "",
     });
 
@@ -515,13 +515,10 @@ export function mergeQuestionEdit(stored: TaxiExamQuestion, input: UpdateBankQue
   }
 
   if (helpContentKey(stored) !== helpContentKey(merged)) {
-    delete merged.english;
-    delete merged.questionBreakdown;
+    delete merged.translation;
     merged.options = merged.options.map((option) => {
       const next = { ...option };
-      delete next.english;
-      delete next.englishRationale;
-      delete next.breakdown;
+      delete next.translation;
       return next;
     });
   }

@@ -55,15 +55,6 @@ async function latestAttemptForSet(setId: string, userId: string) {
 }
 
 
-function hasCompleteLearningHelp(question: TaxiExamQuestion) {
-  return Boolean(
-    question.english
-    && question.questionBreakdown?.length
-    && question.sources?.length
-    && question.options.every((option) => option.english && option.rationale && option.breakdown?.length),
-  );
-}
-
 export class AttemptService {
   async getTaxiExamSets(userId: string) {
     const sets = await db.select({
@@ -438,6 +429,7 @@ export class AttemptService {
       | { action: "position"; currentQuestionIndex: number }
       | { action: "pause" }
       | { action: "resume" }
+      | { action: "remove_timer" }
       | { action: "finish" },
   ) {
     const attempt = await getAttemptRow(attemptId, userId);
@@ -446,11 +438,22 @@ export class AttemptService {
 
     if (attempt.status === "completed") return attempt;
     if (attempt.deadlineAt && attempt.deadlineAt <= new Date()) return finishAttempt(attempt, questions);
-    if (attempt.pausedAt && action.action !== "resume" && action.action !== "finish") {
+    if (attempt.pausedAt && action.action !== "resume" && action.action !== "remove_timer" && action.action !== "finish") {
       throw new TaxiExamError("Resume the timer before changing this test.", 409, "ATTEMPT_PAUSED");
     }
 
     if (action.action === "finish") return finishAttempt(attempt, questions);
+
+    if (action.action === "remove_timer") {
+      const [updated] = await db.update(taxiExamAttempts).set({
+        timeLimitMinutes: 0,
+        deadlineAt: null,
+        pausedAt: null,
+        remainingSeconds: null,
+        updatedAt: new Date(),
+      }).where(eq(taxiExamAttempts.id, attempt.id)).returning();
+      return updated;
+    }
 
     if (action.action === "pause") {
       if (attempt.timeLimitMinutes === 0) throw new TaxiExamError("Untimed practice does not need pausing.", 409, "NO_TIMER");

@@ -116,7 +116,7 @@ export class AttemptController {
   }
 
   /**
-   * PATCH /api/taxi-exam/attempts/:id - Update attempt (answer/pause/resume/finish)
+   * PATCH /api/taxi-exam/attempts/:id - Update attempt (answer/timer/position/finish)
    */
   async updateAttempt(req: AuthRequest, res: Response) {
     try {

@@ -127,6 +127,55 @@
       "when": 1795082857503,
       "tag": "0017_unique_starjammers",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795424273892,
+      "tag": "0018_tranquil_stardust",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795425286894,
+      "tag": "0019_quiet_slipstream",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795428354907,
+      "tag": "0020_eager_tinkerer",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795432418388,
+      "tag": "0021_graceful_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795433091783,
+      "tag": "0022_low_sister_grimm",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795439519852,
+      "tag": "0023_soft_richard_fisk",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795445281055,
+      "tag": "0024_lumpy_hammerhead",
+      "breakpoints": true
     }
   ]
 }

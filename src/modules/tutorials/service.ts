@@ -10,7 +10,29 @@ import { createLLMClient, LLMError } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
+import {
+  buildScenarioLectureSystemPrompt,
+  buildScenarioLectureUserPrompt,
+  scenarioLectureMaxTokens,
+} from "../../core/llm/prompts.js"
+import { generationModels } from "../settings/service.js"
+import {
+  MAX_SCENARIO_PAGES,
+  MIN_SCENARIO_PAGES,
+  difficultyGuidance,
+  scenarioBrief,
+  scenarioLabel,
+} from "../lectures/scenarios.js"
 import type { Response } from "express"
+import * as runs from "./runs.js"
+
+/** The live generation for this lecture, if the student who owns it has one running. */
+export function liveRun(lectureId: string, userId: string) {
+  return runs.getRun(lectureId, userId)
+}
+
+/** Opens an SSE response on an existing run: its checkpoint, then the events that follow. */
+export const attachToRun = runs.attach
 
 export class TutorialError extends Error {
   constructor(
@@ -153,43 +175,152 @@ export function buildTutorialPrompt(content: {
   return parts.join("\n")
 }
 
+const uploadSystemPrompt = (levelGuidance: string) =>
+  [
+    "You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format "
+    + "based on the provided lecture content. Structure it for learning with clear sections, "
+    + "examples, and explanations. Preserve any tables from the source material. Output in "
+    + "Finnish with English translations for key terms.",
+    "",
+    // The source material fixes the topic; this fixes how demanding the Finnish around
+    // it is, so one upload can serve a beginner and an advanced student.
+    "=== LEVEL ===",
+    levelGuidance,
+  ].join("\n")
+
+/** 4000 was the only budget before scenarios; uploads keep it. */
+const UPLOAD_MAX_TOKENS = 4000
+
+type LectureRow = typeof lectures.$inferSelect
+
+/**
+ * What to send the model for this lecture.
+ *
+ * The one place the two kinds of lecture diverge. An upload lecture is summarised from
+ * its extracted files; a scenario lecture has no files at all and is written from the
+ * situation the student picked. Everything after this point — streaming, the fallback
+ * chain, saving to `tutorials.content` — is shared, which is what keeps tests and
+ * vocabulary working for both without knowing the difference.
+ */
+async function buildTutorialRequest(lecture: LectureRow): Promise<{
+  systemPrompt: string
+  userContent: string
+  maxTokens: number
+}> {
+  const levelGuidance = difficultyGuidance(lecture.difficulty)
+
+  if (lecture.source === "scenario") {
+    const pages = Math.min(
+      MAX_SCENARIO_PAGES,
+      Math.max(MIN_SCENARIO_PAGES, lecture.scenarioPages ?? MIN_SCENARIO_PAGES),
+    )
+    const scenario = lecture.scenario ?? ""
+    return {
+      systemPrompt: buildScenarioLectureSystemPrompt(pages, levelGuidance),
+      userContent: buildScenarioLectureUserPrompt({
+        lectureName: lecture.name,
+        scenarioLabel: scenarioLabel(scenario),
+        brief: scenarioBrief(scenario, lecture.scenarioDescription),
+        pages,
+      }),
+      maxTokens: scenarioLectureMaxTokens(pages),
+    }
+  }
+
+  const content = await collectLectureContent(lecture.id)
+  return {
+    systemPrompt: uploadSystemPrompt(levelGuidance),
+    userContent: buildTutorialPrompt(content),
+    maxTokens: UPLOAD_MAX_TOKENS,
+  }
+}
+
 export async function generateTutorialWithFallback(
   lectureId: string,
   userId: string,
   res: Response
 ): Promise<void> {
-  const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
-
-  const content = await collectLectureContent(lectureId)
-  const fullContent = buildTutorialPrompt(content)
-
-  const estimatedTokens = Math.ceil(fullContent.length / 4)
-  if (estimatedTokens > MAX_INPUT_TOKENS) {
-    throw new TutorialError(
-      `Content too large (${estimatedTokens} tokens). Reduce file count.`,
-      "TUTORIAL_CONTENT_TOO_LARGE"
-    )
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+  if (!lecture || lecture.userId !== userId) {
+    throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 
-  const models = await getModelList("tutorial")
+  // This lecture is already generating: join that run rather than spend a second
+  // generation writing to the same row. The caller gets the checkpoint and follows on.
+  const live = runs.getRun(lectureId, userId)
+  if (live) {
+    runs.attach(live, res)
+    return
+  }
 
-  res.setHeader("Content-Type", "text/event-stream")
-  res.setHeader("Cache-Control", "no-cache")
-  res.setHeader("Connection", "keep-alive")
+  // The run opens before any of the work, for two reasons: a student who navigates away
+  // a second in can still find it and attach, and `collecting` now covers the real
+  // gathering of material instead of flashing past once the material is already in hand.
+  const run = runs.startRun(lectureId, userId)
+  runs.attach(run, res)
 
-  res.write(`event: progress\ndata: ${JSON.stringify({ stage: "collecting" })}\n\n`)
+  try {
+    const { systemPrompt, userContent: fullContent, maxTokens } = await buildTutorialRequest(lecture)
 
+    const estimatedTokens = Math.ceil(fullContent.length / 4)
+    if (estimatedTokens > MAX_INPUT_TOKENS) {
+      throw new TutorialError(
+        `Content too large (${estimatedTokens} tokens). Reduce file count.`,
+        "TUTORIAL_CONTENT_TOO_LARGE"
+      )
+    }
+
+    // A tutorial is generated content whichever way the lecture was made, so both kinds
+    // follow the user's generate model.
+    const models = await generationModels(userId, "tutorial")
+
+    await runModels(run, { models, systemPrompt, fullContent, maxTokens })
+  } catch (error) {
+    // The response is already an open stream by now, so every failure is reported on the
+    // stream rather than left to the route's error handler. Clearing the run matters
+    // most: a leaked one would make every later attempt attach to a dead generation
+    // instead of starting a new one.
+    runs.failRun(run, {
+      code: error instanceof TutorialError ? error.code : "TUTORIAL_GENERATION_FAILED",
+      message: error instanceof Error ? error.message : "Tutorial generation failed",
+      retryable: true,
+    })
+    logDevelopmentEvent("tutorial.run_failed", {
+      lectureId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+/**
+ * Walks the model chain, streaming into the run, and saves the first lesson that
+ * completes. Rate-limited and 5xx models are reported as warnings and skipped.
+ */
+async function runModels(
+  run: runs.TutorialRun,
+  request: { models: string[]; systemPrompt: string; fullContent: string; maxTokens: number },
+): Promise<void> {
+  const { models, systemPrompt, fullContent, maxTokens } = request
+  const lectureId = run.lectureId
   let lastError: Error | null = null
 
   for (const model of models) {
     try {
-      res.write(
-        `event: progress\ndata: ${JSON.stringify({ stage: "generating", model })}\n\n`
-      )
+      runs.setStage(run, "generating", model)
 
       const client = createLLMClient(await apiKeyFor(model))
-      const result = await streamTutorialGeneration(client, model, fullContent, res)
+      const result = await streamTutorialGeneration(
+        client,
+        model,
+        systemPrompt,
+        fullContent,
+        maxTokens,
+        run,
+      )
 
       const [existing] = await db
         .select()
@@ -221,10 +352,7 @@ export async function generateTutorialWithFallback(
           .returning()
       }
 
-      res.write(
-        `event: done\ndata: ${JSON.stringify({ tutorial })}\n\n`
-      )
-      res.end()
+      runs.finishRun(run, tutorial)
       return
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
@@ -235,20 +363,17 @@ export async function generateTutorialWithFallback(
       })
 
       if (isRateLimitError(error)) {
-        res.write(
-          `event: warning\ndata: ${JSON.stringify({
-            message: `Model ${model} rate limited, trying next...`,
-          })}\n\n`
-        )
+        runs.addWarning(run, `Model ${model} rate limited, trying next...`)
         continue
       }
 
       if (isTransientError(error)) {
-        res.write(
-          `event: warning\ndata: ${JSON.stringify({
-            message: `Model ${model} error, trying next...`,
-          })}\n\n`
-        )
+        runs.addWarning(run, `Model ${model} error, trying next...`)
+        continue
+      }
+
+      if (isEmptyResponseError(error)) {
+        runs.addWarning(run, `Model ${model} returned nothing, trying next...`)
         continue
       }
 
@@ -256,40 +381,29 @@ export async function generateTutorialWithFallback(
     }
   }
 
-  const errorCode = isRateLimitError(lastError)
-    ? "TUTORIAL_RATE_LIMITED"
-    : "TUTORIAL_GENERATION_FAILED"
-
-  res.write(
-    `event: error\ndata: ${JSON.stringify({
-      code: errorCode,
-      message: "All models failed",
-      retryable: true,
-    })}\n\n`
-  )
-  res.end()
+  runs.failRun(run, {
+    code: isRateLimitError(lastError) ? "TUTORIAL_RATE_LIMITED" : "TUTORIAL_GENERATION_FAILED",
+    message: "All models failed",
+    retryable: true,
+  })
 }
 
 async function streamTutorialGeneration(
   client: ReturnType<typeof createLLMClient>,
   model: string,
+  systemPrompt: string,
   userContent: string,
-  res: Response
+  maxTokens: number,
+  run: runs.TutorialRun
 ): Promise<{ fullContent: string }> {
   const stream = await client.chat.completions.create({
     model,
     messages: [
-      {
-        role: "system",
-        content: `You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format based on the provided lecture content. Structure it for learning with clear sections, examples, and explanations. Preserve any tables from the source material. Output in Finnish with English translations for key terms.`,
-      },
-      {
-        role: "user",
-        content: userContent,
-      },
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
     ],
     stream: true,
-    max_tokens: 4000,
+    max_tokens: maxTokens,
   })
 
   let fullContent = ""
@@ -303,9 +417,7 @@ async function streamTutorialGeneration(
       const content = chunk.choices[0]?.delta?.content
       if (content) {
         fullContent += content
-        res.write(
-          `event: content\ndata: ${JSON.stringify({ chunk: content })}\n\n`
-        )
+        runs.appendContent(run, content)
       }
     }
   } catch (error) {
@@ -334,6 +446,18 @@ async function streamTutorialGeneration(
   }
 
   return { fullContent }
+}
+
+/**
+ * A model that finished without writing any visible text.
+ *
+ * Typical of a reasoning model: internal reasoning tokens count against `max_tokens`, so
+ * it can spend the whole budget thinking and return `finish_reason: "length"` with an
+ * empty message. There is nothing to save, but it says nothing about the next model in
+ * the chain — so this is skipped like a rate limit rather than ending the run.
+ */
+function isEmptyResponseError(error: unknown): boolean {
+  return error instanceof LLMError && error.code === "TUTORIAL_EMPTY_RESPONSE"
 }
 
 function isTransientError(error: unknown): boolean {

@@ -1,0 +1,1 @@
+ALTER TABLE "app_settings" ALTER COLUMN "defaultModel" SET DEFAULT 'qwen/qwen3.7-flash';

@@ -1,14 +1,15 @@
 import { z } from "zod";
-import { DEFAULT_TAXI_EXAM_MODEL } from "../../../core/llm/models.js";
 import { MAX_ALL_SECTION_QUESTIONS } from "../questions.js";
 
-export const taxiExamPieceSchema = z.object({
-  finnish: z.string().min(1).max(300),
-  baseForm: z.string().min(1).max(300),
-  english: z.string().min(1).max(500),
-  grammar: z.string().min(1).max(1200),
-  exampleFinnish: z.string().min(1).max(300),
-  exampleEnglish: z.string().min(1).max(500),
+/**
+ * The two translations shown under a Finnish sentence: `literal` word for word,
+ * `logical` in natural English. Must be here as well as on the type, or an edit
+ * would silently strip it — `updateQuestion` writes `parsed.data`, and zod drops
+ * keys its schema does not name.
+ */
+export const taxiExamTranslationSchema = z.object({
+  literal: z.string().min(1).max(700),
+  logical: z.string().min(1).max(700),
 });
 
 /**
@@ -30,9 +31,7 @@ export const taxiExamOptionSchema = z.object({
  * and is kept separate so neither overwrites the other.
  */
 export const taxiExamSavedOptionSchema = taxiExamOptionSchema.extend({
-  english: z.string().min(1).max(1000).optional(),
-  englishRationale: z.string().min(1).max(1500).optional(),
-  breakdown: z.array(taxiExamPieceSchema).min(2).max(12).optional(),
+  translation: taxiExamTranslationSchema.optional(),
 });
 
 const sourceTypeSchema = z.enum(["law", "regulation", "supporting_not_law", "official_guidance", "general_knowledge"]);
@@ -108,8 +107,7 @@ export const taxiExamSavedQuestionSchema = z.object({
   topic: taxiExamSectionIdSchema,
   learningObjective: z.string().min(1).max(300),
   finnish: z.string().min(1).max(1200),
-  english: z.string().min(1).max(1600).optional(),
-  questionBreakdown: z.array(taxiExamPieceSchema).min(2).max(12).optional(),
+  translation: taxiExamTranslationSchema.optional(),
   options: z.array(taxiExamSavedOptionSchema).length(4),
   correctOption: z.enum(["A", "B", "C", "D"]),
   sourceTitle: z.string().min(1).max(300),
@@ -218,6 +216,7 @@ export const updateTaxiExamAttemptSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("position"), currentQuestionIndex: z.number().int().min(0).max(59) }),
   z.object({ action: z.literal("pause") }),
   z.object({ action: z.literal("resume") }),
+  z.object({ action: z.literal("remove_timer") }),
   z.object({ action: z.literal("finish") }),
 ]);
 
@@ -251,9 +250,11 @@ export const generateBankQuestionsSchema = z.object({
   sectionId: taxiExamSectionIdSchema,
   difficulty: z.enum(["normal", "hard"]),
   count: z.number().int().min(1).max(10),
-  // Model policy is checked by TaxiExamBankService.generateQuestions, which can query
-  // the catalogue; a synchronous refine cannot.
-  model: z.string().min(1).max(200).default(DEFAULT_TAXI_EXAM_MODEL),
+  // Optional, with no hardcoded fallback: a constant here would outlive the catalogue
+  // row it names. Left out, generateQuestions resolves the caller's generation setting.
+  // Model policy is checked there too, since a synchronous refine cannot query the
+  // catalogue.
+  model: z.string().min(1).max(200).optional(),
 });
 
 export const bankSourcesQuerySchema = z.object({

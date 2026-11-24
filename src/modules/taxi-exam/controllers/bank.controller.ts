@@ -140,7 +140,7 @@ export class BankController {
   /** POST /api/taxi-exam/bank/questions/:id/help - English help, generated on demand. */
   async questionHelp(req: AuthRequest, res: Response) {
     try {
-      const help = await this.bankService.questionHelp(req.params.id as string);
+      const help = await this.bankService.questionHelp(req.params.id as string, req.user!.id);
       res.json({ help });
     } catch (error) {
       respondWithError(

@@ -22,6 +22,27 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextF
   }
 })
 
+/**
+ * Attaches to a generation already in flight, so a student who left the workspace and
+ * came back resumes the same run from its checkpoint instead of starting a second one.
+ * 204 when nothing is running — the caller then decides whether to start one.
+ */
+router.get("/stream", requireAuth, (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const lectureId = req.params.id as string
+    const run = service.liveRun(lectureId, req.user!.id)
+
+    if (!run) {
+      res.status(204).send()
+      return
+    }
+
+    service.attachToRun(run, res)
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lectureId = req.params.id as string

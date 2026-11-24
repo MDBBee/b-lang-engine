@@ -10,6 +10,7 @@ import { getPromptBuilder, buildEvaluationSystemPrompt, buildEvaluationPrompt } 
 import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureOwnership } from "../lectures/service.js"
+import { generationModels, getUserSettings } from "../settings/service.js"
 
 export class TestError extends Error {
   constructor(
@@ -66,10 +67,21 @@ export async function generateTest(
   const promptBuilder = getPromptBuilder(subtest)
   const prompt = promptBuilder(content, level, questionCount)
 
-  // Generate questions via LLM
-  const openai = createLLMClient(await apiKeyFor("openrouter/free"))
+  // The user's generation model from settings, resolved against the catalogue by
+  // getUserSettings. It was hardcoded to `openrouter/free`, which survived that model
+  // being deleted from the catalogue and ignored the user's choice entirely.
+  const model = (await getUserSettings(userId)).generateModel
+  if (!model) {
+    throw new TestError(
+      "No model in the catalogue can generate tests. Pick a generate model in Settings under AI tutor.",
+      "NO_MODEL_AVAILABLE",
+      409,
+    )
+  }
+
+  const openai = createLLMClient(await apiKeyFor(model))
   const completion = await openai.chat.completions.create({
-    model: "openrouter/free",
+    model,
     messages: [
       {
         role: "system",
@@ -84,7 +96,7 @@ export async function generateTest(
   }).catch((error: unknown) => {
     logDevelopmentEvent("llm.request_failed", {
       operation: "tests.generate",
-      model: "openrouter/free",
+      model,
       error: error instanceof Error ? error.message : String(error),
     })
     throw error
@@ -341,7 +353,8 @@ export async function evaluateTestStream(
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
 
-  const models = await getModelList("evaluation")
+  // Evaluating an answer is generated feedback, not chat, so it follows the generate model.
+  const models = await generationModels(userId, "evaluation")
 
   for (let i = 0; i < questions.length; i++) {
     const question = questions[i]

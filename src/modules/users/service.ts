@@ -9,7 +9,7 @@
  * deleted explicitly before the `user` row goes. One transaction so a partial delete can
  * never leave orphan data behind.
  */
-import { and, count, eq, isNotNull, ne, sql } from "drizzle-orm"
+import { and, count, eq, inArray, isNotNull, ne, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   appSettings,
@@ -53,6 +53,8 @@ export type UserActivity = {
   taxiExamAttempts: { total: number; completed: number }
 }
 
+export type UserListRow = UserRow & { activity: UserActivity }
+
 function toUserRow(row: typeof user.$inferSelect): UserRow {
   return {
     id: row.id,
@@ -66,10 +68,76 @@ function toUserRow(row: typeof user.$inferSelect): UserRow {
   }
 }
 
-/** Every registered user, newest first. */
-export async function listUsers(): Promise<UserRow[]> {
+/** Every registered user and their activity counts, newest first. */
+export async function listUsers(): Promise<UserListRow[]> {
   const rows = await db.select().from(user).orderBy(sql`${user.createdAt} desc`)
-  return rows.map(toUserRow)
+  if (rows.length === 0) return []
+
+  const userIds = rows.map((row) => row.id)
+  const [
+    lectureCounts,
+    noteCounts,
+    testCounts,
+    completedTestCounts,
+    conversationCounts,
+    vocabularyCounts,
+    taxiSetCounts,
+    completedTaxiSetCounts,
+    taxiAttemptCounts,
+    completedTaxiAttemptCounts,
+  ] = await Promise.all([
+    db.select({ userId: lectures.userId, c: count() }).from(lectures).where(inArray(lectures.userId, userIds)).groupBy(lectures.userId),
+    db.select({ userId: notes.userId, c: count() }).from(notes).where(inArray(notes.userId, userIds)).groupBy(notes.userId),
+    db.select({ userId: testSessions.userId, c: count() }).from(testSessions).where(inArray(testSessions.userId, userIds)).groupBy(testSessions.userId),
+    db
+      .select({ userId: testSessions.userId, c: count() })
+      .from(testSessions)
+      .where(and(inArray(testSessions.userId, userIds), isNotNull(testSessions.completedAt)))
+      .groupBy(testSessions.userId),
+    db.select({ userId: chatbotConversations.userId, c: count() }).from(chatbotConversations).where(inArray(chatbotConversations.userId, userIds)).groupBy(chatbotConversations.userId),
+    db.select({ userId: vocabulary.userId, c: count() }).from(vocabulary).where(inArray(vocabulary.userId, userIds)).groupBy(vocabulary.userId),
+    db.select({ userId: taxiExamSets.userId, c: count() }).from(taxiExamSets).where(inArray(taxiExamSets.userId, userIds)).groupBy(taxiExamSets.userId),
+    db
+      .select({ userId: taxiExamSets.userId, c: count() })
+      .from(taxiExamSets)
+      .where(and(inArray(taxiExamSets.userId, userIds), eq(taxiExamSets.status, "completed")))
+      .groupBy(taxiExamSets.userId),
+    db.select({ userId: taxiExamAttempts.userId, c: count() }).from(taxiExamAttempts).where(inArray(taxiExamAttempts.userId, userIds)).groupBy(taxiExamAttempts.userId),
+    db
+      .select({ userId: taxiExamAttempts.userId, c: count() })
+      .from(taxiExamAttempts)
+      .where(and(inArray(taxiExamAttempts.userId, userIds), eq(taxiExamAttempts.status, "completed")))
+      .groupBy(taxiExamAttempts.userId),
+  ])
+
+  const activityByUser = new Map<string, UserActivity>()
+  for (const id of userIds) {
+    activityByUser.set(id, {
+      lectures: 0,
+      notes: 0,
+      testSessions: { total: 0, completed: 0 },
+      chatbotConversations: 0,
+      vocabulary: 0,
+      taxiExamSets: { total: 0, completed: 0 },
+      taxiExamAttempts: { total: 0, completed: 0 },
+    })
+  }
+
+  for (const row of lectureCounts) activityByUser.get(row.userId)!.lectures = Number(row.c)
+  for (const row of noteCounts) activityByUser.get(row.userId)!.notes = Number(row.c)
+  for (const row of testCounts) activityByUser.get(row.userId)!.testSessions.total = Number(row.c)
+  for (const row of completedTestCounts) activityByUser.get(row.userId)!.testSessions.completed = Number(row.c)
+  for (const row of conversationCounts) activityByUser.get(row.userId)!.chatbotConversations = Number(row.c)
+  for (const row of vocabularyCounts) activityByUser.get(row.userId)!.vocabulary = Number(row.c)
+  for (const row of taxiSetCounts) activityByUser.get(row.userId)!.taxiExamSets.total = Number(row.c)
+  for (const row of completedTaxiSetCounts) activityByUser.get(row.userId)!.taxiExamSets.completed = Number(row.c)
+  for (const row of taxiAttemptCounts) activityByUser.get(row.userId)!.taxiExamAttempts.total = Number(row.c)
+  for (const row of completedTaxiAttemptCounts) activityByUser.get(row.userId)!.taxiExamAttempts.completed = Number(row.c)
+
+  return rows.map((row) => ({
+    ...toUserRow(row),
+    activity: activityByUser.get(row.id)!,
+  }))
 }
 
 /** Load one user or null — null is the admin UI's "unknown id" state. */
@@ -78,7 +146,7 @@ export async function findUser(id: string): Promise<UserRow | null> {
   return row ? toUserRow(row) : null
 }
 
-/** Per-user counts shown in the admin activity drawer. One batched round-trip. */
+/** Per-user activity variant used by the admin activity endpoint. */
 export async function getUserActivity(userId: string): Promise<UserActivity> {
   const [[lec], [n], [ts], [tsDone], [cc], [voc], [tes], [tesDone], [tea], [teaDone]] = await Promise.all([
     db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
