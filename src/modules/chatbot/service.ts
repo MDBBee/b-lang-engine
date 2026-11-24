@@ -141,7 +141,6 @@ export async function streamChatMessage(
   const preferredModel = availableModels.includes(settings.defaultModel)
     ? settings.defaultModel
     : availableModels[0]
-  const models = [preferredModel, ...availableModels.filter((model) => model !== preferredModel)]
 
   // Tools go only to models whose tool-calling probe passed, and only the ones this
   // user's role allows — a non-admin is never offered an admin tool. Mutating tools
@@ -149,6 +148,20 @@ export async function streamChatMessage(
   const toolCapable = new Set(await getToolCallingChatModels())
   const offeredTools = toolsForRole(user.role, { includeWrites: true })
   const declarations = toolDeclarations(offeredTools)
+
+  // Fallbacks keep the tools. A model that cannot call them answers questions about the
+  // bank with "I have no access", which reads as a missing feature rather than a rate
+  // limit, so it is tried only after every tool-capable model has failed. The user's own
+  // default still leads the chain, tool-capable or not.
+  const fallbacks = availableModels.filter((model) => model !== preferredModel)
+  const models =
+    declarations.length > 0
+      ? [
+          preferredModel,
+          ...fallbacks.filter((model) => toolCapable.has(model)),
+          ...fallbacks.filter((model) => !toolCapable.has(model)),
+        ]
+      : [preferredModel, ...fallbacks]
   const toolSummary = offeredTools.map((tool) => ({
     name: tool.name,
     title: tool.title,

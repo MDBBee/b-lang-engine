@@ -3,7 +3,7 @@ import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateTutorialSchema } from "./validation.js"
 import * as service from "./service.js"
-import { getOrGenerateTutorialTranslation } from "./translation.service.js"
+import { streamTutorialTranslation } from "./translation.service.js"
 
 const router = Router({ mergeParams: true })
 
@@ -57,18 +57,21 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: Next
 })
 
 /**
- * The lesson's English translations, generated on the first ask and reused afterwards.
+ * The lesson's English translations, streamed as each batch is translated and stored once
+ * the last one lands.
  *
- * POST rather than GET because a miss spends credits. The response carries every block
- * with both renderings; the student picks which to show.
+ * POST rather than GET because a miss spends credits. Errors raised before the stream
+ * opens go to `next(err)` as ordinary JSON; anything after arrives as an SSE `error`
+ * event, which is why the service draws that line itself.
  */
 router.post("/translation", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lectureId = req.params.id as string
-    const translation = await getOrGenerateTutorialTranslation(lectureId, req.user!.id)
-    res.json(translation)
+    await streamTutorialTranslation(lectureId, req.user!.id, res)
   } catch (err) {
-    next(err)
+    if (!res.headersSent) {
+      next(err)
+    }
   }
 })
 
