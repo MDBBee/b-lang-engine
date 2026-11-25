@@ -109,7 +109,12 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
         }))
       )
 
-      return { ...file, images: imagesWithUrls }
+      // Signed fresh on every read, exactly as the extracted images above are. A URL
+      // cannot be stored: it expires, which is why the `fileUrls` column is no use for
+      // opening a file. Null while the upload is unfinished — there is no object yet.
+      const viewUrl = file.status === "completed" ? await getFileUrl(file.storageKey) : null
+
+      return { ...file, viewUrl, images: imagesWithUrls }
     })
   )
 
@@ -176,6 +181,20 @@ export async function completeFileRecord(fileId: string, fileUrl: string) {
   return file
 }
 
+/**
+ * Admin only: show this lecture to every user, or stop showing it.
+ *
+ * Un-sharing leaves tests people generated from it alone — those are their own records.
+ */
+export async function setLectureShared(lectureId: string, isDefault: boolean) {
+  const [updated] = await db
+    .update(lectures)
+    .set({ isDefault })
+    .where(eq(lectures.id, lectureId))
+    .returning()
+  return updated ?? null
+}
+
 export async function deleteLecture(userId: string, lectureId: string) {
   const [lecture] = await db
     .select()
@@ -184,7 +203,21 @@ export async function deleteLecture(userId: string, lectureId: string) {
     .limit(1)
 
   if (!lecture || lecture.userId !== userId) return false
+  // Shared content is locked while it is shared: un-share it first. Cheaper than a
+  // separate lock column, which every delete path would have to remember to check.
+  if (lecture.isDefault) return "shared" as const
 
+  await purgeLecture(lectureId)
+  return true
+}
+
+/**
+ * Drop a lecture and the S3 objects behind it, with no ownership check.
+ *
+ * Callers do their own authorisation first. Tests generated from it survive, because
+ * test_sessions.lectureId is set-null rather than cascading.
+ */
+export async function purgeLecture(lectureId: string) {
   const files = await db
     .select()
     .from(lectureFiles)
@@ -204,7 +237,6 @@ export async function deleteLecture(userId: string, lectureId: string) {
   }
 
   await db.delete(lectures).where(eq(lectures.id, lectureId))
-  return true
 }
 
 export async function deleteFile(

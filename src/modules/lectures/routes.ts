@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express"
 import { z } from "zod"
-import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import {
   createLectureSchema,
   signUploadSchema,
@@ -83,9 +83,33 @@ router.get("/:id", requireAuth, async (req: AuthRequest, res: Response, next: Ne
   }
 })
 
+// PATCH /api/lectures/:id/shared - admin only: show this lecture to every user, or stop
+const sharedSchema = z.object({ isDefault: z.boolean() })
+
+router.patch("/:id/shared", requireAuth, requireAdmin, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { isDefault } = sharedSchema.parse(req.body)
+    const updated = await service.setLectureShared(req.params.id as string, isDefault)
+    if (!updated) {
+      res.status(404).json({ error: "Lecture not found", code: "LECTURE_NOT_FOUND" })
+      return
+    }
+    res.json({ lecture: updated })
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const deleted = await service.deleteLecture(req.user!.id, req.params.id as string)
+    if (deleted === "shared") {
+      res.status(409).json({
+        error: "This lecture is shared with every user. Stop sharing it before deleting.",
+        code: "LECTURE_SHARED",
+      })
+      return
+    }
     if (!deleted) {
       res.status(404).json({ error: "Lecture not found", code: "LECTURE_NOT_FOUND" })
       return

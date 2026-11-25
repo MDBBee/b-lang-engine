@@ -18,6 +18,7 @@ import {
   notes,
   progressSummary,
   taxiExamAttempts,
+  taxiExamQuestionBank,
   taxiExamSets,
   testSessions,
   user,
@@ -254,6 +255,23 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
   }
 
   await db.transaction(async (tx) => {
+    // Shared content and the question bank are platform material, not personal data:
+    // they carry this user's id only as an authorship stamp. Hand that stamp to the
+    // admin doing the deletion so the content survives and stays manageable, then purge
+    // everything that really is personal.
+    await tx
+      .update(taxiExamQuestionBank)
+      .set({ createdBy: actorId })
+      .where(eq(taxiExamQuestionBank.createdBy, targetId))
+    await tx
+      .update(lectures)
+      .set({ userId: actorId })
+      .where(and(eq(lectures.userId, targetId), eq(lectures.isDefault, true)))
+    await tx
+      .update(testSessions)
+      .set({ userId: actorId })
+      .where(and(eq(testSessions.userId, targetId), eq(testSessions.isDefault, true)))
+
     // Tables without a cascading FK to user.id — each needs an explicit delete.
     await tx.delete(appSettings).where(eq(appSettings.userId, targetId))
     await tx.delete(progressSummary).where(eq(progressSummary.userId, targetId))

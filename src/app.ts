@@ -15,6 +15,7 @@ import chatbotRoutes from './modules/chatbot/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import taxiExamRoutes from './modules/taxi-exam/routes/index.js';
 import llmModelRoutes from './modules/llm-models/routes.js';
+import sharedContentRoutes from './modules/shared-content/routes.js';
 import historyRoutes from './modules/history/routes.js';
 import userRoutes from './modules/users/routes.js';
 
@@ -71,6 +72,7 @@ export function createApp() {
   app.use('/api/llm-models', llmModelRoutes);
   app.use('/api/history', historyRoutes);
   app.use('/api/users', userRoutes);
+  app.use('/api/shared-content', sharedContentRoutes);
 
   app.use(
     (

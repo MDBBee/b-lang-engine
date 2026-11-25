@@ -6,6 +6,8 @@ import { db } from "../../core/database/index.js"
 import { lectures, testSessions, testQuestions, tutorials } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
+import type { CompletionUsage } from "openai/resources/completions"
+import { QuestionCounter } from "./question-counter.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
@@ -117,6 +119,19 @@ export function composeTestName(lectureName: string, suffix?: string): string {
   return addition ? `${lectureName} — ${addition}` : lectureName
 }
 
+/**
+ * Hooks a streaming caller passes in to follow the run.
+ *
+ * Without them generation behaves exactly as before, so the plain JSON route is
+ * unchanged; with them the model's answer is reported question by question.
+ */
+export type GenerateTestHooks = {
+  onStage?: (stage: "collecting" | "generating" | "saving", model?: string) => void
+  /** Questions finished so far. Reset to a lower number when a retry restarts the array. */
+  onProgress?: (done: number) => void
+  signal?: AbortSignal
+}
+
 export async function generateTest(
   userId: string,
   lectureId: string,
@@ -124,6 +139,7 @@ export async function generateTest(
   level: YKILevel,
   questionCount: number,
   nameSuffix?: string,
+  hooks?: GenerateTestHooks,
 ) {
   const [lecture] = await db
     .select({ name: lectures.name })
@@ -177,10 +193,25 @@ export async function generateTest(
   // 429 backoff. A bare client made generation fail outright on the first rate limit.
   const factory = LLMClientFactory.getInstance()
   const openai = factory.getClient(await apiKeyFor(model))
-  const completion = await factory
+  hooks?.onStage?.("generating", model)
+
+  // Streamed so the questions can be counted as they arrive, which is the only way the
+  // progress bar can show real work rather than a spinner. Still wrapped in
+  // executeWithRetry: nothing but the running count reaches the browser mid-stream, so a
+  // retry restarts the array safely — unlike evaluateTestStream, which forwards prose.
+  let responseId: string | null = null
+  let finishReason: string | null = null
+  let usage: CompletionUsage | undefined
+  let reportedModel = model
+
+  const response = await factory
     .executeWithRetry(
-      () =>
-        openai.chat.completions.create({
+      async () => {
+        const counter = new QuestionCounter()
+        let text = ""
+        hooks?.onProgress?.(0)
+
+        const stream = await openai.chat.completions.create({
           model,
           messages: [
             {
@@ -193,7 +224,25 @@ export async function generateTest(
             },
           ],
           temperature: 0.7,
-        }),
+          stream: true,
+          // Streaming drops `usage` from the body unless it is asked for explicitly, and
+          // logLLMResponse reports token spend from it.
+          stream_options: { include_usage: true },
+        }, hooks?.signal ? { signal: hooks.signal } : undefined)
+
+        for await (const chunk of stream) {
+          const delta = chunk.choices[0]?.delta?.content
+          if (delta) {
+            text += delta
+            hooks?.onProgress?.(counter.push(delta))
+          }
+          if (chunk.choices[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason
+          if (chunk.usage) usage = chunk.usage
+          if (chunk.id) responseId = chunk.id
+          if (chunk.model) reportedModel = chunk.model
+        }
+        return text
+      },
       { model, operation: "tests.generate" },
     )
     .catch((error: unknown) => {
@@ -205,14 +254,12 @@ export async function generateTest(
       throw error
     })
 
-  const choice = completion.choices[0]
-  const response = choice?.message?.content ?? null
   logLLMResponse({
     operation: "tests.generate",
-    model: completion.model,
-    responseId: completion.id,
-    finishReason: choice?.finish_reason ?? null,
-    usage: completion.usage,
+    model: reportedModel,
+    responseId,
+    finishReason,
+    usage,
     content: response,
   })
   if (!response) {
@@ -232,6 +279,8 @@ export async function generateTest(
   if (!Array.isArray(questions) || questions.length === 0) {
     throw new TestError("Generated questions are invalid", "TEST_INVALID_QUESTIONS", 500)
   }
+
+  hooks?.onStage?.("saving")
 
   // Create test session
   const [testSession] = await db
@@ -680,18 +729,110 @@ export async function retryTestQuestion(testId: string, questionId: string, user
   return { success: true }
 }
 
+/**
+ * The user's own tests, plus any admin template they have not taken yet.
+ *
+ * A template they have already started is left out, because their own copy of it is
+ * already in the list and is the one holding their answers.
+ */
 export async function getUserTests(userId: string, lectureId?: string) {
-  const condition = lectureId
-    ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
-    : eq(testSessions.userId, userId)
-
-  const tests = await db
+  const own = await db
     .select()
     .from(testSessions)
-    .where(condition)
+    .where(lectureId
+      ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
+      : eq(testSessions.userId, userId))
     .orderBy(desc(testSessions.startedAt))
 
-  return tests
+  const templates = await db
+    .select()
+    .from(testSessions)
+    .where(lectureId
+      ? and(eq(testSessions.isDefault, true), eq(testSessions.lectureId, lectureId))
+      : eq(testSessions.isDefault, true))
+    .orderBy(desc(testSessions.startedAt))
+
+  const taken = new Set(own.map((test) => test.templateId).filter(Boolean))
+  return [...own, ...templates.filter((t) => t.userId !== userId && !taken.has(t.id))]
+}
+
+/**
+ * Admin only: start or stop sharing this test with every user.
+ *
+ * Turning sharing off leaves the copies people already took alone — those are their own
+ * records. It only stops the test being offered to anyone new.
+ */
+export async function setTestShared(testId: string, isDefault: boolean) {
+  const [updated] = await db
+    .update(testSessions)
+    .set({ isDefault })
+    .where(eq(testSessions.id, testId))
+    .returning()
+  if (!updated) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+  return updated
+}
+
+/**
+ * Give this user their own copy of an admin template, and return it.
+ *
+ * The copy carries the questions and nothing else: userAnswer, score and feedback start
+ * empty, so one person's attempt can never be seen or overwritten by another. Taking the
+ * same template twice reopens the copy they already have rather than making a second.
+ */
+export async function startSharedTest(templateId: string, userId: string) {
+  const [template] = await db
+    .select()
+    .from(testSessions)
+    .where(and(eq(testSessions.id, templateId), eq(testSessions.isDefault, true)))
+    .limit(1)
+  if (!template) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+  if (template.userId === userId) return template
+
+  const [existing] = await db
+    .select()
+    .from(testSessions)
+    .where(and(eq(testSessions.userId, userId), eq(testSessions.templateId, templateId)))
+    .limit(1)
+  if (existing) return existing
+
+  const source = await db
+    .select()
+    .from(testQuestions)
+    .where(eq(testQuestions.sessionId, templateId))
+
+  return db.transaction(async (tx) => {
+    const [copy] = await tx
+      .insert(testSessions)
+      .values({
+        userId,
+        lectureId: template.lectureId,
+        name: template.name,
+        level: template.level,
+        subtest: template.subtest,
+        status: "pending",
+        templateId,
+      })
+      .returning()
+
+    if (source.length) {
+      await tx.insert(testQuestions).values(source.map((question) => ({
+        sessionId: copy.id,
+        subtest: question.subtest,
+        questionType: question.questionType,
+        question: question.question,
+        passage: question.passage,
+        options: question.options,
+        correctAnswer: question.correctAnswer,
+        // Same Finnish passage, so the cached audio is reusable; answers are not copied.
+        audioKey: question.audioKey,
+      })))
+    }
+    return copy
+  })
 }
 
 function scoreQuestion(questionType: string, correctAnswer: string, userAnswer: string | null): number {

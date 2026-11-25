@@ -208,11 +208,23 @@ export const testSessions = pgTable("test_sessions", {
   level: text().notNull(),
   subtest: text().notNull(),
   status: text().notNull().default("pending"),
+  /**
+   * Admin-flagged: this test is a template every user may take.
+   *
+   * A template is never answered in place. `startSharedTest` copies it into a session of
+   * the taker's own, because userAnswer/score/feedback live on these rows and are the
+   * taker's private record — see templateId.
+   */
+  isDefault: boolean("is_default").notNull().default(false),
+  /** The template this session was copied from. Null for a test the user generated. */
+  templateId: uuid("template_id").references((): any => testSessions.id, { onDelete: "set null" }),
   startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   completedAt: timestamp({ withTimezone: true }),
   score: integer(),
 }, (t) => [
   uniqueIndex("test_sessions_user_id_name_key").on(t.userId, t.name),
+  // One copy of a given template per user: the taker reopens their own, never a second.
+  uniqueIndex("test_sessions_user_template_uq").on(t.userId, t.templateId),
 ])
 
 export const testQuestions = pgTable("test_questions", {
