@@ -28,6 +28,7 @@ import type { Response } from "express"
 import * as runs from "./runs.js"
 import type { RegenerateTutorialInput } from "./validation.js"
 import { verifyLectureAccess } from "../lectures/service.js"
+import { canManageTutorial } from "./permissions.js"
 
 /** The live generation for this lecture, if the student who owns it has one running. */
 export function liveRun(lectureId: string, userId: string) {
@@ -53,18 +54,6 @@ export class TutorialError extends Error {
 
 const MAX_INPUT_TOKENS = 100000
 
-export async function verifyLectureOwnership(
-  userId: string,
-  lectureId: string
-): Promise<boolean> {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
-  return lecture?.userId === userId
-}
-
 export async function getTutorial(lectureId: string, userId: string) {
   const accessible = await verifyLectureAccess(userId, lectureId)
   if (!accessible) return null
@@ -81,10 +70,17 @@ export async function getTutorial(lectureId: string, userId: string) {
 export async function updateTutorialContent(
   lectureId: string,
   userId: string,
-  content: string
+  content: string,
+  isAdmin = false,
 ) {
-  const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+  if (!lecture || !canManageTutorial(lecture, userId, isAdmin)) {
+    throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  }
 
   const [existing] = await db
     .select()
@@ -249,13 +245,14 @@ export async function generateTutorialWithFallback(
   userId: string,
   res: Response,
   options: RegenerateTutorialInput = {},
+  isAdmin = false,
 ): Promise<void> {
   const [existingLecture] = await db
     .select()
     .from(lectures)
     .where(eq(lectures.id, lectureId))
     .limit(1)
-  if (!existingLecture || existingLecture.userId !== userId) {
+  if (!existingLecture || !canManageTutorial(existingLecture, userId, isAdmin)) {
     throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 

@@ -51,7 +51,13 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: Next
     // options the student changed in the dialog.
     const options = regenerateTutorialSchema.parse(req.body ?? {})
 
-    await service.generateTutorialWithFallback(lectureId, req.user!.id, res, options)
+    await service.generateTutorialWithFallback(
+      lectureId,
+      req.user!.id,
+      res,
+      options,
+      req.user!.role === "admin",
+    )
   } catch (err) {
     if (!res.headersSent) {
       next(err)
@@ -102,7 +108,12 @@ router.put("/", requireAuth, async (req: AuthRequest, res: Response, next: NextF
   try {
     const lectureId = req.params.id as string
     const { content } = updateTutorialSchema.parse(req.body)
-    const tutorial = await service.updateTutorialContent(lectureId, req.user!.id, content)
+    const tutorial = await service.updateTutorialContent(
+      lectureId,
+      req.user!.id,
+      content,
+      req.user!.role === "admin",
+    )
     res.json({ tutorial })
   } catch (err) {
     if (err instanceof z.ZodError) {

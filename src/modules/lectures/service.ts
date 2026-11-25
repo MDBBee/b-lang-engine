@@ -320,6 +320,19 @@ export async function extractFileContent(
       return
     }
 
+    // Text and Markdown need no extraction: the file is already the text. Decoded here
+    // rather than handed to parsePdf below, which is what every non-image file would
+    // otherwise reach.
+    if (/\.(txt|md|markdown)$/i.test(title)) {
+      // Editors on Windows prepend a byte-order mark, which would otherwise show up as
+      // a stray character at the top of the lesson.
+      const text = buffer.toString("utf8").replace(/^﻿/, "")
+
+      await updateExtractedText(fileId, text)
+      await updateExtractionStatus(fileId, "completed")
+      return
+    }
+
     const parsed = await parsePdf(buffer)
 
     await updateExtractedText(fileId, parsed.markdown)

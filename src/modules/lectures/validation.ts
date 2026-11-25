@@ -13,6 +13,10 @@ export const ALLOWED_CONTENT_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
+  // Plain text and Markdown. The browser reports an inconsistent type for .md — often
+  // empty — so the upload dialog maps extension to type itself and sends one of these.
+  "text/plain",
+  "text/markdown",
 ])
 
 export const MAX_FILE_SIZE = 50 * 1024 * 1024
