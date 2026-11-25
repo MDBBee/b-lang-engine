@@ -102,8 +102,9 @@ export type TaxiExamSet = {
 };
 
 export type TaxiExamAnswer = {
-  optionId: TaxiExamOption["id"];
+  optionId?: TaxiExamOption["id"];
   checked: boolean;
+  skipped?: boolean;
 };
 
 export type TaxiExamAttempt = {

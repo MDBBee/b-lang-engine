@@ -130,4 +130,27 @@ describe("tutorial runs", () => {
     expect(watcher.isEnded()).toBe(true)
     expect(runs.getRun("lecture-fail", "user-1")).toBeUndefined()
   })
+
+  it("aborts the model stream and clears the run when the student cancels", () => {
+    const run = runs.startRun("lecture-cancel", "user-1")
+    const watcher = fakeResponse()
+    runs.attach(run, watcher.res)
+
+    expect(runs.cancelRun("lecture-cancel", "user-1")).toBe(true)
+
+    expect(watcher.events()).toEqual(["snapshot", "cancelled"])
+    expect(run.abort.signal.aborted).toBe(true)
+    expect(watcher.isEnded()).toBe(true)
+    expect(runs.getRun("lecture-cancel", "user-1")).toBeUndefined()
+  })
+
+  it("refuses to cancel a run belonging to someone else, or one already gone", () => {
+    runs.startRun("lecture-cancel-guard", "user-1")
+
+    expect(runs.cancelRun("lecture-cancel-guard", "user-2")).toBe(false)
+    expect(runs.getRun("lecture-cancel-guard", "user-1")).toBeDefined()
+
+    expect(runs.cancelRun("lecture-cancel-guard", "user-1")).toBe(true)
+    expect(runs.cancelRun("lecture-cancel-guard", "user-1")).toBe(false)
+  })
 })

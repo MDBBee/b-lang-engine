@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { updateTutorialSchema } from "./validation.js"
+import { regenerateTutorialSchema, updateTutorialSchema } from "./validation.js"
 import * as service from "./service.js"
 import { streamTutorialTranslation } from "./translation.service.js"
 
@@ -47,12 +47,35 @@ router.get("/stream", requireAuth, (req: AuthRequest, res: Response, next: NextF
 router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lectureId = req.params.id as string
+    // An empty body is the plain "generate this lecture" call; a regenerate sends the
+    // options the student changed in the dialog.
+    const options = regenerateTutorialSchema.parse(req.body ?? {})
 
-    await service.generateTutorialWithFallback(lectureId, req.user!.id, res)
+    await service.generateTutorialWithFallback(lectureId, req.user!.id, res, options)
   } catch (err) {
     if (!res.headersSent) {
       next(err)
     }
+  }
+})
+
+/**
+ * Stops the generation running for this lecture. The model stream is aborted so a
+ * student who changed their mind stops paying for it, and the lesson already saved — if
+ * any — is left exactly as it was. 404 when there is nothing running.
+ */
+router.delete("/stream", requireAuth, (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const lectureId = req.params.id as string
+
+    if (!service.cancelRun(lectureId, req.user!.id)) {
+      res.status(404).json({ error: "No generation is running", code: "TUTORIAL_RUN_NOT_FOUND" })
+      return
+    }
+
+    res.status(204).send()
+  } catch (err) {
+    next(err)
   }
 })
 

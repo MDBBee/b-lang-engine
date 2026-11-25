@@ -24,6 +24,8 @@ export type TutorialRun = {
   warnings: string[]
   startedAt: string
   subscribers: Set<Response>
+  /** Aborts the model stream when the student cancels the run. */
+  abort: AbortController
 }
 
 const runs = new Map<string, TutorialRun>()
@@ -44,6 +46,7 @@ export function startRun(lectureId: string, userId: string): TutorialRun {
     warnings: [],
     startedAt: new Date().toISOString(),
     subscribers: new Set(),
+    abort: new AbortController(),
   }
   runs.set(lectureId, run)
   return run
@@ -107,6 +110,22 @@ export function failRun(
   runs.delete(run.lectureId)
   broadcast(run, "error", payload)
   closeRun(run)
+}
+
+/**
+ * Ends the run at the student's request: the model stream is aborted so the generation
+ * stops costing credits, and the saved lesson — if there is one — is left untouched.
+ * Returns false when there was nothing to cancel.
+ */
+export function cancelRun(lectureId: string, userId: string): boolean {
+  const run = getRun(lectureId, userId)
+  if (!run) return false
+
+  runs.delete(lectureId)
+  run.abort.abort()
+  broadcast(run, "cancelled", {})
+  closeRun(run)
+  return true
 }
 
 function broadcast(run: TutorialRun, event: string, data: unknown): void {

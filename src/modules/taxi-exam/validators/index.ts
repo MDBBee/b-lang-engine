@@ -213,6 +213,12 @@ export const updateTaxiExamAttemptSchema = z.discriminatedUnion("action", [
     checked: z.boolean(),
     currentQuestionIndex: z.number().int().min(0).max(59),
   }),
+  z.object({
+    action: z.literal("skip"),
+    questionId: z.string().uuid(),
+    skipped: z.boolean(),
+    currentQuestionIndex: z.number().int().min(0).max(59),
+  }),
   z.object({ action: z.literal("position"), currentQuestionIndex: z.number().int().min(0).max(59) }),
   z.object({ action: z.literal("pause") }),
   z.object({ action: z.literal("resume") }),

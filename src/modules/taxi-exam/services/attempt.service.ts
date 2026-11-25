@@ -425,7 +425,8 @@ export class AttemptService {
     attemptId: string,
     userId: string,
     action:
-      | { action: "answer"; questionId: string; optionId: TaxiExamAnswer["optionId"]; checked: boolean; currentQuestionIndex: number }
+      | { action: "answer"; questionId: string; optionId: TaxiExamQuestion["correctOption"]; checked: boolean; currentQuestionIndex: number }
+      | { action: "skip"; questionId: string; skipped: boolean; currentQuestionIndex: number }
       | { action: "position"; currentQuestionIndex: number }
       | { action: "pause" }
       | { action: "resume" }
@@ -442,7 +443,16 @@ export class AttemptService {
       throw new TaxiExamError("Resume the timer before changing this test.", 409, "ATTEMPT_PAUSED");
     }
 
-    if (action.action === "finish") return finishAttempt(attempt, questions);
+    if (action.action === "finish") {
+      const answers = (attempt.answers ?? {}) as Record<string, TaxiExamAnswer>;
+      const incomplete = questions.some(
+        (question) => !answers[question.id]?.optionId && !answers[question.id]?.skipped,
+      );
+      if (incomplete) {
+        throw new TaxiExamError("Answer or skip every question before finishing.", 409, "ATTEMPT_INCOMPLETE");
+      }
+      return finishAttempt(attempt, questions);
+    }
 
     if (action.action === "remove_timer") {
       const [updated] = await db.update(taxiExamAttempts).set({
@@ -488,6 +498,28 @@ export class AttemptService {
         throw new TaxiExamError("Question index is outside this test.", 400, "QUESTION_INDEX_INVALID");
       }
       const [updated] = await db.update(taxiExamAttempts).set({
+        currentQuestionIndex: action.currentQuestionIndex,
+        updatedAt: new Date(),
+      }).where(eq(taxiExamAttempts.id, attempt.id)).returning();
+      return updated;
+    }
+
+    if (action.action === "skip") {
+      const questionExists = questions.some((question) => question.id === action.questionId);
+      if (!questionExists) throw new TaxiExamError("Question does not belong to this test.", 400, "QUESTION_NOT_IN_SET");
+      if (action.currentQuestionIndex >= questions.length) {
+        throw new TaxiExamError("Question index is outside this test.", 400, "QUESTION_INDEX_INVALID");
+      }
+
+      const answers = { ...(attempt.answers as Record<string, TaxiExamAnswer> ?? {}) };
+      if (action.skipped) {
+        answers[action.questionId] = { checked: false, skipped: true };
+      } else {
+        delete answers[action.questionId];
+      }
+
+      const [updated] = await db.update(taxiExamAttempts).set({
+        answers,
         currentQuestionIndex: action.currentQuestionIndex,
         updatedAt: new Date(),
       }).where(eq(taxiExamAttempts.id, attempt.id)).returning();

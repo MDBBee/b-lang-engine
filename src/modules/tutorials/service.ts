@@ -25,6 +25,7 @@ import {
 } from "../lectures/scenarios.js"
 import type { Response } from "express"
 import * as runs from "./runs.js"
+import type { RegenerateTutorialInput } from "./validation.js"
 
 /** The live generation for this lecture, if the student who owns it has one running. */
 export function liveRun(lectureId: string, userId: string) {
@@ -33,6 +34,9 @@ export function liveRun(lectureId: string, userId: string) {
 
 /** Opens an SSE response on an existing run: its checkpoint, then the events that follow. */
 export const attachToRun = runs.attach
+
+/** Stops the live generation for this lecture. False when there was none. */
+export const cancelRun = runs.cancelRun
 
 export class TutorialError extends Error {
   constructor(
@@ -240,16 +244,22 @@ async function buildTutorialRequest(lecture: LectureRow): Promise<{
 export async function generateTutorialWithFallback(
   lectureId: string,
   userId: string,
-  res: Response
+  res: Response,
+  options: RegenerateTutorialInput = {},
 ): Promise<void> {
-  const [lecture] = await db
+  const [existingLecture] = await db
     .select()
     .from(lectures)
     .where(eq(lectures.id, lectureId))
     .limit(1)
-  if (!lecture || lecture.userId !== userId) {
+  if (!existingLecture || existingLecture.userId !== userId) {
     throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
+
+  // Changed options are stored on the lecture, not just used for this one run: the
+  // workspace, its tests and its vocabulary all read the lecture row, so a lesson
+  // regenerated at a different level would otherwise sit under a stale label.
+  const lecture = await applyRegenerationOptions(existingLecture, options)
 
   // This lecture is already generating: join that run rather than spend a second
   // generation writing to the same row. The caller gets the checkpoint and follows on.
@@ -282,6 +292,13 @@ export async function generateTutorialWithFallback(
 
     await runModels(run, { models, systemPrompt, fullContent, maxTokens })
   } catch (error) {
+    // Cancelling already deleted the run and closed its stream, so the abort that lands
+    // here is the expected end of a run the student stopped — not something to report.
+    if (run.abort.signal.aborted) {
+      logDevelopmentEvent("tutorial.run_cancelled", { lectureId })
+      return
+    }
+
     // The response is already an open stream by now, so every failure is reported on the
     // stream rather than left to the route's error handler. Clearing the run matters
     // most: a leaked one would make every later attempt attach to a dead generation
@@ -299,6 +316,43 @@ export async function generateTutorialWithFallback(
 }
 
 /**
+ * Writes the options the student changed back onto the lecture, and returns the row the
+ * generation should actually use. A call with nothing to change touches no rows.
+ */
+async function applyRegenerationOptions(
+  lecture: LectureRow,
+  options: RegenerateTutorialInput,
+): Promise<LectureRow> {
+  const changes: Partial<LectureRow> = {}
+
+  if (options.difficulty && options.difficulty !== lecture.difficulty) {
+    changes.difficulty = options.difficulty
+  }
+  // Both only apply to a scenario lecture; an upload has no situation to describe and
+  // no page budget, so the fields are ignored rather than written as misleading values.
+  if (lecture.source === "scenario") {
+    if (options.pages !== undefined && options.pages !== lecture.scenarioPages) {
+      changes.scenarioPages = options.pages
+    }
+    if (
+      options.scenarioDescription !== undefined
+      && options.scenarioDescription !== (lecture.scenarioDescription ?? "")
+    ) {
+      changes.scenarioDescription = options.scenarioDescription || null
+    }
+  }
+
+  if (Object.keys(changes).length === 0) return lecture
+
+  const [updated] = await db
+    .update(lectures)
+    .set(changes)
+    .where(eq(lectures.id, lecture.id))
+    .returning()
+  return updated ?? lecture
+}
+
+/**
  * Walks the model chain, streaming into the run, and saves the first lesson that
  * completes. Rate-limited and 5xx models are reported as warnings and skipped.
  */
@@ -311,6 +365,8 @@ async function runModels(
   let lastError: Error | null = null
 
   for (const model of models) {
+    if (run.abort.signal.aborted) return
+
     try {
       runs.setStage(run, "generating", model)
 
@@ -383,6 +439,8 @@ async function runModels(
     }
   }
 
+  if (run.abort.signal.aborted) return
+
   runs.failRun(run, {
     code: isRateLimitError(lastError) ? "TUTORIAL_RATE_LIMITED" : "TUTORIAL_GENERATION_FAILED",
     message: "All models failed",
@@ -398,15 +456,18 @@ async function streamTutorialGeneration(
   maxTokens: number,
   run: runs.TutorialRun
 ): Promise<{ fullContent: string }> {
-  const stream = await client.chat.completions.create({
-    model,
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userContent },
-    ],
-    stream: true,
-    max_tokens: maxTokens,
-  })
+  const stream = await client.chat.completions.create(
+    {
+      model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userContent },
+      ],
+      stream: true,
+      max_tokens: maxTokens,
+    },
+    { signal: run.abort.signal },
+  )
 
   let fullContent = ""
   let responseId: string | null = null
