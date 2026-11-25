@@ -28,6 +28,7 @@ export const createLectureSchema = z
     source: z.enum(["upload", "scenario"]).default("upload"),
     // Applies to both sources: an upload's tutorial is generated too.
     difficulty: z.enum(DIFFICULTY_VALUES).default(DEFAULT_DIFFICULTY),
+    isDefault: z.boolean().default(false),
     scenario: z.string().optional(),
     scenarioDescription: z.string().trim().max(2000).optional(),
     pages: z.number().int().optional(),

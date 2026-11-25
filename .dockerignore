@@ -13,6 +13,7 @@ yarn-error.log*
 pnpm-debug.log*
 .DS_Store
 node_modules
+models
 dist
 opencode.json
 AGENTS.md

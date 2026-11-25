@@ -45,13 +45,13 @@ export const STUDENT_READ_ONLY = [
 ] as const
 
 export const STUDENT_TOOLS: ToolDefinition[] = [
-  // ---- reading the student's own material -------------------------------------------
+  // ---- reading the student's material and shared defaults ---------------------------
   {
     name: "list_my_lectures",
     title: "List my lectures",
     access: "owner",
     description:
-      "The signed-in student's own lectures, with title, source and extraction status. Start here when they refer to a lecture by name.",
+      "Lectures available to the signed-in student, including their own and admin defaults, with title, source and extraction status. Start here when they refer to a lecture by name.",
     request: () => ({ method: "GET", path: "/api/lectures" }),
   },
   {
@@ -59,7 +59,7 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     title: "Get one of my lectures",
     access: "owner",
     description:
-      "One of the student's lectures with its uploaded files. Use list_my_lectures first to find the id.",
+      "An available lecture with its uploaded files. Admin defaults are read-only. Use list_my_lectures first to find the id.",
     inputSchema: { lectureId: uuid },
     request: (args) => ({ method: "GET", path: `/api/lectures/${q(args.lectureId as string)}` }),
   },
@@ -68,7 +68,7 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     title: "Read my lesson",
     access: "owner",
     description:
-      "The generated Finnish lesson for one of the student's lectures. Returns null when none has been generated yet.",
+      "The generated Finnish lesson for an available lecture. Admin defaults are read-only. Returns null when none has been generated yet.",
     inputSchema: { lectureId: uuid },
     request: (args) => ({
       method: "GET",
@@ -253,7 +253,7 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     title: "Generate a test for me",
     access: "owner",
     description:
-      "Build a new practice test from one of the student's lectures. Spends OpenRouter credits, so ask before using it unprompted.",
+      "Build a new practice test from one of the student's lectures or an admin default. Spends OpenRouter credits, so ask before using it unprompted.",
     inputSchema: {
       lectureId: uuid,
       subtest: z.enum(["reading", "writing", "listening", "speaking", "spelling"]),

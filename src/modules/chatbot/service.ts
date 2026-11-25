@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, or } from "drizzle-orm"
 import type OpenAI from "openai"
 import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
@@ -39,7 +39,10 @@ async function buildContext(
     const [lecture] = await db
       .select()
       .from(lectures)
-      .where(and(eq(lectures.id, input.lectureId), eq(lectures.userId, userId)))
+      .where(and(
+        eq(lectures.id, input.lectureId),
+        or(eq(lectures.userId, userId), eq(lectures.isDefault, true)),
+      ))
       .limit(1)
 
     if (!lecture) {
@@ -492,4 +495,3 @@ export async function runConfirmedTool(user: ChatUser, input: ExecuteToolInput):
     cookie: user.cookie,
   })
 }
-

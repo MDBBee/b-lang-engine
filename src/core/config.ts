@@ -25,6 +25,10 @@ const envSchema = z.object({
   TRUST_PROXY: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   /** Public URL where admins can reach this engine (for the hosted /device page). */
   ENGINE_PUBLIC_URL: z.string().optional(),
+  /** Where the bundled Finnish Piper voice lives, relative to the engine's cwd. */
+  TTS_MODEL_DIR: z.string().default("models/vits-piper-fi_FI-harri-medium-int8"),
+  /** Threads the voice may use. Two keeps synthesis quick without starving the API. */
+  TTS_THREADS: z.coerce.number().int().min(1).max(8).default(2),
 })
 
 export type Env = z.infer<typeof envSchema>

@@ -50,6 +50,10 @@ router.get("/scenarios", requireAuth, (_req: AuthRequest, res: Response) => {
 router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const input = createLectureSchema.parse(req.body)
+    if (input.isDefault && req.user!.role !== "admin") {
+      res.status(403).json({ error: "Only admins can share default lectures", code: "FORBIDDEN" })
+      return
+    }
     const lecture = await service.createLecture(req.user!.id, input)
     res.status(201).json(lecture)
   } catch (err) {

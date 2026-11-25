@@ -19,6 +19,7 @@ import {
   getUserTests,
   completeTest,
   evaluateTestStream,
+  questionAudio,
   TestError,
 } from "./service.js"
 
@@ -35,7 +36,8 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
       input.lectureId,
       input.subtest,
       input.level,
-      input.questionCount
+      input.questionCount,
+      input.nameSuffix,
     )
 
     res.json(result)
@@ -258,6 +260,25 @@ router.post(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const result = await reviewQuestion(
+        req.params.id as string,
+        req.params.questionId as string,
+        req.user!.id,
+      )
+      res.json(result)
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// POST /api/tests/:id/questions/:questionId/audio - Finnish audio for a listening question
+// POST, not GET: a cache miss spends about ten seconds of CPU synthesising the script.
+router.post(
+  "/:id/questions/:questionId/audio",
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = await questionAudio(
         req.params.id as string,
         req.params.questionId as string,
         req.user!.id,

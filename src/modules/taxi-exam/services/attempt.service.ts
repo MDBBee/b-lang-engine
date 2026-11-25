@@ -28,8 +28,13 @@ async function getAttemptRow(attemptId: string, userId: string) {
 
 async function finishAttempt(attempt: typeof taxiExamAttempts.$inferSelect, questions: TaxiExamQuestion[]) {
   const answers = (attempt.answers ?? {}) as Record<string, TaxiExamAnswer>;
+  // Scored on the answer itself, not on whether the student revealed it mid-test.
+  // `checked` only records that "Check answer" was pressed, so requiring it here scored
+  // a whole test as zero whenever the student simply answered and finished — which is
+  // the normal way through. A skipped question has no option and counts as incorrect.
   const correctCount = questions.filter(
-    (question) => answers[question.id]?.checked && answers[question.id]?.optionId === question.correctOption,
+    (question) => !answers[question.id]?.skipped
+      && answers[question.id]?.optionId === question.correctOption,
   ).length;
   const finishedAt = new Date();
 

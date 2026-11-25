@@ -2,6 +2,8 @@ node_modules/
 dist/
 coverage/
 logs/
+# Finnish TTS voice: 21 MB, fetched by scripts/fetch-tts-voice.sh
+models/
 .env
 .env.*
 !.env.example

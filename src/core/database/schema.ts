@@ -103,8 +103,11 @@ export const lectures = pgTable("lectures", {
    * which is what every existing lecture was written at.
    */
   difficulty: text().notNull().default("normal"),
+  isDefault: boolean("is_default").notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-})
+}, (t) => [
+  uniqueIndex("lectures_user_id_name_key").on(t.userId, t.name),
+])
 
 export const lectureFiles = pgTable("lecture_files", {
   id: uuid().defaultRandom().primaryKey(),
@@ -185,14 +188,32 @@ export const notes = pgTable("notes", {
 export const testSessions = pgTable("test_sessions", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull(),
-  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  /**
+   * The lecture this test was generated from, or null once that lecture is gone.
+   *
+   * Nullable with "set null" rather than cascading, because a finished test is the
+   * student's own record and must outlive the material it came from — the same reason
+   * notes.lectureId and chatbotMessages.lectureId are set-null. `name` already embeds
+   * the lecture's name, so an orphaned test stays recognisable in a list.
+   */
+  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
+  /**
+   * What the student calls this test.
+   *
+   * Always begins with its lecture's name, with the student's own words appended, so a
+   * test is recognisable in a list that spans lectures. Composed on the engine rather
+   * than accepted whole, so the prefix cannot drift from the lecture it belongs to.
+   */
+  name: text().notNull(),
   level: text().notNull(),
   subtest: text().notNull(),
   status: text().notNull().default("pending"),
   startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   completedAt: timestamp({ withTimezone: true }),
   score: integer(),
-})
+}, (t) => [
+  uniqueIndex("test_sessions_user_id_name_key").on(t.userId, t.name),
+])
 
 export const testQuestions = pgTable("test_questions", {
   id: uuid().defaultRandom().primaryKey(),
@@ -211,6 +232,7 @@ export const testQuestions = pgTable("test_questions", {
   options: jsonb(),
   correctAnswer: text().notNull(),
   userAnswer: text(),
+  isSkipped: boolean("is_skipped").notNull().default(false),
   score: integer(),
   feedback: text(),
   /**
@@ -220,6 +242,15 @@ export const testQuestions = pgTable("test_questions", {
    * until the student presses Translate on that review.
    */
   feedbackTranslation: jsonb(),
+  /**
+   * S3 key of the synthesised Finnish audio for a listening question's `passage`.
+   *
+   * Cached here rather than probed in S3 because this bucket's credentials have no
+   * `s3:ListBucket`, so a HEAD or GET on a missing key answers 403 rather than 404 and
+   * cannot distinguish "absent" from "forbidden". Null until the script is first played;
+   * only listening questions ever have one.
+   */
+  audioKey: text(),
 }, (t) => [
   index("test_questions_session_id_idx").on(t.sessionId)
 ])

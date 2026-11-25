@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm"
+import { and, desc, eq, or } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles, lectureImages } from "../../core/database/schema.js"
 import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFileUrl } from "../../core/storage/s3.js"
@@ -23,7 +23,34 @@ function safeFilename(name: string): string {
   return `${crypto.randomUUID().slice(0, 8)}-${base}`
 }
 
+/**
+ * A refusal the error handler in app.ts turns into `{ error, code }` with this status.
+ * The lectures module had no error class of its own because nothing here needed to
+ * refuse a request before now.
+ */
+export class LectureError extends Error {
+  constructor(message: string, readonly code: string, readonly status = 400) {
+    super(message)
+    this.name = "LectureError"
+  }
+}
+
 export async function createLecture(userId: string, input: CreateLectureInput) {
+  // Checked here as well as by the unique index, so the student gets a sentence they can
+  // act on rather than a constraint violation.
+  const [clash] = await db
+    .select({ id: lectures.id })
+    .from(lectures)
+    .where(and(eq(lectures.userId, userId), eq(lectures.name, input.name)))
+    .limit(1)
+  if (clash) {
+    throw new LectureError(
+      `You already have a lecture called "${input.name}". Choose another name.`,
+      "LECTURE_NAME_TAKEN",
+      409,
+    )
+  }
+
   // The scenario columns stay null for an upload, so a lecture never claims a situation
   // it was not created from.
   const [lecture] = await db
@@ -33,6 +60,7 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
       name: input.name,
       source: input.source,
       difficulty: input.difficulty,
+      isDefault: input.isDefault,
       ...(input.source === "scenario"
         ? {
             scenario: input.scenario,
@@ -46,7 +74,11 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
 }
 
 export async function getUserLectures(userId: string) {
-  return db.select().from(lectures).where(eq(lectures.userId, userId))
+  return db
+    .select()
+    .from(lectures)
+    .where(or(eq(lectures.userId, userId), eq(lectures.isDefault, true)))
+    .orderBy(desc(lectures.createdAt))
 }
 
 export async function getLectureWithFiles(userId: string, lectureId: string) {
@@ -56,7 +88,7 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
     .where(eq(lectures.id, lectureId))
     .limit(1)
 
-  if (!lecture || lecture.userId !== userId) return null
+  if (!lecture || (lecture.userId !== userId && !lecture.isDefault)) return null
 
   const files = await db
     .select()
@@ -92,6 +124,16 @@ export async function verifyLectureOwnership(userId: string, lectureId: string) 
     .limit(1)
 
   return lecture?.userId === userId
+}
+
+export async function verifyLectureAccess(userId: string, lectureId: string) {
+  const [lecture] = await db
+    .select()
+    .from(lectures)
+    .where(eq(lectures.id, lectureId))
+    .limit(1)
+
+  return lecture?.userId === userId || lecture?.isDefault === true
 }
 
 export async function createFileRecord(

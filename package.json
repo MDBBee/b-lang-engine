@@ -16,7 +16,8 @@
     "mcp:dev": "concurrently -k -n engine,inspect -c blue,green \"pnpm dev\" \"wait-on tcp:3001 && npx -y @modelcontextprotocol/inspector pnpm mcp\"",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "tts:voice": "bash scripts/fetch-tts-voice.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1176.0",
@@ -33,6 +34,7 @@
     "pdf-lib": "^1.17.1",
     "resend": "^6.39.0",
     "sharp": "^0.35.5",
+    "sherpa-onnx-node": "^1.13.8",
     "tesseract.js": "^7.0.0",
     "unpdf": "^2.2.2",
     "zod": "^4.6.7"

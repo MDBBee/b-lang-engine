@@ -197,6 +197,41 @@
       "when": 1795561454210,
       "tag": "0027_free_malice",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795561454211,
+      "tag": "0028_test_question_skip",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795569232194,
+      "tag": "0029_soft_talos",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795579005099,
+      "tag": "0030_glossy_shard",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795579005100,
+      "tag": "0031_shared_default_lectures",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795582398704,
+      "tag": "0032_sloppy_albert_cleary",
+      "breakpoints": true
     }
   ]
 }

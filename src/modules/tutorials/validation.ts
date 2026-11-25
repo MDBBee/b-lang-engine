@@ -22,6 +22,13 @@ export type UpdateTutorialInput = z.infer<typeof updateTutorialSchema>
  */
 export const regenerateTutorialSchema = z.object({
   difficulty: z.enum(DIFFICULTY_VALUES).optional(),
+  /**
+   * A free-text nudge for this one run — "more dialogue", "focus on the partitive".
+   *
+   * Not stored on the lecture: it steers a single generation rather than describing what
+   * the lecture is, so the next regeneration starts from an empty box.
+   */
+  guidance: z.string().trim().max(1000).optional(),
   pages: z.number().int().min(MIN_SCENARIO_PAGES).max(MAX_SCENARIO_PAGES).optional(),
   scenarioDescription: z.string().trim().max(2000).optional(),
 })

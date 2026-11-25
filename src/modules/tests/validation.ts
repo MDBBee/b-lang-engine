@@ -21,15 +21,26 @@ export const createTestSchema = z.object({
     message: "Invalid YKI level. Must be one of: A1, A2, B1, B2, C1, C2",
   }).default("A1"),
   questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
+  /**
+   * The student's own words, appended to the lecture's name.
+   *
+   * Only the addition travels: the engine puts the lecture name in front, so a test is
+   * always recognisable as belonging to its lecture and the prefix cannot be spoofed.
+   */
+  nameSuffix: z.string().trim().max(80).optional(),
 })
 
 export const saveAnswersSchema = z.object({
-  answers: z.array(
+  answers: z.array(z.union([
     z.object({
       questionId: z.string().uuid("Invalid question ID"),
       answer: z.string().min(1, "Answer cannot be empty"),
-    })
-  ).min(1, "At least one answer is required"),
+    }),
+    z.object({
+      questionId: z.string().uuid("Invalid question ID"),
+      skipped: z.boolean(),
+    }),
+  ])).min(1, "At least one answer or skip is required"),
 })
 
 export type CreateTestInput = z.infer<typeof createTestSchema>

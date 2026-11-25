@@ -13,6 +13,7 @@ import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
 import {
   buildScenarioLectureSystemPrompt,
   buildScenarioLectureUserPrompt,
+  studentGuidanceBlock,
   scenarioLectureMaxTokens,
 } from "../../core/llm/prompts.js"
 import { generationModels } from "../settings/service.js"
@@ -26,6 +27,7 @@ import {
 import type { Response } from "express"
 import * as runs from "./runs.js"
 import type { RegenerateTutorialInput } from "./validation.js"
+import { verifyLectureAccess } from "../lectures/service.js"
 
 /** The live generation for this lecture, if the student who owns it has one running. */
 export function liveRun(lectureId: string, userId: string) {
@@ -64,8 +66,8 @@ export async function verifyLectureOwnership(
 }
 
 export async function getTutorial(lectureId: string, userId: string) {
-  const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) return null
+  const accessible = await verifyLectureAccess(userId, lectureId)
+  if (!accessible) return null
 
   const [tutorial] = await db
     .select()
@@ -208,7 +210,7 @@ type LectureRow = typeof lectures.$inferSelect
  * chain, saving to `tutorials.content` — is shared, which is what keeps tests and
  * vocabulary working for both without knowing the difference.
  */
-async function buildTutorialRequest(lecture: LectureRow): Promise<{
+async function buildTutorialRequest(lecture: LectureRow, guidance?: string): Promise<{
   systemPrompt: string
   userContent: string
   maxTokens: number
@@ -228,6 +230,7 @@ async function buildTutorialRequest(lecture: LectureRow): Promise<{
         scenarioLabel: scenarioLabel(scenario),
         brief: scenarioBrief(scenario, lecture.scenarioDescription),
         pages,
+        guidance,
       }),
       maxTokens: scenarioLectureMaxTokens(pages),
     }
@@ -236,7 +239,7 @@ async function buildTutorialRequest(lecture: LectureRow): Promise<{
   const content = await collectLectureContent(lecture.id)
   return {
     systemPrompt: uploadSystemPrompt(levelGuidance),
-    userContent: buildTutorialPrompt(content),
+    userContent: buildTutorialPrompt(content) + studentGuidanceBlock(guidance),
     maxTokens: UPLOAD_MAX_TOKENS,
   }
 }
@@ -276,7 +279,10 @@ export async function generateTutorialWithFallback(
   runs.attach(run, res)
 
   try {
-    const { systemPrompt, userContent: fullContent, maxTokens } = await buildTutorialRequest(lecture)
+    const { systemPrompt, userContent: fullContent, maxTokens } = await buildTutorialRequest(
+      lecture,
+      options.guidance,
+    )
 
     const estimatedTokens = Math.ceil(fullContent.length / 4)
     if (estimatedTokens > MAX_INPUT_TOKENS) {

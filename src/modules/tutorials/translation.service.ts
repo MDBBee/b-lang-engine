@@ -22,7 +22,7 @@ import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { generationModels } from "../settings/service.js"
-import { verifyLectureOwnership } from "../lectures/service.js"
+import { verifyLectureAccess } from "../lectures/service.js"
 import { TutorialError } from "./service.js"
 
 export type TranslatedBlock = { source: string; logical: string; literal: string }
@@ -125,13 +125,13 @@ export type TranslationTarget = {
  * Find the lesson and decide whether what is stored still describes it.
  *
  * Separate from the streaming below because everything here can fail *before* a byte of
- * the response is written — ownership, a missing lesson, no capable model — and those
+ * the response is written — access, a missing lesson, no capable model — and those
  * must come back as ordinary JSON errors, not as an error event inside a stream the
  * client has already started reading.
  */
 async function loadTarget(lectureId: string, userId: string): Promise<TranslationTarget> {
-  const owned = await verifyLectureOwnership(userId, lectureId)
-  if (!owned) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  const accessible = await verifyLectureAccess(userId, lectureId)
+  if (!accessible) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
 
   const [tutorial] = await db
     .select()

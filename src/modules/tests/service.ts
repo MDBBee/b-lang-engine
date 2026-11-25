@@ -1,4 +1,4 @@
-import { eq, and, desc } from "drizzle-orm"
+import { eq, and, desc, or } from "drizzle-orm"
 import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import type { Response } from "express"
@@ -9,6 +9,8 @@ import { LLMClientFactory } from "../../core/llm/factory.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
+import { playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
+import { voiceInstalled } from "../../core/tts/piper.js"
 import {
   getPromptBuilder,
   buildMixedPrompt,
@@ -20,7 +22,7 @@ import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
 import { SUBTESTS } from "./validation.js"
 import type { TestSkill } from "./validation.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
-import { verifyLectureOwnership } from "../lectures/service.js"
+import { verifyLectureAccess } from "../lectures/service.js"
 import { generationModels, getUserSettings } from "../settings/service.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 
@@ -84,8 +86,8 @@ function questionSkill(generated: GeneratedQuestion, sessionSkill: TestSkill): S
 }
 
 export async function getLectureContent(userId: string, lectureId: string): Promise<string> {
-  const owns = await verifyLectureOwnership(userId, lectureId)
-  if (!owns) {
+  const accessible = await verifyLectureAccess(userId, lectureId)
+  if (!accessible) {
     throw new TestError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 
@@ -106,13 +108,52 @@ export async function getLectureContent(userId: string, lectureId: string): Prom
   return tutorial.content
 }
 
+/**
+ * The lecture's name with the student's addition after it, which is what a test is
+ * called. An empty addition leaves the lecture's name standing alone.
+ */
+export function composeTestName(lectureName: string, suffix?: string): string {
+  const addition = suffix?.trim();
+  return addition ? `${lectureName} — ${addition}` : lectureName
+}
+
 export async function generateTest(
   userId: string,
   lectureId: string,
   subtest: TestSkill,
   level: YKILevel,
-  questionCount: number
+  questionCount: number,
+  nameSuffix?: string,
 ) {
+  const [lecture] = await db
+    .select({ name: lectures.name })
+    .from(lectures)
+    .where(and(
+      eq(lectures.id, lectureId),
+      or(eq(lectures.userId, userId), eq(lectures.isDefault, true)),
+    ))
+    .limit(1)
+  if (!lecture) {
+    throw new TestError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  }
+
+  const name = composeTestName(lecture.name, nameSuffix)
+
+  // Checked before the model is called, not after: generating a test costs seconds and
+  // credits, and refusing the name afterwards would waste both.
+  const [clash] = await db
+    .select({ id: testSessions.id })
+    .from(testSessions)
+    .where(and(eq(testSessions.userId, userId), eq(testSessions.name, name)))
+    .limit(1)
+  if (clash) {
+    throw new TestError(
+      `You already have a test called "${name}". Add something to tell them apart.`,
+      "TEST_NAME_TAKEN",
+      409,
+    )
+  }
+
   const content = await getLectureContent(userId, lectureId)
 
   // "all" is one call across the five skills, not five calls: a test the student waits
@@ -198,6 +239,7 @@ export async function generateTest(
     .values({
       userId,
       lectureId,
+      name,
       subtest,
       level,
       status: "in_progress",
@@ -495,11 +537,14 @@ export async function getTestWithQuestions(testId: string, userId: string) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
-  const [lecture] = await db
-    .select({ name: lectures.name })
-    .from(lectures)
-    .where(eq(lectures.id, test.lectureId))
-    .limit(1)
+  // Null once the source lecture is deleted; the test itself survives that.
+  const [lecture] = test.lectureId
+    ? await db
+      .select({ name: lectures.name })
+      .from(lectures)
+      .where(eq(lectures.id, test.lectureId))
+      .limit(1)
+    : []
 
   const questions = await db
     .select()
@@ -512,7 +557,7 @@ export async function getTestWithQuestions(testId: string, userId: string) {
 export async function saveAnswers(
   testId: string,
   userId: string,
-  answers: Array<{ questionId: string; answer: string }>
+  answers: Array<{ questionId: string; answer: string } | { questionId: string; skipped: boolean }>
 ) {
   const [test] = await db
     .select()
@@ -528,11 +573,23 @@ export async function saveAnswers(
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
-  // Update each answer
-  for (const { questionId, answer } of answers) {
+  for (const entry of answers) {
+    const questionId = entry.questionId
+    const changes = "answer" in entry
+      ? { userAnswer: entry.answer, isSkipped: false }
+      : entry.skipped
+        ? {
+            userAnswer: null,
+            isSkipped: true,
+            score: null,
+            feedback: null,
+            feedbackTranslation: null,
+          }
+        : { isSkipped: false }
+
     await db
       .update(testQuestions)
-      .set({ userAnswer: answer })
+      .set(changes)
       .where(
         and(
           eq(testQuestions.id, questionId),
@@ -570,6 +627,7 @@ export async function retakeTest(testId: string, userId: string) {
       .update(testQuestions)
       .set({
         userAnswer: null,
+        isSkipped: false,
         score: null,
         feedback: null,
         feedbackTranslation: null,
@@ -606,6 +664,7 @@ export async function retryTestQuestion(testId: string, questionId: string, user
       .update(testQuestions)
       .set({
         userAnswer: null,
+        isSkipped: false,
         score: null,
         feedback: null,
         feedbackTranslation: null,
@@ -677,7 +736,7 @@ export async function completeTest(testId: string, userId: string) {
 
   // A test finishes only once every question has an answer and a mark. The gate lives
   // here as well as in the UI, so it holds for anything calling the API directly.
-  const unanswered = questions.filter((q) => !q.userAnswer?.trim())
+  const unanswered = questions.filter((q) => !q.userAnswer?.trim() && !q.isSkipped)
   if (unanswered.length > 0) {
     throw new TestError(
       `Answer every question first — ${unanswered.length} of ${questions.length} still have no answer.`,
@@ -689,7 +748,9 @@ export async function completeTest(testId: string, userId: string) {
   // An open-ended answer has no correct string to compare against, so its mark comes from
   // a review. Until the student asks for one, the question is unscored and the test is not
   // finished. Everything else is scored below, against its correct answer.
-  const unreviewed = questions.filter((q) => isReviewable(q.questionType) && q.feedback === null)
+  const unreviewed = questions.filter(
+    (q) => !q.isSkipped && isReviewable(q.questionType) && q.feedback === null,
+  )
   if (unreviewed.length > 0) {
     throw new TestError(
       `Review every answer first — ${unreviewed.length} of ${questions.length} have not been reviewed.`,
@@ -704,9 +765,11 @@ export async function completeTest(testId: string, userId: string) {
   for (const question of questions) {
     // A reviewed question already carries the examiner's mark; re-scoring it here would
     // replace that with the 0 `scoreQuestion` gives every open-ended answer.
-    const score = isReviewable(question.questionType)
-      ? question.score ?? 0
-      : scoreQuestion(question.questionType, question.correctAnswer, question.userAnswer)
+    const score = question.isSkipped
+      ? 0
+      : isReviewable(question.questionType)
+        ? question.score ?? 0
+        : scoreQuestion(question.questionType, question.correctAnswer, question.userAnswer)
     totalScore += score
     if (score === 1) correctCount++
 
@@ -771,7 +834,8 @@ export async function evaluateTestStream(
     .where(
       and(
         eq(testQuestions.sessionId, testId),
-        eq(testQuestions.questionType, "open_ended")
+        eq(testQuestions.questionType, "open_ended"),
+        eq(testQuestions.isSkipped, false),
       )
     )
 
@@ -963,4 +1027,64 @@ export async function updateTestQuestion(
   }
 
   return { question }
+}
+
+/**
+ * A playable URL for a listening question's script.
+ *
+ * The engine reads the passage from the database rather than taking text from the
+ * browser: synthesis costs CPU, so letting a client post arbitrary text would hand it a
+ * way to spend the engine's time at will. Only a listening question has audio — the
+ * other skills either show their passage or have none.
+ */
+export async function questionAudio(testId: string, questionId: string, userId: string) {
+  const [test] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  if (!test || test.userId !== userId) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  const [question] = await db
+    .select()
+    .from(testQuestions)
+    .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+    .limit(1)
+
+  if (!question) {
+    throw new TestError("Question not found", "QUESTION_NOT_FOUND", 404)
+  }
+
+  const skill = (question.subtest as string | null) ?? test.subtest
+  if (skill !== "listening") {
+    throw new TestError("This question has no audio", "QUESTION_NOT_LISTENING", 400)
+  }
+
+  if (!question.passage?.trim()) {
+    throw new TestError("This question has no script to play", "QUESTION_NO_PASSAGE", 404)
+  }
+
+  // Already recorded: hand back a fresh URL for the stored object.
+  if (question.audioKey) {
+    return { url: await playbackUrl(question.audioKey), cached: true }
+  }
+
+  if (!voiceInstalled()) {
+    throw new TestError(
+      "The Finnish voice is not installed on the server.",
+      "TTS_VOICE_MISSING",
+      503,
+    )
+  }
+
+  const audioKey = await storeFinnishAudio(question.passage)
+  await db
+    .update(testQuestions)
+    .set({ audioKey })
+    .where(eq(testQuestions.id, questionId))
+
+  return { url: await playbackUrl(audioKey), cached: false }
 }
