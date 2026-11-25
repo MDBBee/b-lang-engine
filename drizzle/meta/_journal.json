@@ -239,6 +239,13 @@
       "when": 1795583228575,
       "tag": "0033_cultured_ultimo",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795599479321,
+      "tag": "0034_nifty_talon",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,8 @@
  *
  * Sharing itself is toggled on the lectures and tests modules; this module only reads
  * the combined list and deletes an entry outright, which is the one thing those
- * owner-scoped routes deliberately refuse to do while a row is shared.
+ * owner-scoped routes deliberately refuse to do while a row is shared. It also exposes a
+ * small count for non-admin study statistics.
  */
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
@@ -78,6 +79,23 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
     })),
   ]
   return entries.sort((a, b) => (a.kind === b.kind ? b.createdAt.localeCompare(a.createdAt) : a.kind === "lecture" ? -1 : 1))
+}
+
+/** How much public content exists, for the study-statistics box. */
+export async function countSharedContent() {
+  const [lectureRow] = await db
+    .select({ c: count() })
+    .from(lectures)
+    .where(eq(lectures.isDefault, true))
+  const [testRow] = await db
+    .select({ c: count() })
+    .from(testSessions)
+    .where(eq(testSessions.isDefault, true))
+
+  return {
+    lectures: Number(lectureRow?.c ?? 0),
+    tests: Number(testRow?.c ?? 0),
+  }
 }
 
 /**

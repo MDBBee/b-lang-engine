@@ -7,6 +7,7 @@ import {
   listVocabularyQuerySchema,
   reviewVocabularySchema,
   createVocabularyCollectionSchema,
+  generateBreakdownSchema,
 } from "./validation.js"
 import {
   createVocabulary,
@@ -14,6 +15,7 @@ import {
   updateVocabulary,
   deleteVocabulary,
   reviewVocabulary,
+  saveVocabularyBreakdown,
   getUserVocabularyCollections,
   createVocabularyCollection,
   VocabularyError,
@@ -153,6 +155,27 @@ router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
         error: "Internal server error",
         code: "INTERNAL_ERROR",
       })
+    }
+  }
+})
+
+// POST /api/vocabulary/:id/breakdown - Generate a deep/shallow grammar breakdown
+router.post("/:id/breakdown", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id as string
+    const userId = req.user!.id
+    const { depth } = generateBreakdownSchema.parse(req.body)
+    const entry = await saveVocabularyBreakdown(id, userId, depth)
+    res.json({ vocabulary: entry })
+  } catch (error) {
+    if (error instanceof VocabularyError) {
+      res.status(error.status).json({ error: error.message, code: error.code })
+    } else if (error instanceof Error && error.name === "ZodError") {
+      const zodError = error as any
+      res.status(400).json({ error: zodError.issues?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else {
+      console.error("Generate vocabulary breakdown error:", error)
+      res.status(500).json({ error: "Could not generate a breakdown for this word.", code: "INTERNAL_ERROR" })
     }
   }
 })

@@ -3,6 +3,16 @@ import { db } from "../../core/database/index.js"
 import { vocabulary, vocabularyCollections } from "../../core/database/schema.js"
 import { Card, Scheduler } from "@open-spaced-repetition/sm-2"
 import type { ListVocabularyQuery } from "./validation.js"
+import { generateVocabularyBreakdown, isEmptyBreakdownError, type BreakdownDepth } from "./breakdown.js"
+import { generationModels } from "../settings/service.js"
+import { isRateLimitError } from "../../core/llm/models.js"
+import { logDevelopmentEvent } from "../../core/logging.js"
+
+/** A provider-side 5xx: the next model in the chain may still work. */
+function isTransientError(error: unknown): boolean {
+  const status = error && typeof error === "object" ? (error as { status?: number }).status : undefined
+  return !!status && status >= 500
+}
 
 export class VocabularyError extends Error {
   constructor(
@@ -108,6 +118,63 @@ export async function updateVocabulary(
     .where(eq(vocabulary.id, existing.id))
     .returning()
 
+  return updated
+}
+
+export async function saveVocabularyBreakdown(id: string, userId: string, depth: BreakdownDepth) {
+  const entry = await getVocabulary(id, userId)
+
+  const models = await generationModels(userId, "tutorial")
+  if (models.length === 0) {
+    throw new VocabularyError("No model in the catalogue can generate a breakdown.", "NO_MODEL_AVAILABLE", 409)
+  }
+
+  // Walk the fallback chain like tutorial generation does: a model that reasons away its
+  // whole budget, is rate limited, or 5xxes says nothing about the next one, so it is
+  // skipped. Anything else (a bad key, a refusal) is a real failure and stops here.
+  let result: Awaited<ReturnType<typeof generateVocabularyBreakdown>> | null = null
+  let lastError: unknown = null
+  for (const model of models) {
+    try {
+      result = await generateVocabularyBreakdown({
+        word: entry.word,
+        translation: entry.translation,
+        context: entry.context,
+        depth,
+        model,
+      })
+      break
+    } catch (error) {
+      lastError = error
+      if (isEmptyBreakdownError(error) || isRateLimitError(error) || isTransientError(error)) continue
+      throw error
+    }
+  }
+  if (!result) {
+    logDevelopmentEvent("vocabulary.breakdown_failed", {
+      wordId: entry.id,
+      depth,
+      models: models.length,
+      error: lastError instanceof Error ? lastError.message : String(lastError),
+    })
+    throw new VocabularyError(
+      "No model could write a breakdown for this word. Please try again.",
+      "BREAKDOWN_FAILED",
+      502,
+    )
+  }
+
+  // The learner adds words they do not know, so the column starts empty and the agent's
+  // gloss fills it — that gloss is what the flashcard reveals. A translation already
+  // there is the learner's own, so regenerating a breakdown never overwrites it.
+  const fillTranslation = !entry.translation.trim() && result.translation
+    ? { translation: result.translation }
+    : {}
+
+  const [updated] = await db.update(vocabulary)
+    .set({ breakdown: result.markdown, breakdownDepth: depth, ...fillTranslation })
+    .where(eq(vocabulary.id, entry.id))
+    .returning()
   return updated
 }
 

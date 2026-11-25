@@ -1,10 +1,19 @@
-/** Admin-only management of content shared with every user. */
+/** Public counts for all users; admin-only management of shared content below. */
 import { Router, type NextFunction, type Response } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import * as service from "./service.js"
 
 const router = Router()
+
+/** Counts are available to every signed-in user, unlike the management list below. */
+router.get("/counts", requireAuth, async (_req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    res.json(await service.countSharedContent())
+  } catch (err) {
+    next(err)
+  }
+})
 
 router.use(requireAuth, requireAdmin)
 

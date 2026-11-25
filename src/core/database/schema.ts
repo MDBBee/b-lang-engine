@@ -301,6 +301,8 @@ export const vocabulary = pgTable("vocabulary", {
   word: text().notNull(),
   context: text().notNull(),
   translation: text().notNull(),
+  breakdown: text(),
+  breakdownDepth: text("breakdown_depth"),
   repetitions: integer().default(0).notNull(),
   easeFactor: numeric().default("2.5").notNull(),
   interval: integer().default(0).notNull(),
