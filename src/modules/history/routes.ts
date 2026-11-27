@@ -9,10 +9,18 @@ const deleteHistoryParamsSchema = z.object({
   type: z.enum(["lecture-tests", "taxi-exams"]),
   id: z.string().uuid(),
 });
+const historyQuerySchema = z.object({
+  source: z.enum(["all", "mine", "public"]).default("mine"),
+});
 
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
+  const query = historyQuerySchema.safeParse(req.query);
+  if (!query.success) {
+    return res.status(400).json({ error: "Invalid history source.", code: "VALIDATION_ERROR" });
+  }
+
   try {
-    const history = await getUserHistory(req.user!.id);
+    const history = await getUserHistory(req.user!.id, query.data.source);
     res.json(history);
   } catch (error) {
     console.error("Get user history failed:", error);

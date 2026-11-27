@@ -1,8 +1,18 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { db } from "../../core/database/index.js";
 import { testSessions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
 
-export async function getUserHistory(userId: string) {
+export type HistorySource = "all" | "mine" | "public";
+
+export async function getUserHistory(userId: string, source: HistorySource = "mine") {
+  // "mine" is the default so callers that don't pass a filter keep their old,
+  // owner-only view (the Lectures dashboard counts a user's own attempts).
+  const lectureTestFilter = source === "all"
+    ? or(eq(testSessions.userId, userId), eq(testSessions.isDefault, true))
+    : source === "public"
+      ? eq(testSessions.isDefault, true)
+      : and(eq(testSessions.userId, userId), eq(testSessions.isDefault, false));
+
   const [lectureTests, taxiExamHistory] = await Promise.all([
     db
       .select({
@@ -12,13 +22,14 @@ export async function getUserHistory(userId: string) {
         level: testSessions.level,
         subtest: testSessions.subtest,
         status: testSessions.status,
+        isDefault: testSessions.isDefault,
         startedAt: testSessions.startedAt,
         completedAt: testSessions.completedAt,
         score: testSessions.score,
       })
       .from(testSessions)
       .leftJoin(lectures, eq(testSessions.lectureId, lectures.id))
-      .where(eq(testSessions.userId, userId))
+      .where(lectureTestFilter)
       .orderBy(desc(testSessions.startedAt)),
 
     db
