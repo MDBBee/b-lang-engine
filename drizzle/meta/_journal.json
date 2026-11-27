@@ -246,6 +246,20 @@
       "when": 1795599479321,
       "tag": "0034_nifty_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795775359740,
+      "tag": "0035_far_ma_gnuci",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795781480818,
+      "tag": "0036_military_leo",
+      "breakpoints": true
     }
   ]
 }

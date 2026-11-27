@@ -1,6 +1,6 @@
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../core/database/index.js";
-import { testSessions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
+import { testSessions, testQuestions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
 
 export type HistorySource = "all" | "mine" | "public";
 
@@ -50,7 +50,29 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
       .orderBy(desc(taxiExamAttempts.startedAt)),
   ]);
 
-  return { lectureTests, taxiExamHistory };
+  const sessionIds = lectureTests.map((test) => test.id);
+  const questionCounts: { sessionId: string; questionCount: number; answeredCount: number }[] = sessionIds.length === 0
+    ? []
+    : await db
+        .select({
+          sessionId: testQuestions.sessionId,
+          questionCount: sql<number>`count(*)::int`,
+          answeredCount: sql<number>`count(*) filter (where ${testQuestions.userAnswer} is not null and btrim(${testQuestions.userAnswer}) <> '' and ${testQuestions.isSkipped} = false)::int`,
+        })
+        .from(testQuestions)
+        .where(inArray(testQuestions.sessionId, sessionIds))
+        .groupBy(testQuestions.sessionId);
+
+  const countsBySession = new Map(questionCounts.map((row) => [row.sessionId, row]));
+
+  return {
+    lectureTests: lectureTests.map((test) => ({
+      ...test,
+      questionCount: countsBySession.get(test.id)?.questionCount ?? 0,
+      answeredCount: countsBySession.get(test.id)?.answeredCount ?? 0,
+    })),
+    taxiExamHistory,
+  };
 }
 
 export async function deleteUserHistoryItem(

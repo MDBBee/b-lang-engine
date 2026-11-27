@@ -9,7 +9,7 @@ import { eq, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { llmModels } from "../../core/database/schema.js"
 import { capableTasks, listModels, type LlmModel, type LlmTask } from "../../core/llm/catalogue.js"
-import { declareModel, verifyModel } from "../../core/llm/verify.js"
+import { declareModel, fetchOpenRouterModels, verifyModel } from "../../core/llm/verify.js"
 import type { CreateLlmModelInput, UpdateLlmModelInput } from "./validation.js"
 
 export class LlmModelError extends Error {
@@ -54,7 +54,20 @@ export async function createModel(input: CreateLlmModelInput): Promise<LlmModelV
   }
   assertKeyIsSet(input.apiKeyEnv)
 
-  const declared = await declareModel(input.value)
+  // Auto-detect the application from OpenRouter's catalogs so a TTS model is not
+  // rejected just because the form left the default "Text & Vision" selected.
+  const [textModels, ttsModels] = await Promise.all([
+    fetchOpenRouterModels("text-vision"),
+    fetchOpenRouterModels("audio-tts"),
+  ])
+  const inTts = ttsModels.some((model) => model.id === input.value)
+  const inText = textModels.some((model) => model.id === input.value)
+  const application = inTts
+    ? "audio-tts"
+    : inText
+      ? "text-vision"
+      : (input.application ?? "text-vision")
+  const declared = await declareModel(input.value, application as any)
   const [{ next }] = await db
     .select({ next: sql<number>`coalesce(max(${llmModels.sortOrder}), 0) + 1` })
     .from(llmModels)
@@ -62,6 +75,7 @@ export async function createModel(input: CreateLlmModelInput): Promise<LlmModelV
   await db.insert(llmModels).values({
     value: input.value,
     provider: input.provider,
+    application,
     apiKeyEnv: input.apiKeyEnv,
     label: declared.label,
     vendor: declared.vendor,
@@ -97,6 +111,15 @@ export async function deleteModel(id: string): Promise<void> {
     .returning({ id: llmModels.id })
 
   if (!deleted) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
+}
+
+/** Fetch the dedicated TTS catalog entry (voices, formats, speed range) for one model. */
+export async function getTtsDetails(id: string): Promise<unknown> {
+  const [row] = await db.select({ value: llmModels.value }).from(llmModels).where(eq(llmModels.id, id)).limit(1)
+  if (!row) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
+  const response = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${encodeURIComponent(row.value)}`)
+  if (!response.ok) throw new LlmModelError("Could not load TTS details from OpenRouter.", "TTS_DETAILS_FAILED", 502)
+  return response.json()
 }
 
 /** Declare + probe one model's capabilities and persist the verdicts. */

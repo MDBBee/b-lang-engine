@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { API_KEY_ENV_PATTERN, LLM_TASKS } from "../../core/llm/models.js"
+import { API_KEY_ENV_PATTERN, LLM_APPLICATIONS, LLM_TASKS } from "../../core/llm/models.js"
 
 const apiKeyEnvSchema = z
   .string()
@@ -15,6 +15,8 @@ export const createLlmModelSchema = z.object({
   value: z.string().trim().min(1).max(200),
   /** The API service that handles the call. Only OpenRouter is catalogued today. */
   provider: z.enum(["openrouter"]).default("openrouter"),
+  /** Which kind of workload this model serves. */
+  application: z.enum(LLM_APPLICATIONS).default("text-vision"),
   apiKeyEnv: apiKeyEnvSchema.default("OPENROUTER_API_KEY"),
 })
 

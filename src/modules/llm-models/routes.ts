@@ -59,6 +59,14 @@ router.post("/:id/verify", async (req: AuthRequest, res: Response, next: NextFun
   }
 })
 
+router.get("/:id/tts-details", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    res.json(await service.getTtsDetails(idSchema.parse(req.params.id)))
+  } catch (err) {
+    respond(err, res, next)
+  }
+})
+
 function respond(err: unknown, res: Response, next: NextFunction) {
   if (err instanceof z.ZodError) {
     res.status(400).json({ error: err.issues[0].message, code: "INVALID_INPUT" })

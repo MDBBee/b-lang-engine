@@ -18,10 +18,10 @@ import { asc, eq } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { LLMError } from "./client.js"
-import { API_KEY_ENV_PATTERN, LLM_TASKS, type LlmTask } from "./models.js"
+import { API_KEY_ENV_PATTERN, LLM_APPLICATIONS, LLM_TASKS, type LlmApplication, type LlmTask } from "./models.js"
 
 export type LlmModel = typeof llmModels.$inferSelect
-export type { LlmTask }
+export type { LlmApplication, LlmTask } from "./models.js"
 export type ProbeVerdict = "pass" | "fail" | "inconclusive"
 
 /**
@@ -53,8 +53,9 @@ const TASK_REQUIREMENTS: Record<LlmTask, (model: LlmModel) => boolean> = {
   vision: (model) => capable(model.declaredVision, model.probedVision),
 }
 
-/** Tasks the model is able to do, before the admin's opt-outs. */
+/** Tasks the model is able to do, before the admin's opt-outs. TTS models do no chat tasks. */
 export function capableTasks(model: LlmModel): LlmTask[] {
+  if (model.application !== "text-vision") return []
   return LLM_TASKS.filter((task) => TASK_REQUIREMENTS[task](model))
 }
 
@@ -98,6 +99,11 @@ export async function getModelsForTask(task: LlmTask): Promise<LlmModel[]> {
 /** Model ids for one task. A query, not a constant: callers must await it. */
 export async function getModelList(task: LlmTask): Promise<string[]> {
   return (await getModelsForTask(task)).map((model) => model.value)
+}
+
+/** All models of a given application, in catalogue order. */
+export async function getModelsForApplication(application: LlmApplication): Promise<LlmModel[]> {
+  return (await listModels()).filter((model) => model.application === application)
 }
 
 /**
