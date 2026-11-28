@@ -1,8 +1,8 @@
 import { Router } from "express"
 import type { Response } from "express"
-import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { updateSettingsSchema } from "./validation.js"
-import { getUserSettings, updateUserSettings, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
+import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/middleware.js"
+import { updateSettingsSchema, updatePlacementSchema } from "./validation.js"
+import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS } from "../../core/llm/models.js"
 import { getModelsForTask } from "../../core/llm/catalogue.js"
 
@@ -42,7 +42,7 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 // PATCH /api/settings - Update user settings
-router.patch("/", requireAuth, async (req: AuthRequest, res: Response) => {
+router.patch("/", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.id
     const input = updateSettingsSchema.parse(req.body)
@@ -68,6 +68,34 @@ router.patch("/", requireAuth, async (req: AuthRequest, res: Response) => {
         error: "Internal server error",
         code: "INTERNAL_ERROR",
       })
+    }
+  }
+})
+
+// GET /api/settings/placement - both tiers (read for all, write admin only)
+router.get("/placement", requireAuth, async (_req: AuthRequest, res: Response) => {
+  try {
+    res.json(await getModelPlacement())
+  } catch (error) {
+    console.error("Get placement error:", error)
+    res.status(500).json({ error: "Internal server error", code: "INTERNAL_ERROR" })
+  }
+})
+
+// PATCH /api/settings/placement - admin only
+router.patch("/placement", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const input = updatePlacementSchema.parse(req.body)
+    res.json(await updateModelPlacement(input))
+  } catch (error) {
+    if (error instanceof SettingsError) {
+      res.status(error.status).json({ error: error.message, code: error.code })
+    } else if (error instanceof Error && error.name === "ZodError") {
+      const zodError = error as any
+      res.status(400).json({ error: zodError.issues?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else {
+      console.error("Update placement error:", error)
+      res.status(500).json({ error: "Internal server error", code: "INTERNAL_ERROR" })
     }
   }
 })
