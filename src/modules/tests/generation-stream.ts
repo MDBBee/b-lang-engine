@@ -10,12 +10,12 @@ import type { Response } from "express"
 import * as runs from "./generation-runs.js"
 import { TestError, generateTest } from "./service.js"
 import type { TestSkill } from "./validation.js"
-import type { YKILevel } from "../../core/llm/prompts.js"
+import type { TestDifficulty } from "../../core/llm/prompts.js"
 
 export type GenerateTestStreamInput = {
   lectureId: string
   subtest: TestSkill
-  level: YKILevel
+  difficulty: TestDifficulty
   questionCount: number
   nameSuffix?: string
 }
@@ -33,7 +33,7 @@ export async function streamTestGeneration(
       userId,
       input.lectureId,
       input.subtest,
-      input.level,
+      input.difficulty,
       input.questionCount,
       input.nameSuffix,
       {

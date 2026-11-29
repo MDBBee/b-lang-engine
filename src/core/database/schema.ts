@@ -205,7 +205,7 @@ export const testSessions = pgTable("test_sessions", {
    * than accepted whole, so the prefix cannot drift from the lecture it belongs to.
    */
   name: text().notNull(),
-  level: text().notNull(),
+  difficulty: text().notNull().default("normal"),
   subtest: text().notNull(),
   status: text().notNull().default("pending"),
   /**

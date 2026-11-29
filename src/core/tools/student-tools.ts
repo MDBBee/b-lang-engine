@@ -257,7 +257,7 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     inputSchema: {
       lectureId: uuid,
       subtest: z.enum(["reading", "writing", "listening", "speaking", "spelling"]),
-      level: z.enum(["A1", "A2", "B1", "B2", "C1", "C2"]).optional(),
+      level: z.enum(["normal", "hard"]).optional(),
       questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
     },
     request: (args) => ({ method: "POST", path: "/api/tests", body: args }),

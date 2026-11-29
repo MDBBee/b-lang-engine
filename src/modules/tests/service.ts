@@ -20,7 +20,7 @@ import {
   buildEvaluationPrompt,
   buildReviewSystemPrompt,
 } from "../../core/llm/prompts.js"
-import type { Subtest, YKILevel } from "../../core/llm/prompts.js"
+import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
 import { SUBTESTS } from "./validation.js"
 import type { TestSkill } from "./validation.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
@@ -136,7 +136,7 @@ export async function generateTest(
   userId: string,
   lectureId: string,
   subtest: TestSkill,
-  level: YKILevel,
+  difficulty: TestDifficulty,
   questionCount: number,
   nameSuffix?: string,
   hooks?: GenerateTestHooks,
@@ -175,7 +175,7 @@ export async function generateTest(
   // "all" is one call across the five skills, not five calls: a test the student waits
   // for in a dialog cannot afford five round trips.
   const promptBuilder = subtest === "all" ? buildMixedPrompt : getPromptBuilder(subtest)
-  const prompt = promptBuilder(content, level, questionCount)
+  const prompt = promptBuilder(content, difficulty, questionCount)
 
   // The user's generation model from settings, resolved against the catalogue by
   // getUserSettings. It was hardcoded to `openrouter/free`, which survived that model
@@ -290,7 +290,7 @@ export async function generateTest(
       lectureId,
       name,
       subtest,
-      level,
+      difficulty,
       status: "in_progress",
     })
     .returning()
@@ -419,7 +419,7 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
               role: "user",
               content: buildEvaluationPrompt(
                 skill,
-                test.level as YKILevel,
+                test.difficulty as TestDifficulty,
                 question.question,
                 answer,
               ),
@@ -811,7 +811,7 @@ export async function startSharedTest(templateId: string, userId: string) {
         userId,
         lectureId: template.lectureId,
         name: template.name,
-        level: template.level,
+        difficulty: template.difficulty,
         subtest: template.subtest,
         status: "pending",
         templateId,
@@ -1015,7 +1015,7 @@ export async function evaluateTestStream(
           // On an "all" test the session says "all", which would make the examiner
           // prompt read "Evaluate this all answer"; the question knows its own skill.
           (question.subtest as Subtest | null) ?? (test.subtest as Subtest),
-          test.level as YKILevel,
+          test.difficulty as TestDifficulty,
           question.question,
           question.userAnswer || "",
           res
@@ -1062,7 +1062,7 @@ async function streamEvaluation(
   client: ReturnType<typeof createLLMClient>,
   model: string,
   subtest: Subtest,
-  level: YKILevel,
+  difficulty: TestDifficulty,
   question: string,
   userAnswer: string,
   res: Response
@@ -1076,7 +1076,7 @@ async function streamEvaluation(
       },
       {
         role: "user",
-        content: buildEvaluationPrompt(subtest, level, question, userAnswer),
+        content: buildEvaluationPrompt(subtest, difficulty, question, userAnswer),
       },
     ],
     stream: true,

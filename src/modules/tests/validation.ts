@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const YKI_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const
+export const TEST_DIFFICULTIES = ["normal", "hard"] as const
 export const SUBTESTS = ["reading", "writing", "listening", "speaking", "spelling"] as const
 export type Subtest = typeof SUBTESTS[number]
 export const QUESTION_COUNTS = [5, 10, 15] as const
@@ -17,9 +17,9 @@ export const createTestSchema = z.object({
   subtest: z.literal(TEST_SKILLS).refine((val) => TEST_SKILLS.includes(val as any), {
     message: "Invalid subtest. Must be one of: reading, writing, listening, speaking, spelling, all",
   }),
-  level: z.literal(YKI_LEVELS).refine((val) => YKI_LEVELS.includes(val as any), {
-    message: "Invalid YKI level. Must be one of: A1, A2, B1, B2, C1, C2",
-  }).default("A1"),
+  difficulty: z.literal(TEST_DIFFICULTIES).refine((val) => TEST_DIFFICULTIES.includes(val as any), {
+    message: "Invalid difficulty. Must be one of: normal, hard",
+  }).default("normal"),
   questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
   /**
    * The student's own words, appended to the lecture's name.

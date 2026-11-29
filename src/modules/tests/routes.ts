@@ -74,7 +74,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
       userId,
       input.lectureId,
       input.subtest,
-      input.level,
+      input.difficulty,
       input.questionCount,
       input.nameSuffix,
     )

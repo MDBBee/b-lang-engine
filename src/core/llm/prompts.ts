@@ -1,15 +1,11 @@
-import { YKI_LEVELS, SUBTESTS } from "../../modules/tests/validation.js"
+import { TEST_DIFFICULTIES, SUBTESTS } from "../../modules/tests/validation.js"
 
 export type Subtest = typeof SUBTESTS[number]
-export type YKILevel = typeof YKI_LEVELS[number]
+export type TestDifficulty = typeof TEST_DIFFICULTIES[number]
 
-const LEVEL_GUIDANCE: Record<YKILevel, string> = {
-  A1: "Beginner level. Use very simple words, basic greetings, numbers, colors, family terms. Short sentences only.",
-  A2: "Elementary level. Simple past tense, basic grammar, everyday situations, short dialogues.",
-  B1: "Intermediate level. Complex grammar, longer texts, opinions, describing experiences.",
-  B2: "Upper intermediate. Abstract topics, formal language, nuanced expression, professional contexts.",
-  C1: "Advanced level. Near-native fluency, literary/academic Finnish, idiomatic expressions.",
-  C2: "Mastery level. Native-level proficiency, complex literary texts, subtle distinctions.",
+const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
+  normal: "Normal (A1-B1). Simple vocabulary and grammar, short texts, everyday situations.",
+  hard: "Hard (B2-C2). Abstract topics, formal and nuanced language, longer texts.",
 }
 
 /**
@@ -65,9 +61,9 @@ export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
   ].join("\n"),
 }
 
-export function buildReadingPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildReadingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} multiple-choice and true/false reading comprehension questions based on this Finnish learning content.
 
 CONTENT:
@@ -100,9 +96,9 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildWritingPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildWritingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} open-ended writing prompts based on this Finnish learning content.
 
 CONTENT:
@@ -125,9 +121,9 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildListeningPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildListeningPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} listening comprehension questions (text-based scenarios) based on this Finnish learning content.
 
 CONTENT:
@@ -155,9 +151,9 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildSpeakingPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildSpeakingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} speaking practice prompts based on this Finnish learning content.
 
 CONTENT:
@@ -186,9 +182,9 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildSpellingPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildSpellingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} fill-in-the-blank spelling questions based on this Finnish learning content.
 
 CONTENT:
@@ -247,7 +243,7 @@ const MIXED_SKILL_SPECS: Record<Subtest, string> = {
  * Every question carries its own `subtest`, because the session's subtest is "all" and
  * nothing downstream could otherwise tell which skill a question belongs to.
  */
-export function buildMixedPrompt(content: string, level: YKILevel, questionCount: number): string {
+export function buildMixedPrompt(content: string, level: TestDifficulty, questionCount: number): string {
   const counts = allocateSkillCounts(questionCount)
   const breakdown = SUBTESTS
     .filter((subtest) => counts[subtest] > 0)
@@ -255,7 +251,7 @@ export function buildMixedPrompt(content: string, level: YKILevel, questionCount
     .join("\n")
 
   return `You are a Finnish language test generator for YKI exams.
-Level: ${level} - ${LEVEL_GUIDANCE[level]}
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate exactly ${questionCount} questions covering all five YKI skills, based on this Finnish learning content.
 
 CONTENT:
@@ -334,7 +330,7 @@ export function buildReviewSystemPrompt(subtest: Subtest): string {
 
 export function buildEvaluationPrompt(
   subtest: Subtest,
-  level: YKILevel,
+  level: TestDifficulty,
   question: string,
   userAnswer: string
 ): string {

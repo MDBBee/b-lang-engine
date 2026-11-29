@@ -19,7 +19,7 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
         id: testSessions.id,
         lectureId: testSessions.lectureId,
         lectureName: lectures.name,
-        level: testSessions.level,
+        difficulty: testSessions.difficulty,
         subtest: testSessions.subtest,
         status: testSessions.status,
         isDefault: testSessions.isDefault,
