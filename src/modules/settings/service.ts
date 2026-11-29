@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings, user } from "../../core/database/schema.js"
-import { getModelList, isModelEnabledFor } from "../../core/llm/catalogue.js"
+import { getModelList, isModelEnabledFor, getModelsForApplication } from "../../core/llm/catalogue.js"
 import type { LlmTask } from "../../core/llm/models.js"
 import type { UpdateSettingsInput } from "./validation.js"
 
@@ -27,9 +27,21 @@ async function catalogueDefault(task: LlmTask): Promise<string> {
   return first ?? ""
 }
 
+async function catalogueDefaultTts(): Promise<string> {
+  const [first] = await getModelsForApplication("audio-tts")
+  return first?.value ?? ""
+}
+
 async function usable(provider: string, model: string, task: LlmTask): Promise<boolean> {
   if (!model) return false
   return provider === "ollama" || (await isModelEnabledFor(model, task))
+}
+
+async function usableTts(provider: string, model: string): Promise<boolean> {
+  if (!model) return false
+  if (provider === "ollama") return true
+  const list = await getModelsForApplication("audio-tts")
+  return list.some((m) => m.value === model)
 }
 
 async function userRole(userId: string): Promise<string> {
@@ -56,10 +68,13 @@ export async function getUserSettings(userId: string) {
       defaultModel: await catalogueDefault(CHAT_TASK),
       generateProvider: "openrouter",
       generateModel: await catalogueDefault(GENERATE_TASK),
+      ttsProvider: "openrouter",
+      ttsModel: await catalogueDefaultTts(),
     }
   }
 
   const savedGenerateModel = settings.generateModel ?? ""
+  const savedTtsModel = settings.ttsModel ?? ""
 
   return {
     ...settings,
@@ -69,6 +84,9 @@ export async function getUserSettings(userId: string) {
     generateModel: (await usable(settings.generateProvider, savedGenerateModel, GENERATE_TASK))
       ? savedGenerateModel
       : await catalogueDefault(GENERATE_TASK),
+    ttsModel: (await usableTts(settings.ttsProvider ?? "openrouter", savedTtsModel))
+      ? savedTtsModel
+      : await catalogueDefaultTts(),
   }
 }
 
@@ -83,9 +101,12 @@ export async function getModelPlacement() {
         defaultModel: await catalogueDefault(CHAT_TASK),
         generateProvider: "openrouter",
         generateModel: await catalogueDefault(GENERATE_TASK),
+        ttsProvider: "openrouter",
+        ttsModel: await catalogueDefaultTts(),
       }
     }
     const savedGenerateModel = row.generateModel ?? ""
+    const savedTtsModel = row.ttsModel ?? ""
     return {
       defaultProvider: row.defaultProvider,
       defaultModel: (await usable(row.defaultProvider, row.defaultModel, CHAT_TASK))
@@ -95,6 +116,10 @@ export async function getModelPlacement() {
       generateModel: (await usable(row.generateProvider, savedGenerateModel, GENERATE_TASK))
         ? savedGenerateModel
         : await catalogueDefault(GENERATE_TASK),
+      ttsProvider: row.ttsProvider ?? "openrouter",
+      ttsModel: (await usableTts(row.ttsProvider ?? "openrouter", savedTtsModel))
+        ? savedTtsModel
+        : await catalogueDefaultTts(),
     }
   }
 
@@ -112,9 +137,16 @@ export async function updateModelPlacement(input: {
     if (data.generateProvider === "openrouter" && data.generateModel && !(await isModelEnabledFor(data.generateModel, GENERATE_TASK))) {
       throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
     }
+    if (data.ttsProvider === "openrouter" && data.ttsModel && !(await usableTts("openrouter", data.ttsModel))) {
+      throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
+    }
     const generatePair = {
       ...(data.generateProvider ? { generateProvider: data.generateProvider } : {}),
       ...(data.generateModel ? { generateModel: data.generateModel } : {}),
+    }
+    const ttsPair = {
+      ...(data.ttsProvider ? { ttsProvider: data.ttsProvider } : {}),
+      ...(data.ttsModel ? { ttsModel: data.ttsModel } : {}),
     }
     await db
       .insert(appSettings)
@@ -123,6 +155,7 @@ export async function updateModelPlacement(input: {
         defaultProvider: data.defaultProvider,
         defaultModel: data.defaultModel,
         ...generatePair,
+        ...ttsPair,
       })
       .onConflictDoUpdate({
         target: appSettings.userId,
@@ -130,6 +163,7 @@ export async function updateModelPlacement(input: {
           defaultProvider: data.defaultProvider,
           defaultModel: data.defaultModel,
           ...generatePair,
+          ...ttsPair,
           updatedAt: new Date(),
         },
       })
@@ -147,9 +181,16 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
   if (input.generateProvider === "openrouter" && input.generateModel && !(await isModelEnabledFor(input.generateModel, GENERATE_TASK))) {
     throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
   }
+  if (input.ttsProvider === "openrouter" && input.ttsModel && !(await usableTts("openrouter", input.ttsModel))) {
+    throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
+  }
   const generatePair = {
     ...(input.generateProvider ? { generateProvider: input.generateProvider } : {}),
     ...(input.generateModel ? { generateModel: input.generateModel } : {}),
+  }
+  const ttsPair = {
+    ...(input.ttsProvider ? { ttsProvider: input.ttsProvider } : {}),
+    ...(input.ttsModel ? { ttsModel: input.ttsModel } : {}),
   }
   const [row] = await db
     .insert(appSettings)
@@ -158,6 +199,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
       defaultProvider: input.defaultProvider,
       defaultModel: input.defaultModel,
       ...generatePair,
+      ...ttsPair,
     })
     .onConflictDoUpdate({
       target: appSettings.userId,
@@ -165,6 +207,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
         defaultProvider: input.defaultProvider,
         defaultModel: input.defaultModel,
         ...generatePair,
+        ...ttsPair,
         updatedAt: new Date(),
       },
     })

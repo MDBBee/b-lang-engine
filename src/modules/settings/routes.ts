@@ -4,7 +4,7 @@ import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/mid
 import { updateSettingsSchema, updatePlacementSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS } from "../../core/llm/models.js"
-import { getModelsForTask } from "../../core/llm/catalogue.js"
+import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
 
 const router = Router()
 
@@ -23,6 +23,8 @@ router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Respo
     models: (await getModelsForTask(CHAT_TASK)).map(toOption),
     // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
     generateModels: (await getModelsForTask(GENERATE_TASK)).map(toOption),
+    // TTS models (audio-tts application) for the TTS model setting.
+    ttsModels: (await getModelsForApplication("audio-tts")).map(toOption),
   })
 })
 

@@ -339,6 +339,8 @@ export const appSettings = pgTable("app_settings", {
   // predate the split: null means "resolve from the catalogue" like a missing row does.
   generateProvider: text().notNull().default("openrouter"),
   generateModel: text(),
+  ttsProvider: text().notNull().default("openrouter"),
+  ttsModel: text(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 

@@ -5,12 +5,16 @@ const profileSchema = z.object({
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: z.enum(["openrouter", "ollama"]).optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
+  ttsProvider: z.enum(["openrouter", "ollama"]).optional(),
+  ttsModel: z.string().trim().min(1).max(200).optional(),
 })
 
 const pairs = {
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: z.enum(["openrouter", "ollama"]).optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
+  ttsProvider: z.enum(["openrouter", "ollama"]).optional(),
+  ttsModel: z.string().trim().min(1).max(200).optional(),
 }
 
 export const updateSettingsSchema = z.discriminatedUnion("defaultProvider", [
