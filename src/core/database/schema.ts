@@ -103,6 +103,20 @@ export const lectures = pgTable("lectures", {
    * which is what every existing lecture was written at.
    */
   difficulty: text().notNull().default("normal"),
+  /**
+   * Why the last tutorial generation failed, or null.
+   *
+   * The lecture row is committed by its own earlier request, so a failed generation used
+   * to leave an entry that simply looked empty with nothing to say why. Kept here rather
+   * than read back from the `jobs` row, which is not a durable answer: retention sweeps
+   * finished rows after a few days, an admin can delete them, and nothing on the row
+   * names the lecture anyway.
+   *
+   * Cleared when a run starts, so a success or a cancel leaves it null. A generation
+   * killed by a restart also leaves it null — that outcome is recorded on the job, which
+   * is the right place for "the process died".
+   */
+  generationError: text(),
   isDefault: boolean("is_default").notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
@@ -622,7 +636,7 @@ export const chatbotMessagesRelations = relations(chatbotMessages, ({ one }) => 
 export const jobs = pgTable("jobs", {
   id: uuid().defaultRandom().primaryKey(),
   userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
-  /** "taxi-generate" | "test-generate" | "lecture-extract" | "tts-synthesize" */
+  /** "taxi-generate" | "test-generate" | "lecture-extract" | "tts-synthesize" | "tutorial-generate" */
   type: text().notNull(),
   /** queued | running | done | failed */
   status: text().notNull().default("queued"),
@@ -639,4 +653,54 @@ export const jobs = pgTable("jobs", {
   finishedAt: timestamp({ withTimezone: true }),
 }, (t) => [
   index("jobs_user_id_created_at_idx").on(t.userId, t.createdAt),
+])
+
+/**
+ * One person handing one piece of their own content to one other person.
+ *
+ * Distinct from `isDefault`, which is an admin publishing to everybody. This is a private
+ * offer that the recipient must accept before anything reaches them, and the sharer is
+ * told what they decided — so both notification lists are read off these rows and there is
+ * no separate notifications table to drift out of step with them.
+ *
+ * **Three nullable content columns, not one polymorphic id.** Each carries a cascading FK,
+ * so deleting the lecture, test or set takes its shares with it; a single `contentId`
+ * column could not be constrained and would dangle. Which one is set *is* the kind, read
+ * back by `shareKind` — a `kind` column beside them would be the same fact twice.
+ *
+ * The unique index per (toUserId, column) stops the same thing being offered twice to the
+ * same person. Postgres counts NULLs as distinct, so a lecture share places no constraint
+ * on the test columns.
+ */
+export const contentShares = pgTable("content_shares", {
+  id: uuid().defaultRandom().primaryKey(),
+  lectureId: uuid().references(() => lectures.id, { onDelete: "cascade" }),
+  testSessionId: uuid().references(() => testSessions.id, { onDelete: "cascade" }),
+  taxiSetId: uuid().references(() => taxiExamSets.id, { onDelete: "cascade" }),
+  fromUserId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  toUserId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  /** The sharer's own words, shown in the recipient's notification. */
+  note: text(),
+  /** pending | accepted | declined */
+  status: text().notNull().default("pending"),
+  /**
+   * The recipient's own copy, once they accept a test or a taxi set.
+   *
+   * Null for a lecture, where accepting grants access to the original instead of copying
+   * it — a lecture owns uploaded files in S3 and duplicating those is not sharing. Also
+   * null while the share is pending. No FK: a recipient deleting their copy is not a
+   * reason to lose the record that they were given it.
+   */
+  copyId: uuid(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  /** When the recipient accepted or declined. Null while pending. */
+  respondedAt: timestamp({ withTimezone: true }),
+  /** When the sharer read the answer. Null means their notification is still unread. */
+  sharerSeenAt: timestamp({ withTimezone: true }),
+}, (t) => [
+  uniqueIndex("content_shares_to_lecture_uq").on(t.toUserId, t.lectureId),
+  uniqueIndex("content_shares_to_test_uq").on(t.toUserId, t.testSessionId),
+  uniqueIndex("content_shares_to_taxi_set_uq").on(t.toUserId, t.taxiSetId),
+  index("content_shares_to_user_status_idx").on(t.toUserId, t.status),
+  index("content_shares_from_user_created_idx").on(t.fromUserId, t.createdAt),
 ])

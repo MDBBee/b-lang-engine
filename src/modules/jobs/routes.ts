@@ -16,11 +16,16 @@ const router = Router()
 /**
  * The tray and the history are two different surfaces with two different audiences.
  *
- * Every signed-in user has a tray: it reports the work their own actions started, so
- * `GET /` and the stream stay on `requireAuth` and show that user's jobs alone. Browsing
- * and pruning the history is an administrative job and is admin-only — `requireAdmin`
- * always after `requireAuth`, since it reads the role off the authenticated user — and it
- * covers **every** user's jobs, which is the point of an admin having it.
+ * Reading and writing are split, not the surface.
+ *
+ * **Reading** is open to every signed-in user and scoped to them: `GET /`, the stream and
+ * `/history` all return that user's own jobs, and only an admin's `/history` widens to
+ * everyone's. **Writing** — deleting rows, setting the retention window — is
+ * administrative and admin-only, with `requireAdmin` always after `requireAuth`, since it
+ * reads the role off the authenticated user.
+ *
+ * Cancel sits with reading because stopping your own job is not an admin act; it is
+ * owner-scoped and answers 404 on a miss, so it never confirms another user's job exists.
  */
 
 // GET /api/jobs - this user's 30 most recent. What the tray reads on load, so it survives
@@ -33,21 +38,32 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextF
   }
 })
 
-// GET /api/jobs/history - every user's jobs over a longer window, for the admin dialog in
-// Settings. Carries the owner's email so a row can be read back to a person.
-router.get(
-  "/history",
-  requireAuth,
-  requireAdmin,
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      const { limit } = jobHistoryQuerySchema.parse(req.query)
-      res.json({ jobs: await listAllJobs(limit) })
-    } catch (error) {
-      next(error)
-    }
-  },
-)
+/**
+ * GET /api/jobs/history - a longer window than the tray, **scoped by role**.
+ *
+ * Open to every signed-in user because the tray alone is not a record: the only job an
+ * ordinary user can currently cause is audio warming, which is deliberately silent and
+ * clears itself the moment it finishes — so without this they have nowhere to see their
+ * own work at all. An admin gets every user's jobs and the owner's email; everybody else
+ * gets their own, in the tray's shape, with no owner fields and so no other address.
+ *
+ * Writing is a different question and stays admin-only: see the delete and retention
+ * routes below.
+ */
+router.get("/history", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { limit } = jobHistoryQuerySchema.parse(req.query)
+    const admin = req.user!.role === "admin"
+    res.json({
+      jobs: admin ? await listAllJobs(limit) : await listJobs(req.user!.id, limit),
+      // Said plainly rather than inferred from the rows, so the client never has to guess
+      // whether an empty list means "nothing ran" or "not allowed to see the rest".
+      scope: admin ? "all" : "own",
+    })
+  } catch (error) {
+    next(error)
+  }
+})
 
 // DELETE /api/jobs - remove finished jobs, whosever they are. Live jobs are reported back
 // as skipped rather than deleted; see the service for why.

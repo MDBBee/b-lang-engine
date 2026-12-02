@@ -31,6 +31,7 @@ export const JOB_LANES = {
   "taxi-generate": "generate",
   "test-generate": "generate",
   "lecture-extract": "ocr",
+  "tutorial-generate": "generate",
   "tts-synthesize": "voice",
 } as const
 
@@ -250,7 +251,7 @@ export type JobOrigin = "app" | "user"
  * one enqueue site, so the type already carries the answer. A column is what this needs the
  * day one type is started both ways.
  */
-const AUTOMATIC_TYPES = new Set<string>(["tts-synthesize"])
+const AUTOMATIC_TYPES = new Set<string>(["tts-synthesize", "lecture-extract"])
 
 export function jobOrigin(type: string): JobOrigin {
   return AUTOMATIC_TYPES.has(type) ? "app" : "user"

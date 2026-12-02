@@ -10,7 +10,7 @@ const deleteHistoryParamsSchema = z.object({
   id: z.string().uuid(),
 });
 const historyQuerySchema = z.object({
-  source: z.enum(["all", "mine", "public"]).default("mine"),
+  source: z.enum(["all", "mine", "public", "private"]).default("mine"),
 });
 
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {

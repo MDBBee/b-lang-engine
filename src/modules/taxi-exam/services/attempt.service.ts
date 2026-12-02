@@ -1,18 +1,30 @@
 import { randomInt } from "node:crypto";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, or, count, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { lockBank, stemKey } from "./question-uniqueness.service.js";
 import { questionTail, recordTails, tailKey, takenTails } from "./question-tail.service.js";
-import { taxiExamAttempts, taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js";
+import { taxiExamAttempts, taxiExamQuestionBank, taxiExamSets, contentShares } from "../../../core/database/schema.js";
+import { taxiSetSharedWith } from "../../shares/access.js";
 import type { TaxiExamAnswer, TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js";
 import { TAXI_EXAM_SECTIONS } from "../questions.js";
 import { resolveSectionCounts } from "./allocation.service.js";
 import { TaxiExamError } from "../errors.js";
 import type { ExistingTaxiExamQuestion } from "./duplicate-detector.service.js";
 
+/**
+ * One set this user may use: their own, or one shared with them and not yet revoked.
+ *
+ * The single chokepoint for a set — every read and every attempt goes through it, so
+ * widening it here is what makes a shared exam answerable, and what makes a revoked one
+ * stop answering. Attempts are already per-user rows keyed on (setId, userId), so the set
+ * itself is never duplicated: the recipient writes their own attempt against the original.
+ */
 async function getSetRow(setId: string, userId: string) {
   const [set] = await db.select().from(taxiExamSets)
-    .where(and(eq(taxiExamSets.id, setId), eq(taxiExamSets.userId, userId)))
+    .where(and(
+      eq(taxiExamSets.id, setId),
+      or(eq(taxiExamSets.userId, userId), taxiSetSharedWith(userId, taxiExamSets.id)),
+    ))
     .limit(1);
   if (!set) throw new TaxiExamError("Taxi exam set not found.", 404, "SET_NOT_FOUND");
   return set;
@@ -75,8 +87,9 @@ export class AttemptService {
       semanticDuplicateCheck: taxiExamSets.semanticDuplicateCheck,
       createdAt: taxiExamSets.createdAt,
       acceptedAt: taxiExamSets.acceptedAt,
+      ownerId: taxiExamSets.userId,
     }).from(taxiExamSets)
-      .where(eq(taxiExamSets.userId, userId))
+      .where(or(eq(taxiExamSets.userId, userId), taxiSetSharedWith(userId, taxiExamSets.id)))
       .orderBy(desc(taxiExamSets.createdAt));
     const acceptedRows = sets.length
       ? await db.select({ setId: taxiExamQuestionBank.sourceSetId, questionId: taxiExamQuestionBank.sourceQuestionId })
@@ -109,13 +122,31 @@ export class AttemptService {
       .where(eq(taxiExamAttempts.userId, userId))
       .orderBy(desc(taxiExamAttempts.startedAt));
     
+    // Which of these sets this user has an accepted share out on. One query rather than a
+    // correlated subquery per row, since the ids are already in hand.
+    const sharedOut = sets.length
+      ? await db.select({ taxiSetId: contentShares.taxiSetId })
+        .from(contentShares)
+        .where(and(
+          eq(contentShares.fromUserId, userId),
+          eq(contentShares.status, "accepted"),
+          inArray(contentShares.taxiSetId, sets.map((set) => set.id)),
+        ))
+      : [];
+    const sharedSetIds = new Set(sharedOut.map((row) => row.taxiSetId).filter(Boolean) as string[]);
+
     const latestBySet = new Map<string, (typeof attempts)[number]>();
     for (const attempt of attempts) {
       if (!latestBySet.has(attempt.setId)) latestBySet.set(attempt.setId, attempt);
     }
     
-    return sets.map((set) => ({
+    // Answered here rather than handing the browser an owner id to compare against
+    // itself: the library has no session of its own. The two names match the lecture and
+    // test lists, so one badge component reads all three.
+    return sets.map(({ ownerId, ...set }) => ({
       ...set,
+      sharedWithMe: ownerId !== userId,
+      sharedByMe: sharedSetIds.has(set.id),
       acceptedQuestionCount: acceptedBySet.get(set.id)?.size ?? 0,
       latestAttempt: latestBySet.get(set.id) ?? null,
     }));
@@ -132,7 +163,24 @@ export class AttemptService {
       .from(taxiExamQuestionBank)
       .where(eq(taxiExamQuestionBank.sourceSetId, setId));
     const acceptedQuestionIds = acceptedRows.map((row) => row.questionId);
-    return { ...set, latestAttempt: attempt, acceptedQuestionIds, acceptedQuestionCount: acceptedQuestionIds.length };
+    // Said on the set screen as well as the library card: a shared exam can be taken away
+    // between one visit and the next, so the page itself has to admit whose it is.
+    const [sharedOut] = await db.select({ id: contentShares.id })
+      .from(contentShares)
+      .where(and(
+        eq(contentShares.taxiSetId, setId),
+        eq(contentShares.fromUserId, userId),
+        eq(contentShares.status, "accepted"),
+      ))
+      .limit(1);
+    return {
+      ...set,
+      sharedWithMe: set.userId !== userId,
+      sharedByMe: Boolean(sharedOut),
+      latestAttempt: attempt,
+      acceptedQuestionIds,
+      acceptedQuestionCount: acceptedQuestionIds.length,
+    };
   }
 
   /**

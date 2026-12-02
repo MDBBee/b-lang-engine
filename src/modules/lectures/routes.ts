@@ -8,6 +8,7 @@ import {
 } from "./validation.js"
 import * as service from "./service.js"
 import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
+import { enqueueJob } from "../../core/jobs/queue.js"
 import {
   CUSTOM_SCENARIO,
   DEFAULT_DIFFICULTY,
@@ -175,11 +176,27 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
     const fileUrl = await getFileUrl(fileRecord.storageKey, 3600 * 24 * 7)
     const completedFile = await service.completeFileRecord(fileId, fileUrl)
 
-    setImmediate(() => {
-      service.extractFileContent(lectureId, fileId, fileRecord.storageKey, fileRecord.title).catch((err) => {
-        console.error(`Async extraction failed for file ${fileId}:`, err)
-      })
-    })
+    // Queued rather than fired and forgotten. This used to be a `setImmediate` whose only
+    // failure handling was a `console.error`, so a file that failed to extract left no
+    // row, nothing in the tray and nothing in the history — the upload simply looked done.
+    // The `ocr` lane also bounds this: extracting a picture-per-page PDF is the heaviest
+    // work in the app, and several uploads at once used to run unbounded.
+    await enqueueJob(
+      {
+        userId: req.user!.id,
+        type: "lecture-extract",
+        label: `Reading: ${fileRecord.title}`,
+        total: 0,
+      },
+      async ({ signal }) =>
+        service.extractFileContent(
+          lectureId,
+          fileId,
+          fileRecord.storageKey,
+          fileRecord.title,
+          signal,
+        ),
+    )
 
     res.json(completedFile)
   } catch (err) {

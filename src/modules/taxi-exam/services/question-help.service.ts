@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { zodResponseFormat } from "openai/helpers/zod";
-import { and, eq } from "drizzle-orm";
+import { and, or, eq } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionHelp, taxiExamSets } from "../../../core/database/schema.js";
+import { taxiSetSharedWith } from "../../shares/access.js";
 import { LLMClientFactory } from "../../../core/llm/factory.js";
 import { apiKeyFor, isModelEnabledFor } from "../../../core/llm/catalogue.js";
 import { generationModels } from "../../settings/service.js";
@@ -42,7 +43,11 @@ const MAX_HELP_TOKENS = 1500;
 
 export async function getOrGenerateTaxiExamQuestionHelp(userId: string, setId: string, questionId: string) {
   const [set] = await db.select().from(taxiExamSets)
-    .where(and(eq(taxiExamSets.id, setId), eq(taxiExamSets.userId, userId)))
+    // A shared set is answerable, so its English help has to be reachable too.
+    .where(and(
+      eq(taxiExamSets.id, setId),
+      or(eq(taxiExamSets.userId, userId), taxiSetSharedWith(userId, taxiExamSets.id)),
+    ))
     .limit(1);
   if (!set) throw new TaxiExamError("Taxi exam set not found.", 404, "SET_NOT_FOUND");
 

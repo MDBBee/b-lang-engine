@@ -1,4 +1,5 @@
 import type { Response } from "express"
+import { cancelJob } from "../../core/jobs/queue.js"
 
 /**
  * Live tutorial generations, keyed by lecture.
@@ -26,6 +27,22 @@ export type TutorialRun = {
   subscribers: Set<Response>
   /** Aborts the model stream when the student cancels the run. */
   abort: AbortController
+  /**
+   * The `jobs` row recording this run, once it has been queued.
+   *
+   * The run itself is a Map entry that a restart erases, so before this a failed or
+   * interrupted generation left nothing behind at all. The row is the durable record,
+   * and the tray is where it can be seen and stopped.
+   */
+  jobId: string | null
+  /**
+   * Why the run failed, kept so the job can report it.
+   *
+   * `failRun` broadcasts to its subscribers and returns, and the generation functions
+   * then return normally — which would have let the job record `done` over a failure.
+   * Recorded here rather than thrown, so the stream contract is untouched.
+   */
+  failure: { code: string; message: string } | null
 }
 
 const runs = new Map<string, TutorialRun>()
@@ -47,6 +64,8 @@ export function startRun(lectureId: string, userId: string): TutorialRun {
     startedAt: new Date().toISOString(),
     subscribers: new Set(),
     abort: new AbortController(),
+    jobId: null,
+    failure: null,
   }
   runs.set(lectureId, run)
   return run
@@ -108,6 +127,7 @@ export function failRun(
   payload: { code: string; message: string; retryable: boolean },
 ): void {
   runs.delete(run.lectureId)
+  run.failure = { code: payload.code, message: payload.message }
   broadcast(run, "error", payload)
   closeRun(run)
 }
@@ -122,6 +142,11 @@ export function cancelRun(lectureId: string, userId: string): boolean {
   if (!run) return false
 
   runs.delete(lectureId)
+  // Both directions, or the two cancels disagree: cancelling from the lecture page would
+  // leave the job recording `done` over work the student stopped, and cancelling from the
+  // tray would abort the row while the model carried on streaming and billing. The job's
+  // own abort fires the listener in the service, which aborts this run.
+  if (run.jobId) cancelJob(run.jobId)
   run.abort.abort()
   broadcast(run, "cancelled", {})
   closeRun(run)

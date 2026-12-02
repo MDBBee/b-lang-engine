@@ -1,17 +1,40 @@
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, not, or, sql } from "drizzle-orm";
 import { db } from "../../core/database/index.js";
-import { testSessions, testQuestions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
+import { contentShares, testSessions, testQuestions, lectures, taxiExamAttempts, taxiExamSets } from "../../core/database/schema.js";
+import { sharedByUser, sharedWithUser, taxiSetSharedWith, testSessionUsable } from "../shares/access.js";
 
-export type HistorySource = "all" | "mine" | "public";
+/**
+ * Which slice of history to return.
+ *
+ * "mine" is what the viewer made themselves — deliberately **not** "everything on my
+ * account", because a test answered under somebody's private share is also theirs by that
+ * reading, and it belongs under "private" instead. "private" is both directions of a
+ * live private share: given to them, and given by them.
+ */
+export type HistorySource = "all" | "mine" | "public" | "private";
 
 export async function getUserHistory(userId: string, source: HistorySource = "mine") {
   // "mine" is the default so callers that don't pass a filter keep their old,
   // owner-only view (the Lectures dashboard counts a user's own attempts).
+  const sharedWithMe = sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId);
+  const sharedByMe = sharedByUser(userId, contentShares.testSessionId, testSessions.id);
+
   const lectureTestFilter = source === "all"
     ? or(eq(testSessions.userId, userId), eq(testSessions.isDefault, true))
     : source === "public"
       ? eq(testSessions.isDefault, true)
-      : and(eq(testSessions.userId, userId), eq(testSessions.isDefault, false));
+      : source === "private"
+        ? and(eq(testSessions.userId, userId), or(sharedWithMe, sharedByMe))
+        // "mine" means what they made: a session answered under somebody else's share is
+        // theirs to answer but not theirs, and it is listed under "private".
+        : and(
+          eq(testSessions.userId, userId),
+          eq(testSessions.isDefault, false),
+          not(sharedWithMe),
+        );
+
+  const setSharedWithMe = sharedWithUser(userId, contentShares.taxiSetId, taxiExamSets.id);
+  const setSharedByMe = sharedByUser(userId, contentShares.taxiSetId, taxiExamSets.id);
 
   const [lectureTests, taxiExamHistory] = await Promise.all([
     db
@@ -26,10 +49,14 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
         startedAt: testSessions.startedAt,
         completedAt: testSessions.completedAt,
         score: testSessions.score,
+        sharedWithMe,
+        sharedByMe,
       })
       .from(testSessions)
       .leftJoin(lectures, eq(testSessions.lectureId, lectures.id))
-      .where(lectureTestFilter)
+      // A session whose share has been revoked drops out of the history too: leaving it
+      // listed would offer a link that refuses to open.
+      .where(and(lectureTestFilter, testSessionUsable(userId)))
       .orderBy(desc(testSessions.startedAt)),
 
     db
@@ -43,10 +70,26 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
         correctCount: taxiExamAttempts.correctCount,
         startedAt: taxiExamAttempts.startedAt,
         finishedAt: taxiExamAttempts.finishedAt,
+        sharedWithMe: setSharedWithMe,
+        sharedByMe: setSharedByMe,
       })
       .from(taxiExamAttempts)
       .innerJoin(taxiExamSets, eq(taxiExamAttempts.setId, taxiExamSets.id))
-      .where(eq(taxiExamAttempts.userId, userId))
+      // The same for an attempt on somebody else's set: the attempt row survives a
+      // revoke, but the set behind it no longer opens, so it is not listed.
+      .where(and(
+        eq(taxiExamAttempts.userId, userId),
+        or(eq(taxiExamSets.userId, userId), taxiSetSharedWith(userId, taxiExamSets.id)),
+        // A taxi attempt is never public, so "public" asks for none of them, and "private"
+        // asks only for attempts on a set somebody shared either way.
+        source === "public"
+          ? sql`false`
+          : source === "private"
+            ? or(setSharedWithMe, setSharedByMe)
+            : source === "mine"
+              ? not(setSharedWithMe)
+              : sql`true`,
+      ))
       .orderBy(desc(taxiExamAttempts.startedAt)),
   ]);
 

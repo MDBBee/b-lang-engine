@@ -1,6 +1,9 @@
-import { and, desc, eq, or } from "drizzle-orm"
+import { and, desc, eq, exists, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { lectures, lectureFiles, lectureImages } from "../../core/database/schema.js"
+import { lectures, lectureFiles, lectureImages, tutorials,
+  contentShares,
+} from "../../core/database/schema.js"
+import { hasAcceptedLectureShare, lectureSharedWith, sharedByUser, sharedWithUser } from "../shares/access.js"
 import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFileUrl } from "../../core/storage/s3.js"
 import { parsePdf } from "../../core/pdf/parser.js"
 import { recognizeText } from "../../core/ocr/tesseract.js"
@@ -73,11 +76,60 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
   return lecture
 }
 
+/**
+ * The lectures this user can open: their own, plus whatever an admin has shared.
+ *
+ * Carries three derived flags so the library card can explain itself instead of showing
+ * an entry that merely looks empty:
+ *
+ * - `hasTutorial` — whether a lesson exists at all. An `exists` subquery rather than a
+ *   join, so nothing can duplicate a card, and `tutorials.content` is never read: it is
+ *   the largest column in the database and no card shows it.
+ * - `hasFailedFiles` — an upload whose extraction failed. That one is a dead end on its
+ *   own: generation stays disabled while any file is not `completed`, so without this the
+ *   card would say "finish processing" for ever.
+ * - `generationError` — **only on the viewer's own lectures.** A shared lecture belongs to
+ *   an admin, and its failure text is the provider's own message; handing that to every
+ *   student would leak how the app is configured and whose key ran out.
+ */
 export async function getUserLectures(userId: string) {
   return db
-    .select()
+    .select({
+      id: lectures.id,
+      userId: lectures.userId,
+      name: lectures.name,
+      source: lectures.source,
+      scenario: lectures.scenario,
+      scenarioDescription: lectures.scenarioDescription,
+      scenarioPages: lectures.scenarioPages,
+      difficulty: lectures.difficulty,
+      isDefault: lectures.isDefault,
+      createdAt: lectures.createdAt,
+      generationError: sql<string | null>`case when ${lectures.userId} = ${userId} then ${lectures.generationError} else null end`,
+      hasTutorial: exists(
+        db.select({ one: sql`1` }).from(tutorials).where(eq(tutorials.lectureId, lectures.id)),
+      ),
+      // Private sharing, both directions. Each is an accepted share only, so a pending
+      // offer never labels the content — that lives in the Shared content dialog.
+      sharedWithMe: sharedWithUser(userId, contentShares.lectureId, lectures.id),
+      sharedByMe: sharedByUser(userId, contentShares.lectureId, lectures.id),
+      hasFailedFiles: exists(
+        db
+          .select({ one: sql`1` })
+          .from(lectureFiles)
+          .where(
+            and(eq(lectureFiles.lectureId, lectures.id), eq(lectureFiles.extractionStatus, "failed")),
+          ),
+      ),
+    })
     .from(lectures)
-    .where(or(eq(lectures.userId, userId), eq(lectures.isDefault, true)))
+    // Three ways a lecture reaches this list: it is theirs, an admin published it to
+    // everybody, or somebody handed it to them privately and they accepted.
+    .where(or(
+      eq(lectures.userId, userId),
+      eq(lectures.isDefault, true),
+      lectureSharedWith(userId, lectures.id),
+    ))
     .orderBy(desc(lectures.createdAt))
 }
 
@@ -88,7 +140,11 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
     .where(eq(lectures.id, lectureId))
     .limit(1)
 
-  if (!lecture || (lecture.userId !== userId && !lecture.isDefault)) return null
+  if (!lecture) return null
+  const mayRead = lecture.userId === userId
+    || lecture.isDefault
+    || await hasAcceptedLectureShare(userId, lectureId)
+  if (!mayRead) return null
 
   const files = await db
     .select()
@@ -138,7 +194,10 @@ export async function verifyLectureAccess(userId: string, lectureId: string) {
     .where(eq(lectures.id, lectureId))
     .limit(1)
 
-  return lecture?.userId === userId || lecture?.isDefault === true
+  if (!lecture) return false
+  return lecture.userId === userId
+    || lecture.isDefault === true
+    || await hasAcceptedLectureShare(userId, lectureId)
 }
 
 export async function createFileRecord(
@@ -302,6 +361,7 @@ export async function extractFileContent(
   fileId: string,
   storageKey: string,
   title: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   await updateExtractionStatus(fileId, "processing")
 
@@ -338,6 +398,12 @@ export async function extractFileContent(
     await updateExtractedText(fileId, parsed.markdown)
 
     for (const image of parsed.images) {
+      // Between images, not mid-image: each one is an OCR pass plus a vision call, so this
+      // is where a cancelled job can actually stop. Thrown rather than returned, because
+      // the queue reads a throw plus an aborted signal as "cancelled" — returning would
+      // record the extraction as finished with images still unread.
+      if (signal?.aborted) throw new Error("Extraction cancelled")
+
       const imageStorageKey = `${storageKey}/images/${crypto.randomUUID().slice(0, 8)}.png`
       await uploadBuffer(imageStorageKey, image.imageData, "image/png")
 

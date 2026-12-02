@@ -1,9 +1,9 @@
-import { eq, and, desc, or } from "drizzle-orm"
+import { eq, and, desc, getTableColumns, or, sql } from "drizzle-orm"
 import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import type { Response } from "express"
 import { db } from "../../core/database/index.js"
-import { lectures, testSessions, testQuestions, tutorials } from "../../core/database/schema.js"
+import { contentShares, lectures, testSessions, testQuestions, tutorials } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import type { CompletionUsage } from "openai/resources/completions"
@@ -27,6 +27,8 @@ import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { generationModels, getUserSettings, ttsVoiceFor } from "../settings/service.js"
 import { withoutAnswerLeak } from "./situation.js"
+import { uniqueCopyName } from "../shares/permissions.js"
+import { lectureSharedWith, sharedByUser, sharedWithUser, testSessionRevoked, testSessionUsable } from "../shares/access.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 
 export class TestError extends Error {
@@ -149,7 +151,13 @@ export async function generateTest(
     .from(lectures)
     .where(and(
       eq(lectures.id, lectureId),
-      or(eq(lectures.userId, userId), eq(lectures.isDefault, true)),
+      // Same three ways in as getUserLectures: own, public, or privately accepted. A
+      // recipient generating a test makes a test of their own and changes nothing here.
+      or(
+        eq(lectures.userId, userId),
+        eq(lectures.isDefault, true),
+        lectureSharedWith(userId, lectures.id),
+      ),
     ))
     .limit(1)
   if (!lecture) {
@@ -368,7 +376,7 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
@@ -491,7 +499,7 @@ export async function translateFeedback(testId: string, questionId: string, user
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
@@ -597,7 +605,7 @@ export async function getTestWithQuestions(testId: string, userId: string) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  if (test.userId !== userId) {
+  if (test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
@@ -615,7 +623,27 @@ export async function getTestWithQuestions(testId: string, userId: string) {
     .from(testQuestions)
     .where(eq(testQuestions.sessionId, testId))
 
-  return { test, lectureName: lecture?.name ?? null, questions }
+  // A copy of a privately shared test keeps its lectureId, and that lecture is not the
+  // recipient's to open — so the "Parent lecture" link has to be told not to offer it.
+  const canOpenLecture = test.lectureId
+    ? await verifyLectureAccess(userId, test.lectureId)
+    : false
+
+  const [flags] = await db
+    .select({
+      sharedWithMe: sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId),
+      sharedByMe: sharedByUser(userId, contentShares.testSessionId, testSessions.id),
+    })
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  return {
+    test: { ...test, ...flags },
+    lectureName: lecture?.name ?? null,
+    canOpenLecture,
+    questions,
+  }
 }
 
 export async function saveAnswers(
@@ -633,7 +661,7 @@ export async function saveAnswers(
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  if (test.userId !== userId) {
+  if (test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
@@ -672,7 +700,7 @@ export async function retakeTest(testId: string, userId: string) {
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
@@ -709,7 +737,7 @@ export async function retryTestQuestion(testId: string, questionId: string, user
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
@@ -751,16 +779,34 @@ export async function retryTestQuestion(testId: string, questionId: string, user
  * already in the list and is the one holding their answers.
  */
 export async function getUserTests(userId: string, lectureId?: string) {
+  // A session answered under a share that has since been revoked is left out: the row
+  // and its answers stay, but it is not theirs to open while the sharer has taken the
+  // test back. A copy of a *public* template has no share row and is never affected.
   const own = await db
-    .select()
+    .select({
+      ...getTableColumns(testSessions),
+      // A session the viewer answers under somebody's share, and one they have shared
+      // out. "With me" matches on templateId, because the share names the original.
+      sharedWithMe: sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId),
+      sharedByMe: sharedByUser(userId, contentShares.testSessionId, testSessions.id),
+    })
     .from(testSessions)
-    .where(lectureId
-      ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
-      : eq(testSessions.userId, userId))
+    .where(and(
+      lectureId
+        ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
+        : eq(testSessions.userId, userId),
+      testSessionUsable(userId),
+    ))
     .orderBy(desc(testSessions.startedAt))
 
+  // Public templates carry the same shape so the two lists stay one type; a template is
+  // public, which is the opposite of privately shared.
   const templates = await db
-    .select()
+    .select({
+      ...getTableColumns(testSessions),
+      sharedWithMe: sql<boolean>`false`,
+      sharedByMe: sql<boolean>`false`,
+    })
     .from(testSessions)
     .where(lectureId
       ? and(eq(testSessions.isDefault, true), eq(testSessions.lectureId, lectureId))
@@ -792,49 +838,84 @@ export async function setTestShared(testId: string, isDefault: boolean) {
 /**
  * Give this user their own copy of an admin template, and return it.
  *
- * The copy carries the questions and nothing else: userAnswer, score and feedback start
- * empty, so one person's attempt can never be seen or overwritten by another. Taking the
- * same template twice reopens the copy they already have rather than making a second.
+ * The `isDefault` guard is this path's whole authorisation: the template is public, so
+ * anyone signed in may take it. A privately shared test does not come through here — the
+ * recipient is handed their copy the moment they accept, by `copyTestForUser` below.
  */
 export async function startSharedTest(templateId: string, userId: string) {
   const [template] = await db
-    .select()
+    .select({ id: testSessions.id, userId: testSessions.userId })
     .from(testSessions)
     .where(and(eq(testSessions.id, templateId), eq(testSessions.isDefault, true)))
     .limit(1)
   if (!template) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
-  if (template.userId === userId) return template
+  return copyTestForUser(templateId, userId)
+}
+
+/**
+ * Copy one test, questions and all, into a session of this user's own.
+ *
+ * The copy carries the questions and nothing else: userAnswer, score and feedback start
+ * empty, so one person's attempt can never be seen or overwritten by another. Copying the
+ * same source twice reopens the copy they already have rather than making a second.
+ *
+ * **Authorisation is the caller's.** Both callers have already established it — a public
+ * template above, an accepted private share in `shares/service.ts` — and this function
+ * checks none of its own.
+ *
+ * `lectureId` is carried over even when the recipient cannot open that lecture. Nothing
+ * access-checks it (`getTestWithQuestions` reads only its name, which `name` already
+ * embeds), and keeping it means the link is right if that lecture is later shared too.
+ */
+export async function copyTestForUser(sourceId: string, userId: string) {
+  const [source] = await db
+    .select()
+    .from(testSessions)
+    .where(eq(testSessions.id, sourceId))
+    .limit(1)
+  if (!source) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+  if (source.userId === userId) return source
 
   const [existing] = await db
     .select()
     .from(testSessions)
-    .where(and(eq(testSessions.userId, userId), eq(testSessions.templateId, templateId)))
+    .where(and(eq(testSessions.userId, userId), eq(testSessions.templateId, sourceId)))
     .limit(1)
   if (existing) return existing
 
-  const source = await db
+  const questions = await db
     .select()
     .from(testQuestions)
-    .where(eq(testQuestions.sessionId, templateId))
+    .where(eq(testQuestions.sessionId, sourceId))
+
+  // (userId, name) is unique, so a recipient who already has a test of this name would
+  // otherwise get a constraint error instead of the test.
+  const mine = await db
+    .select({ name: testSessions.name })
+    .from(testSessions)
+    .where(eq(testSessions.userId, userId))
+  const name = uniqueCopyName(source.name, new Set(mine.map((row) => row.name)))
 
   return db.transaction(async (tx) => {
     const [copy] = await tx
       .insert(testSessions)
       .values({
         userId,
-        lectureId: template.lectureId,
-        name: template.name,
-        difficulty: template.difficulty,
-        subtest: template.subtest,
+        lectureId: source.lectureId,
+        name,
+        difficulty: source.difficulty,
+        subtest: source.subtest,
         status: "pending",
-        templateId,
+        templateId: sourceId,
       })
       .returning()
 
-    if (source.length) {
-      await tx.insert(testQuestions).values(source.map((question) => ({
+    if (questions.length) {
+      await tx.insert(testQuestions).values(questions.map((question) => ({
         sessionId: copy.id,
         subtest: question.subtest,
         questionType: question.questionType,
@@ -878,7 +959,7 @@ export async function completeTest(testId: string, userId: string) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  if (test.userId !== userId) {
+  if (test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
@@ -977,7 +1058,7 @@ export async function evaluateTestStream(
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  if (test.userId !== userId) {
+  if (test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
@@ -1161,7 +1242,7 @@ export async function updateTestQuestion(
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
@@ -1201,7 +1282,7 @@ export async function questionAudio(testId: string, questionId: string, userId: 
     .where(eq(testSessions.id, testId))
     .limit(1)
 
-  if (!test || test.userId !== userId) {
+  if (!test || test.userId !== userId || await testSessionRevoked(userId, test)) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 

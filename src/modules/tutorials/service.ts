@@ -17,6 +17,7 @@ import {
   scenarioLectureMaxTokens,
 } from "../../core/llm/prompts.js"
 import { generationModels } from "../settings/service.js"
+import { enqueueJob } from "../../core/jobs/queue.js"
 import {
   MAX_SCENARIO_PAGES,
   MIN_SCENARIO_PAGES,
@@ -275,6 +276,68 @@ export async function generateTutorialWithFallback(
   const run = runs.startRun(lectureId, userId)
   runs.attach(run, res)
 
+  // Cleared as the run begins, so a success or a cancel leaves the card clean. Only a
+  // real failure writes it back below.
+  await db.update(lectures).set({ generationError: null }).where(eq(lectures.id, lectureId))
+
+  // The job is the durable record of this run. The run itself is a Map entry that a
+  // restart erases, so a generation that failed — on OpenRouter, most often — used to
+  // leave nothing behind at all: no row, no tray entry, nothing in the history. The
+  // Wrapped, because the run is already in the Map and attached to the client by now. If
+  // writing the row fails, the run would be left behind with no job driving it and every
+  // later attempt would attach to a dead generation instead of starting a new one — the
+  // leak the catch below has always existed to prevent.
+  let jobId: string
+  try {
+    const queued = await enqueueJob(
+      {
+        userId,
+        type: "tutorial-generate",
+        label: `Lesson: ${lecture.name}`,
+        // No countable steps: the model decides when it is finished, and calling
+        // `onProgress` per chunk would broadcast a jobs frame per token. The tray reads 0
+        // as "Working…".
+        total: 0,
+      },
+      async ({ signal }) => {
+        // The tray's Cancel aborts the job, but it is the run's own controller that stops
+        // the model stream, so the two are tied together here. The other direction is in
+        // `runs.cancelRun`, which cancels the job.
+        signal.addEventListener("abort", () => run.abort.abort())
+        return await driveTutorialRun(run, lecture, userId, options)
+      },
+    )
+    jobId = queued.id
+  } catch (error) {
+    runs.failRun(run, {
+      code: "TUTORIAL_NOT_QUEUED",
+      message: error instanceof Error ? error.message : "Could not start the generation",
+      retryable: true,
+    })
+    throw error
+  }
+
+  run.jobId = jobId
+}
+
+/**
+ * Drives one run to its end, and **throws if it did not finish**.
+ *
+ * Throwing is the whole point of this being separate. Both failure paths here used to end
+ * by calling `runs.failRun` and returning normally — the catch below, and `runModels`
+ * when every model in the chain fails — so a job wrapped around them would have recorded
+ * `done` over a failed generation, which is the silent failure this migration exists to
+ * end. `failRun` still reports on the stream exactly as before; the throw is what reaches
+ * the `jobs` row.
+ */
+async function driveTutorialRun(
+  run: runs.TutorialRun,
+  lecture: LectureRow,
+  userId: string,
+  options: RegenerateTutorialInput,
+): Promise<{ lectureId: string; model: string | null }> {
+  const lectureId = run.lectureId
+
   try {
     const { systemPrompt, userContent: fullContent, maxTokens } = await buildTutorialRequest(
       lecture,
@@ -297,9 +360,11 @@ export async function generateTutorialWithFallback(
   } catch (error) {
     // Cancelling already deleted the run and closed its stream, so the abort that lands
     // here is the expected end of a run the student stopped — not something to report.
+    // It is still thrown, because the queue reads a throw plus an aborted signal as
+    // "cancelled"; returning normally would record it as finished work.
     if (run.abort.signal.aborted) {
       logDevelopmentEvent("tutorial.run_cancelled", { lectureId })
-      return
+      throw new TutorialError("Generation cancelled", "TUTORIAL_CANCELLED")
     }
 
     // The response is already an open stream by now, so every failure is reported on the
@@ -314,6 +379,41 @@ export async function generateTutorialWithFallback(
     logDevelopmentEvent("tutorial.run_failed", {
       lectureId,
       error: error instanceof Error ? error.message : String(error),
+    })
+    // Recorded on the lecture as well as thrown: the job row carries the failure for the
+    // tray, but it is swept by retention after a few days, so the card needs its own copy
+    // to keep explaining itself.
+    await noteGenerationFailure(lectureId, error)
+    throw error
+  }
+
+  // `runModels` reports an exhausted model chain by calling `failRun` and returning, so
+  // that failure has to be read back off the run rather than caught.
+  if (run.failure) {
+    await noteGenerationFailure(lectureId, new Error(run.failure.message))
+    throw new TutorialError(run.failure.message, run.failure.code)
+  }
+
+  return { lectureId, model: run.model }
+}
+
+/**
+ * Writes why a generation failed onto the lecture.
+ *
+ * Swallows its own errors: the caller is already failing, and losing the badge is a far
+ * smaller matter than replacing the real reason with a database error.
+ */
+async function noteGenerationFailure(lectureId: string, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error)
+  try {
+    await db
+      .update(lectures)
+      .set({ generationError: message.slice(0, 500) })
+      .where(eq(lectures.id, lectureId))
+  } catch (writeError) {
+    logDevelopmentEvent("tutorial.failure_not_recorded", {
+      lectureId,
+      error: writeError instanceof Error ? writeError.message : String(writeError),
     })
   }
 }

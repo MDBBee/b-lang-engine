@@ -5,7 +5,8 @@
  *
  * Deletion wipes rows this user owns in every user-scoped table. Some tables use a
  * cascading FK (session, account, deviceCode, taxiExamSets, taxiExamAttempts,
- * vocabularyCollections); the rest hold a plain `userId` without an FK, so each must be
+ * vocabularyCollections, and contentShares from both ends, so a deleted account takes its
+ * private shares with it); the rest hold a plain `userId` without an FK, so each must be
  * deleted explicitly before the `user` row goes. One transaction so a partial delete can
  * never leave orphan data behind.
  */

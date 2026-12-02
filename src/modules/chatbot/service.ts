@@ -2,6 +2,7 @@ import { and, eq, inArray, or } from "drizzle-orm"
 import type OpenAI from "openai"
 import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
+import { lectureSharedWith } from "../shares/access.js"
 import { LLMError } from "../../core/llm/client.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { isQuotaError, LLMClientFactory } from "../../core/llm/factory.js"
@@ -41,7 +42,13 @@ async function buildContext(
       .from(lectures)
       .where(and(
         eq(lectures.id, input.lectureId),
-        or(eq(lectures.userId, userId), eq(lectures.isDefault, true)),
+        // Read gate, so it matches getUserLectures: own, public, or privately accepted.
+        // A recipient who can read the lesson can ask about the lesson.
+        or(
+          eq(lectures.userId, userId),
+          eq(lectures.isDefault, true),
+          lectureSharedWith(userId, lectures.id),
+        ),
       ))
       .limit(1)
 

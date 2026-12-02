@@ -20,6 +20,7 @@ import sharedContentRoutes from './modules/shared-content/routes.js';
 import historyRoutes from './modules/history/routes.js';
 import userRoutes from './modules/users/routes.js';
 import jobRoutes from './modules/jobs/routes.js';
+import shareRoutes from './modules/shares/routes.js';
 
 export function createApp() {
   const app = express();
@@ -77,6 +78,7 @@ export function createApp() {
   app.use('/api/users', userRoutes);
   app.use('/api/shared-content', sharedContentRoutes);
   app.use('/api/jobs', jobRoutes);
+  app.use('/api/shares', shareRoutes);
 
   app.use(
     (
