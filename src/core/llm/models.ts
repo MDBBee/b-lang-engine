@@ -21,6 +21,30 @@ export const LLM_PROVIDERS = [
 
 export type LLMProvider = (typeof LLM_PROVIDERS)[number]["value"]
 
+/**
+ * Speech has its own provider list: "server" is this engine's bundled Piper voice, which
+ * no chat or generation call can use. Keeping it out of LLM_PROVIDERS keeps it out of the
+ * chat and generate pickers, which read that list.
+ */
+/** The provider value meaning "synthesise here, with the bundled voice". */
+export const LOCAL_TTS_PROVIDER = "server"
+
+export const TTS_PROVIDERS = [
+  ...LLM_PROVIDERS,
+  { value: LOCAL_TTS_PROVIDER, label: "Local (this server)" },
+] as const
+
+/**
+ * The local provider, and the one voice it offers.
+ *
+ * The stored value stays `server` so the rows already written keep resolving; only the
+ * label says "Local", which is what it is to the person choosing it.
+ */
+export const SERVER_TTS_MODEL = "piper"
+export const SERVER_TTS_MODELS = [
+  { value: SERVER_TTS_MODEL, label: "Piper (Finnish, offline)", provider: "Local", contextWindow: 0 },
+] as const
+
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */
 export const LLM_TASKS = ["tutorial", "evaluation", "chatbot", "taxi-exam", "vision"] as const
 export const LLM_APPLICATIONS = ["text-vision", "audio-tts"] as const

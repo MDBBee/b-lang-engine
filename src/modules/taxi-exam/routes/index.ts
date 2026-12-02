@@ -31,6 +31,9 @@ router.post("/bank/questions/:id/reviewed", requireAuth, requireAdmin, (req, res
 router.delete("/bank/questions/:id", requireAuth, requireAdmin, (req, res) => bankController.deleteQuestion(req, res));
 router.get("/bank/sections", requireAuth, (req, res) => attemptController.listBankSections(req, res));
 router.get("/bank/summary", requireAuth, requireAdmin, (req, res) => attemptController.listBankSummary(req, res));
+// Queued generation: answers with a job id so the run survives navigation. The streaming
+// "/generate" below is the previous behaviour, kept until this path is confirmed in use.
+router.post("/generate/queue", requireAuth, requireAdmin, (req, res) => generationController.generateQueued(req, res));
 router.post("/generate", requireAuth, requireAdmin, (req, res) => generationController.generate(req, res));
 router.post("/local/plan", requireAuth, requireAdmin, (req, res) => generationController.planLocal(req, res));
 router.post("/local/question", requireAuth, requireAdmin, (req, res) => generationController.appendLocalQuestion(req, res));

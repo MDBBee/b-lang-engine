@@ -16,6 +16,23 @@ import { LLMError } from "../../../core/llm/client.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
 import { env } from "../../../core/config.js";
 
+/**
+ * What a finished run amounts to.
+ *
+ * Returned so a queued job can store it as its result and the tray can say what happened,
+ * without the caller having to reassemble it from the event stream.
+ */
+export type TaxiExamGenerationSummary = {
+  questionCount: number;
+  savedCount: number;
+  skippedCount: number;
+  totalRequested: number;
+  generationStatus: "complete" | "partial";
+  cancelled: boolean;
+  failedSections?: string[];
+  failures?: { sectionTitle: string; message: string }[];
+};
+
 export class GenerationOrchestratorService {
   private batchGenerator = new BatchGeneratorService();
   private duplicateDetector = new DuplicateDetectorService();
@@ -27,22 +44,33 @@ export class GenerationOrchestratorService {
   async streamGeneration(
     userId: string,
     input: GenerateTaxiExamInput,
-    res: Response,
+    res: Response | null,
     options: {
       existingQuestions?: ExistingTaxiExamQuestion[];
       blueprint?: TaxiExamQuestion[];
       clientRequestId?: string;
       sourceSetId?: string;
+      /**
+       * Receives each run event instead of the socket, for a queued job.
+       *
+       * When this is set `res` is null and nothing is written to a connection, so the run
+       * outlives the request that started it — which is the entire point of queueing it.
+       */
+      onEvent?: (type: string, data: object) => void;
+      /** Stops the run from outside: a cancelled job, rather than a dropped socket. */
+      signal?: AbortSignal;
     } = {},
-  ) {
+  ): Promise<TaxiExamGenerationSummary> {
     const { existingQuestions: existingQuestionsOverride, blueprint, clientRequestId, sourceSetId } = options;
     logLine(`[taxi-exam] stream.opened ${JSON.stringify({ clientRequestId, userId, provider: input.provider, model: input.model, sectionId: input.sectionId, questionCount: input.questionCount })}`);
 
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.setHeader("X-Accel-Buffering", "no");
-    res.flushHeaders();
+    if (res) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders();
+    }
     logDevelopmentEvent("taxi_exam.sse.opened", {
       clientRequestId,
       userId,
@@ -56,15 +84,34 @@ export class GenerationOrchestratorService {
     // writing to a dead socket.
     const abort = new AbortController();
     let cancelled = false;
-    res.on("close", () => {
-      if (res.writableEnded) return;
+    const stop = (reason: string) => {
+      if (cancelled) return;
       cancelled = true;
       abort.abort();
-      logDevelopmentEvent("taxi_exam.sse.cancelled", { clientRequestId });
-      logLine(`[taxi-exam] stream.cancelled ${JSON.stringify({ clientRequestId })}`);
+      logDevelopmentEvent("taxi_exam.sse.cancelled", { clientRequestId, reason });
+      logLine(`[taxi-exam] stream.cancelled ${JSON.stringify({ clientRequestId, reason })}`);
+    };
+
+    res?.on("close", () => {
+      if (res.writableEnded) return;
+      stop("connection closed");
     });
 
+    // A queued job is stopped through its own controller, so the run must follow that
+    // signal as well. Checked for an already-aborted signal first: a job cancelled while
+    // it was still waiting for a lane slot would otherwise never see the event.
+    if (options.signal) {
+      if (options.signal.aborted) stop("job cancelled");
+      else options.signal.addEventListener("abort", () => stop("job cancelled"));
+    }
+
     const sendEvent = (type: string, data: object) => {
+      // A queued run reports to the job tray rather than to a socket.
+      if (options.onEvent) {
+        options.onEvent(type, data);
+        return;
+      }
+      if (!res) return;
       // Check all possible connection states before writing
       if (res.destroyed || res.writableEnded || !res.writable) {
         return; // Client disconnected or stream closed
@@ -314,23 +361,28 @@ export class GenerationOrchestratorService {
 
       logLine(`[taxi-exam] stream.completed ${JSON.stringify({ clientRequestId, ...finalCounts, totalQuestions, cancelled, skipped: skipped.length })}`);
 
-      sendEvent("complete", {
-        ...progressPayload("finalizing"),
+      const summary: TaxiExamGenerationSummary = {
         questionCount: generatedQuestions.length,
         savedCount: generatedQuestions.length - skipped.length,
         skippedCount: skipped.length,
-        skipped,
         totalRequested: totalQuestions,
         generationStatus,
         cancelled,
         failedSections: failedSections.length > 0 ? failedSections : undefined,
         failures: failures.length > 0 ? failures : undefined,
+      };
+
+      sendEvent("complete", {
+        ...progressPayload("finalizing"),
+        ...summary,
+        skipped,
         duplicateWarnings,
         semanticDuplicateCheck: semanticChecked,
       });
       logDevelopmentEvent("taxi_exam.sse.completed", { clientRequestId, ...finalCounts, totalQuestions, cancelled });
+      res?.end();
+      return summary;
       
-      res.end();
     } catch (error) {
       logDevelopmentEvent("taxi_exam.sse.failed", {
         clientRequestId,
@@ -344,7 +396,25 @@ export class GenerationOrchestratorService {
         code: error instanceof TaxiExamGenerationError ? "GENERATION_FAILED" : "INTERNAL_ERROR",
         ...progressPayload("finalizing"),
       });
-      res.end();
+      res?.end();
+
+      // A queued job has to fail outright rather than resolve with a half-summary, so the
+      // tray shows the reason and the row records it. The SSE caller has already had its
+      // "error" frame and its socket closed, so its behaviour is left exactly as it was —
+      // throwing there would try to send JSON after the headers had gone.
+      if (options.onEvent) throw error;
+
+      const counts = progressCounts(taskStates);
+      return {
+        questionCount: counts.succeeded,
+        savedCount: counts.succeeded,
+        skippedCount: counts.skipped,
+        totalRequested: totalQuestions,
+        generationStatus: "partial",
+        cancelled,
+        failedSections: failedSections.length > 0 ? failedSections : undefined,
+        failures: failures.length > 0 ? failures : undefined,
+      };
     }
   }
 

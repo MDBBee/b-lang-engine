@@ -11,8 +11,7 @@ import { QuestionCounter } from "./question-counter.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
-import { playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
-import { voiceInstalled } from "../../core/tts/piper.js"
+import { audioKeyFor, playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
 import {
   getPromptBuilder,
   buildMixedPrompt,
@@ -25,7 +24,8 @@ import { SUBTESTS } from "./validation.js"
 import type { TestSkill } from "./validation.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
-import { generationModels, getUserSettings } from "../settings/service.js"
+import { generationModels, getUserSettings, ttsVoiceFor } from "../settings/service.js"
+import { spokenPassage, withoutAnswerLeak } from "./situation.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 
 export class TestError extends Error {
@@ -44,6 +44,8 @@ interface GeneratedQuestion {
   /** Only an "all" test asks for this; a single-skill test already knows its skill. */
   subtest?: string
   passage?: string
+  /** Listening only: the Finnish line framing the recording, read before Play. */
+  situation?: string
   question: string
   options?: string[]
   correctAnswer: string
@@ -305,6 +307,9 @@ export async function generateTest(
         questionType: q.type,
         question: q.question,
         passage: q.passage || null,
+        // Checked rather than trusted: the prompt asks for a framing line that does not
+        // answer the question, and a leaking one would spend the student's single attempt.
+        situation: withoutAnswerLeak(q.situation, q.options, q.correctAnswer),
         options: q.options || null,
         correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
       }))
@@ -825,6 +830,7 @@ export async function startSharedTest(templateId: string, userId: string) {
         questionType: question.questionType,
         question: question.question,
         passage: question.passage,
+        situation: question.situation,
         options: question.options,
         correctAnswer: question.correctAnswer,
         // Same Finnish passage, so the cached audio is reusable; answers are not copied.
@@ -1208,20 +1214,21 @@ export async function questionAudio(testId: string, questionId: string, userId: 
     throw new TestError("This question has no script to play", "QUESTION_NO_PASSAGE", 404)
   }
 
-  // Already recorded: hand back a fresh URL for the stored object.
-  if (question.audioKey) {
+  // Labels are stripped for the voice only: the stored passage and the transcript the
+  // student can reveal keep "Aino:" so a dialogue still reads as two speakers.
+  const script = spokenPassage(question.passage)
+  const voice = await ttsVoiceFor(userId)
+
+  // A stored recording is reused only when it was made by the voice now in force. The
+  // key is recomputed rather than trusted because switching model in Settings has to
+  // change what the student hears — handing back the old key would make the switch look
+  // as though it had done nothing. Recomputing costs no synthesis and no round trip.
+  const expectedKey = audioKeyFor(script, voice)
+  if (question.audioKey === expectedKey) {
     return { url: await playbackUrl(question.audioKey), cached: true }
   }
 
-  if (!voiceInstalled()) {
-    throw new TestError(
-      "The Finnish voice is not installed on the server.",
-      "TTS_VOICE_MISSING",
-      503,
-    )
-  }
-
-  const audioKey = await storeFinnishAudio(question.passage)
+  const audioKey = await storeFinnishAudio(script, voice)
   await db
     .update(testQuestions)
     .set({ audioKey })

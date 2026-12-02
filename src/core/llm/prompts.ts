@@ -26,6 +26,31 @@ const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
  * Stated once here and used by both the per-skill prompts and the mixed "all" prompt, so
  * the two cannot drift apart.
  */
+/**
+ * The framing line a listening question carries, stated once for both prompts that make
+ * one.
+ *
+ * A real YKI listening task tells the candidate what they are about to hear before it
+ * plays. Here that line has to live in its own field rather than in the passage: the
+ * passage is handed to the voice verbatim, so a "Kuulutus:" header or an "Aino:" label
+ * written into it is read out as speech.
+ *
+ * The leak rule is the narrow part. Naming the situation is orientation; naming anything
+ * the question asks about is the answer. "Keskustelu kaupassa" already answers "Missä he
+ * ovat?", so the line names the kind of recording and who speaks, and nothing else.
+ */
+const SITUATION_FIELD_RULE = [
+  'SITUATION LINE — every listening question also carries a "situation" field:',
+  "- ONE short Finnish sentence saying what kind of recording it is and who is speaking.",
+  '- Good: "Kahden ystävän keskustelu." / "Kuulutus rautatieasemalla." /',
+  '  "Opettajan ja opiskelijan keskustelu." / "Asiakkaan ja myyjän keskustelu."',
+  "- It must NOT answer the question. Never put a place, time, number, price, platform,",
+  "  object, person's choice or reason in it when the question asks about that, and never",
+  '  reuse a word from "options" or "correctAnswer".',
+  '- Bad: "Keskustelu kaupassa." when the question is "Missä he ovat?" — that is the answer.',
+  "- Finnish, like the rest of the question. No English gloss.",
+].join("\n")
+
 export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
   reading: [
     "LANGUAGE: Finnish only. The question, the options and the passage are all Finnish.",
@@ -131,19 +156,25 @@ ${content}
 
 ${QUESTION_LANGUAGE_RULES.listening}
 
+${SITUATION_FIELD_RULE}
+
 REQUIREMENTS:
 - Create realistic listening scenarios (dialogues, announcements, conversations)
 - Multiple-choice questions about the scenario
 - 4 options per question
 - "correctAnswer" must be the full text of the correct option, copied exactly from "options" — never a letter or an index
 - Difficulty must match ${level} level
+- "passage" is spoken aloud word for word. Put ONLY the words that are said in it: no
+  "Kuulutus:" header, no speaker labels, no stage directions. The framing goes in
+  "situation" instead.
 - Return ONLY valid JSON array, no markdown, no explanation
 
 OUTPUT FORMAT:
 [
   {
     "type": "multiple_choice",
-    "passage": "Kuulutus: I-juna lentoasemalle lähtee raiteelta neljä kello 8.20.",
+    "situation": "Kuulutus rautatieasemalla.",
+    "passage": "I-juna lentoasemalle lähtee raiteelta neljä kello 8.20.",
     "question": "Miltä raiteelta juna lähtee?",
     "options": ["Raiteelta kaksi.", "Raiteelta kolme.", "Raiteelta neljä.", "Raiteelta viisi."],
     "correctAnswer": "Raiteelta neljä."
@@ -232,7 +263,7 @@ export function allocateSkillCounts(questionCount: number): Record<Subtest, numb
 const MIXED_SKILL_SPECS: Record<Subtest, string> = {
   reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
   writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, with no Finnish in it.',
-  listening: 'a listening scenario (dialogue, announcement) written out in the passage. Use "multiple_choice" with 4 options. Scenario, question and options all in FINNISH ONLY, with no English gloss.',
+  listening: 'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage is spoken aloud verbatim, so it holds only the spoken words — no "Kuulutus:" header and no speaker labels.',
   speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
   spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
 }
@@ -266,6 +297,8 @@ Reading and listening questions are Finnish only, because understanding the Finn
 task. Writing and speaking questions are English only, because the student has to produce
 the Finnish. Spelling is a Finnish sentence with an English cue at the blank and no glossary.
 
+${SITUATION_FIELD_RULE}
+
 REQUIREMENTS:
 - Difficulty must match ${level} level
 - Group the questions by skill, in the order listed above
@@ -281,6 +314,15 @@ OUTPUT FORMAT:
     "question": "Mikä on tekstin aihe?",
     "options": ["Perhe", "Ruoka", "Työ", "Sää"],
     "correctAnswer": "Ruoka"
+  },
+  {
+    "subtest": "listening",
+    "type": "multiple_choice",
+    "situation": "Kuulutus rautatieasemalla.",
+    "passage": "I-juna lentoasemalle lähtee raiteelta neljä kello 8.20.",
+    "question": "Miltä raiteelta juna lähtee?",
+    "options": ["Raiteelta kaksi.", "Raiteelta kolme.", "Raiteelta neljä.", "Raiteelta viisi."],
+    "correctAnswer": "Raiteelta neljä."
   },
   {
     "subtest": "writing",

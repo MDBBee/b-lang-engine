@@ -9,6 +9,7 @@ import { requestLogger } from './core/logging.js';
 import lectureRoutes from './modules/lectures/routes.js';
 import tutorialRoutes from './modules/tutorials/routes.js';
 import testRoutes from './modules/tests/routes.js';
+import ttsRoutes from './modules/tts/routes.js';
 import settingsRoutes from './modules/settings/routes.js';
 import vocabularyRoutes from './modules/vocabulary/routes.js';
 import chatbotRoutes from './modules/chatbot/routes.js';
@@ -18,6 +19,7 @@ import llmModelRoutes from './modules/llm-models/routes.js';
 import sharedContentRoutes from './modules/shared-content/routes.js';
 import historyRoutes from './modules/history/routes.js';
 import userRoutes from './modules/users/routes.js';
+import jobRoutes from './modules/jobs/routes.js';
 
 export function createApp() {
   const app = express();
@@ -64,6 +66,7 @@ export function createApp() {
   app.use('/api/lectures', lectureRoutes);
   app.use('/api/lectures/:id/tutorial', tutorialRoutes);
   app.use('/api/tests', testRoutes);
+  app.use('/api/tts', ttsRoutes);
   app.use('/api/settings', settingsRoutes);
   app.use('/api/vocabulary', vocabularyRoutes);
   app.use('/api/chatbot/conversations', chatbotRoutes);
@@ -73,6 +76,7 @@ export function createApp() {
   app.use('/api/history', historyRoutes);
   app.use('/api/users', userRoutes);
   app.use('/api/shared-content', sharedContentRoutes);
+  app.use('/api/jobs', jobRoutes);
 
   app.use(
     (

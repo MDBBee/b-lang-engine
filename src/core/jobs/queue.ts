@@ -1,0 +1,282 @@
+/**
+ * The one place demanding work is run.
+ *
+ * A caller writes a `jobs` row and hands over a function; the request returns straight
+ * away. The job's life is then the row, not the socket that started it — which is the
+ * whole point: `taxi-exam` used to abort its model calls when the browser navigated away,
+ * and `tests` kept its state in a Map that a restart erased.
+ *
+ * **In-process on purpose.** Enqueueing is a function call, so nothing ever polls a
+ * database or a broker asking whether work has arrived. An idle app does no work at all,
+ * which matters on a serverless Postgres that bills for staying awake. The cost of that
+ * choice is in `recoverInterruptedJobs` below: a restart loses the queue, because the
+ * functions only ever existed in memory. An external queue is needed the day the worker
+ * runs on different hardware from the API, and not before.
+ */
+import PQueue from "p-queue"
+import { eq, inArray, desc } from "drizzle-orm"
+import { db } from "../database/index.js"
+import { jobs } from "../database/schema.js"
+import { env } from "../config.js"
+import { logDevelopmentEvent } from "../logging.js"
+
+/**
+ * Which lane each kind of job runs in.
+ *
+ * Lanes exist because the limit depends on what the work *waits on*, not on how many jobs
+ * there are. Generations wait on OpenRouter, so many can be in flight for the price of
+ * some memory. OCR and speech burn real CPU and have to be rationed.
+ */
+export const JOB_LANES = {
+  "taxi-generate": "generate",
+  "test-generate": "generate",
+  "lecture-extract": "ocr",
+  "tts-synthesize": "voice",
+} as const
+
+export type JobType = keyof typeof JOB_LANES
+
+const lanes = {
+  /** Waiting on OpenRouter. Bounded by memory and the model's rate limit. */
+  generate: new PQueue({ concurrency: env.JOB_CONCURRENCY }),
+  /** tesseract.js threads internally, so a few at once is plenty. */
+  ocr: new PQueue({ concurrency: 3 }),
+  /** Synthesis is genuinely CPU-bound; this caps cores, with TTS_THREADS each. */
+  voice: new PQueue({ concurrency: 2 }),
+} satisfies Record<(typeof JOB_LANES)[JobType], PQueue>
+
+/** Statuses a job can still move on from. */
+const LIVE_STATUSES = ["queued", "running"] as const
+
+/**
+ * Live progress, in memory only.
+ *
+ * A twenty-question generation ticks twenty times; persisting each tick would be twenty
+ * round trips that keep the database awake for a number that a restart invalidates
+ * anyway. The row records start and finish; this records "7 of 20, right now".
+ */
+const progress = new Map<string, number>()
+
+/** Lets a job be cancelled, and lets the model call stop rather than write to a dead socket. */
+const controllers = new Map<string, AbortController>()
+
+/**
+ * Why a watcher is being woken.
+ *
+ * This distinction is what keeps the database out of the hot path. A status change means
+ * the rows have to be read again; a progress tick is already in memory and needs no query
+ * at all. Without it a twenty-question generation would issue twenty selects, which is
+ * the very chatter an in-process queue exists to avoid.
+ */
+export type JobChange = "status" | "progress"
+
+type Listener = (change: JobChange) => void
+const listeners = new Map<string, Set<Listener>>()
+
+function announce(userId: string, change: JobChange) {
+  for (const listener of listeners.get(userId) ?? []) listener(change)
+}
+
+/** Subscribe to this user's job changes. Returns the unsubscribe. */
+export function watchJobs(userId: string, listener: Listener): () => void {
+  const set = listeners.get(userId) ?? new Set<Listener>()
+  set.add(listener)
+  listeners.set(userId, set)
+
+  return () => {
+    set.delete(listener)
+    if (set.size === 0) listeners.delete(userId)
+  }
+}
+
+export type JobContext = {
+  jobId: string
+  /** Report how many steps are done, for the tray's progress bar. */
+  onProgress: (done: number) => void
+  /** Aborts when the job is cancelled, so model calls stop instead of running on. */
+  signal: AbortSignal
+}
+
+/**
+ * Records the job, puts it in its lane, and returns immediately.
+ *
+ * `work` runs later, and its resolved value is stored as the job's result — whatever the
+ * caller needs to act on it afterwards, such as the id of the thing that got created.
+ */
+export async function enqueueJob(
+  input: { userId: string; type: JobType; label: string; total?: number },
+  work: (context: JobContext) => Promise<unknown>,
+): Promise<{ id: string }> {
+  const [row] = await db
+    .insert(jobs)
+    .values({
+      userId: input.userId,
+      type: input.type,
+      label: input.label,
+      total: input.total ?? 0,
+    })
+    .returning({ id: jobs.id })
+
+  const jobId = row!.id
+  const controller = new AbortController()
+  controllers.set(jobId, controller)
+  announce(input.userId, "status")
+
+  // Not awaited: the point is that the caller's request returns now. Failures are
+  // recorded on the row, so nothing is lost by ignoring the promise.
+  void lanes[JOB_LANES[input.type]].add(async () => {
+    // Cancelled while it was still waiting for a lane slot. Without this the work would
+    // start anyway: an AbortSignal that has *already* aborted never fires a listener, so
+    // `work` would attach its handler and then run to completion regardless. Jobs do sit
+    // waiting whenever a lane is full, so this is the common case, not an edge one.
+    if (controller.signal.aborted) {
+      await db
+        .update(jobs)
+        .set({ status: "cancelled", finishedAt: new Date() })
+        .where(eq(jobs.id, jobId))
+      controllers.delete(jobId)
+      announce(input.userId, "status")
+      logDevelopmentEvent("job.cancelled_before_start", { jobId, type: input.type })
+      return
+    }
+
+    await db
+      .update(jobs)
+      .set({ status: "running", startedAt: new Date() })
+      .where(eq(jobs.id, jobId))
+    announce(input.userId, "status")
+
+    try {
+      const result = await work({
+        jobId,
+        onProgress: (done) => {
+          progress.set(jobId, done)
+          announce(input.userId, "progress")
+        },
+        signal: controller.signal,
+      })
+
+      await db
+        .update(jobs)
+        .set({ status: "done", result: result ?? null, finishedAt: new Date() })
+        .where(eq(jobs.id, jobId))
+      logDevelopmentEvent("job.done", { jobId, type: input.type })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // A cancelled job did not go wrong, so it is not reported as failed — the tray
+      // should show "you stopped this", not an error the user might try to diagnose.
+      const cancelled = controller.signal.aborted
+      await db
+        .update(jobs)
+        .set({
+          status: cancelled ? "cancelled" : "failed",
+          error: cancelled ? null : message,
+          finishedAt: new Date(),
+        })
+        .where(eq(jobs.id, jobId))
+      logDevelopmentEvent(cancelled ? "job.cancelled" : "job.failed", {
+        jobId,
+        type: input.type,
+        error: message,
+      })
+    } finally {
+      progress.delete(jobId)
+      controllers.delete(jobId)
+      announce(input.userId, "status")
+    }
+  })
+
+  logDevelopmentEvent("job.queued", { jobId, type: input.type, label: input.label })
+  return { id: jobId }
+}
+
+/** Stops a running job. Returns false if it already finished or was never here. */
+export function cancelJob(jobId: string): boolean {
+  const controller = controllers.get(jobId)
+  if (!controller) return false
+  controller.abort()
+  return true
+}
+
+export type JobView = {
+  id: string
+  type: string
+  status: string
+  label: string
+  total: number
+  done: number
+  result: unknown
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** This user's recent jobs, newest first, with live progress merged in. */
+export async function listJobs(userId: string, limit = 30): Promise<JobView[]> {
+  const rows = await db
+    .select()
+    .from(jobs)
+    .where(eq(jobs.userId, userId))
+    .orderBy(desc(jobs.createdAt))
+    .limit(limit)
+
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    status: row.status,
+    label: row.label,
+    total: row.total,
+    done: progress.get(row.id) ?? 0,
+    result: row.result ?? null,
+    error: row.error,
+    createdAt: row.createdAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  }))
+}
+
+/**
+ * Live progress for these job ids, straight from memory.
+ *
+ * Lets a progress tick reach the browser without a query: the caller already holds the
+ * row set from its last read and only needs the moving numbers.
+ */
+export function progressSnapshot(jobIds: string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const id of jobIds) {
+    const done = progress.get(id)
+    if (done !== undefined) out[id] = done
+  }
+  return out
+}
+
+/** How many jobs are running or waiting, per lane — for a health check or the tray. */
+export function laneDepths(): Record<string, { running: number; waiting: number }> {
+  return Object.fromEntries(
+    Object.entries(lanes).map(([name, queue]) => [
+      name,
+      { running: queue.pending, waiting: queue.size },
+    ]),
+  )
+}
+
+/**
+ * Marks every unfinished job as interrupted, once, at boot.
+ *
+ * Nothing is retried. The work only ever existed as a function in the previous process,
+ * so neither a `running` nor a `queued` job can be resumed — and re-running a generation
+ * that was eight minutes in would pay the model twice and risk writing its output twice.
+ * The honest move is to say so and let the user start it again. `tsx watch` restarts on
+ * every save, so in development this runs often.
+ */
+export async function recoverInterruptedJobs(): Promise<number> {
+  const stranded = await db
+    .update(jobs)
+    .set({ status: "failed", error: "interrupted", finishedAt: new Date() })
+    .where(inArray(jobs.status, [...LIVE_STATUSES]))
+    .returning({ id: jobs.id })
+
+  if (stranded.length > 0) {
+    logDevelopmentEvent("job.interrupted_on_boot", { count: stranded.length })
+  }
+  return stranded.length
+}

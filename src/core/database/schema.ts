@@ -263,6 +263,17 @@ export const testQuestions = pgTable("test_questions", {
    * only listening questions ever have one.
    */
   audioKey: text(),
+  /**
+   * One Finnish line framing a listening question: what kind of recording it is and who
+   * is speaking, read before pressing Play.
+   *
+   * Separate from `passage` because `passage` is what the voice says, verbatim. A
+   * "Kuulutus:" header or an "Aino:" speaker label written into the passage gets spoken
+   * aloud, which is why the framing needs a column of its own. Never contains the
+   * answer — `withoutAnswerLeak` clears it if it does. Null on every question generated
+   * before this existed, and on every skill but listening.
+   */
+  situation: text(),
 }, (t) => [
   index("test_questions_session_id_idx").on(t.sessionId)
 ])
@@ -569,3 +580,40 @@ export const chatbotMessagesRelations = relations(chatbotMessages, ({ one }) => 
     references: [chatbotConversations.id],
   }),
 }))
+
+/**
+ * Background work a user is waiting on.
+ *
+ * One row per demanding job — exam generation, test generation, lecture extraction,
+ * speech synthesis — so that a job's life stops depending on the browser connection that
+ * started it. Previously the connection *was* the job: `taxi-exam`'s stream aborted the
+ * model call on socket close, and `tests` held its state in a process-local Map. This row
+ * is what the notification tray reads, and what survives a navigation or a reload.
+ *
+ * **Deliberately no `progress` column.** A generation ticks once per question, and writing
+ * each tick would be a database round trip per tick — enough to keep a serverless Postgres
+ * from ever suspending. Live progress is held in memory by `core/jobs/queue.ts`. A restart
+ * interrupts the job regardless, which is what makes a persisted count meaningless rather
+ * than merely redundant.
+ */
+export const jobs = pgTable("jobs", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  /** "taxi-generate" | "test-generate" | "lecture-extract" | "tts-synthesize" */
+  type: text().notNull(),
+  /** queued | running | done | failed */
+  status: text().notNull().default("queued"),
+  /** Shown in the tray, e.g. "20 questions — Traffic rules". */
+  label: text().notNull(),
+  /** Progress denominator; 0 when the job has no countable steps. */
+  total: integer().notNull().default(0),
+  /** Whatever the caller needs to act on a finished job, e.g. `{ sessionId }`. */
+  result: jsonb(),
+  /** Set only on failure. "interrupted" marks a job orphaned by a restart. */
+  error: text(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  startedAt: timestamp({ withTimezone: true }),
+  finishedAt: timestamp({ withTimezone: true }),
+}, (t) => [
+  index("jobs_user_id_created_at_idx").on(t.userId, t.createdAt),
+])

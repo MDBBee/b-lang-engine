@@ -11,6 +11,27 @@ import { getModelsForTask, taxiExamModelRejection } from "../../../core/llm/cata
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "../questions.js";
 import { getUserSettings } from "../../settings/service.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
+import { enqueueJob } from "../../../core/jobs/queue.js";
+import { allocateSectionCounts, countPlannedQuestions } from "../services/allocation.service.js";
+
+/**
+ * How many questions a run will actually produce.
+ *
+ * Not `input.questionCount`: for `sectionId: "all"` that figure means N *per section*, so
+ * taking it as the total would leave the tray's progress bar stuck near the start.
+ */
+function plannedTotal(input: GenerateTaxiExamInput): number {
+  return countPlannedQuestions(allocateSectionCounts(input.questionCount, input.sectionId));
+}
+
+/** The tray's one-line description of a run. */
+function generationLabel(input: GenerateTaxiExamInput, total: number): string {
+  const section =
+    input.sectionId === "all"
+      ? "all sections"
+      : TAXI_EXAM_SECTIONS.find((candidate) => candidate.id === input.sectionId)?.title ?? input.sectionId;
+  return `${total} question${total === 1 ? "" : "s"} — ${section}`;
+}
 
 const localPlanRequestSchema = z.object({
   model: z.string().min(1).max(200),
@@ -190,6 +211,95 @@ export class GenerationController {
   }
 
   /** Stream validated questions to the admin preview without saving them. */
+  /**
+   * Queue a generation and answer immediately with its job id.
+   *
+   * Replaces holding the connection open for the length of the run. Previously a
+   * navigation closed the socket, which aborted the model calls and wasted whatever they
+   * had already cost; now the run belongs to a job row, the tray follows it from any page,
+   * and closing the tab changes nothing.
+   */
+  async generateQueued(req: AuthRequest, res: Response) {
+    const clientRequestId = req.get("x-client-request-id") ?? undefined;
+    try {
+      const validated = generateTaxiExamSchema.parse(req.body);
+      const userId = req.user!.id;
+
+      // Ollama model names are the user's own, so only the cloud catalogue is checked.
+      if (validated.provider === "openrouter") {
+        const rejection = await taxiExamModelRejection(validated.model);
+        if (rejection) {
+          return res.status(400).json({ error: rejection, code: "UNSUPPORTED_MODEL" });
+        }
+      }
+
+      const total = plannedTotal(validated);
+
+      const job = await enqueueJob(
+        {
+          userId,
+          type: "taxi-generate",
+          label: generationLabel(validated, total),
+          total,
+        },
+        async ({ onProgress, signal }) => {
+          const summary = await this.orchestrator.streamGeneration(userId, validated, null, {
+            clientRequestId,
+            signal,
+            // Only the counters reach the tray. The questions themselves need no
+            // forwarding: each one is already written to the bank as it validates.
+            onEvent: (_type, data) => {
+              const done = (data as { done?: number }).done;
+              if (typeof done === "number") onProgress(done);
+            },
+          });
+
+          // A run that produced nothing is a failed job, whatever the stream called it.
+          // The orchestrator reports "partial" for an empty result, which would otherwise
+          // reach the tray as a finished job showing "Ready" over zero questions — seen
+          // for real when a catalogue model stopped being free and every task 404'd.
+          if (summary.questionCount === 0 && !summary.cancelled) {
+            throw new TaxiExamError(
+              summary.failures?.[0]?.message ?? "No questions could be generated.",
+              502,
+              "GENERATION_PRODUCED_NOTHING",
+            );
+          }
+
+          return summary;
+        },
+      );
+
+      logDevelopmentEvent("taxi_exam.generation.queued", {
+        clientRequestId,
+        userId,
+        jobId: job.id,
+        provider: validated.provider,
+        model: validated.model,
+        sectionId: validated.sectionId,
+        total,
+      });
+      logLine(`[taxi-exam] generation.queued ${JSON.stringify({ clientRequestId, userId, jobId: job.id, total })}`);
+
+      return res.status(202).json({ jobId: job.id, total });
+    } catch (error) {
+      logDevelopmentEvent("taxi_exam.generation.queue_failed", {
+        clientRequestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (error instanceof TaxiExamError) {
+        return res.status(error.status).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({
+          error: error.issues[0]?.message ?? "Invalid generation settings.",
+          code: "VALIDATION_ERROR",
+        });
+      }
+      return res.status(500).json({ error: "Could not queue the generation", code: "INTERNAL_ERROR" });
+    }
+  }
+
   async generate(req: AuthRequest, res: Response) {
     const startedAt = Date.now();
     const clientRequestId = req.get("x-client-request-id") ?? null;

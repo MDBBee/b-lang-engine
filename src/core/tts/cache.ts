@@ -13,43 +13,66 @@
 import { createHash } from "node:crypto"
 import { env } from "../config.js"
 import { getFileUrl, uploadBuffer } from "../storage/s3.js"
-import { synthesizeFinnish } from "./piper.js"
+import { synthesizeFinnish, voiceInstalled, TtsError } from "./piper.js"
+import { synthesizeOpenRouter } from "./openrouter.js"
+import { voiceFormat, voiceVersion, type Voice } from "./voice.js"
+import { apiKeyFor } from "../llm/catalogue.js"
 import { logDevelopmentEvent } from "../logging.js"
-
-/**
- * Bumped when the voice or the speaking rate changes, so recordings made by an older
- * voice are not served alongside new ones that sound different.
- */
-const VOICE_VERSION = "fi-harri-medium-int8-r1.0"
 
 /** How long a playback URL stays valid. Long enough to replay without re-fetching. */
 const URL_LIFETIME_SECONDS = 6 * 60 * 60
 
 /**
- * Content-addressed: the same Finnish text always lands on the same object, so two
- * questions that share a script share one recording instead of storing it twice.
+ * Content-addressed on the text *and* the voice, so the same script read by two voices
+ * is two objects. Two questions sharing a script still share one recording.
+ *
+ * Exported because a caller holding an older key has no other way to tell whether it
+ * belongs to the voice in force now: the bucket cannot be listed, so the key has to be
+ * recomputed and compared rather than looked up.
  */
-function audioKey(text: string): string {
-  const hash = createHash("sha256").update(`${VOICE_VERSION}|${text}`).digest("hex")
-  return `${env.AWS_S3_PREFIX}/tts/fi/${hash}.wav`
+export function audioKeyFor(text: string, voice: Voice): string {
+  const hash = createHash("sha256").update(`${voiceVersion(voice)}|${text.trim()}`).digest("hex")
+  return `${env.AWS_S3_PREFIX}/tts/fi/${hash}.${voiceFormat(voice).extension}`
 }
 
-/** Synthesises this text, stores the WAV, and returns the key to remember it by. */
-export async function storeFinnishAudio(text: string): Promise<string> {
+/** Synthesises this text in the given voice, stores it, and returns its key. */
+export async function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
   const trimmed = text.trim()
-  const key = audioKey(trimmed)
+  const key = audioKeyFor(trimmed, voice)
+  const { contentType } = voiceFormat(voice)
 
   const startedAt = Date.now()
-  const wav = await synthesizeFinnish(trimmed)
-  await uploadBuffer(key, wav, "audio/wav")
+  const audio = await synthesize(trimmed, voice)
+  await uploadBuffer(key, audio, contentType)
 
   logDevelopmentEvent("tts.synthesised", {
+    provider: voice.provider,
+    model: voice.provider === "openrouter" ? voice.model : "piper",
     characters: trimmed.length,
-    bytes: wav.length,
+    bytes: audio.length,
     durationMs: Date.now() - startedAt,
   })
 
   return key
+}
+
+/**
+ * The Piper check lives in this branch rather than ahead of it: a server with no voice
+ * files installed can still speak through a cloud model, and checking first would have
+ * failed that with "the Finnish voice is not installed".
+ */
+async function synthesize(text: string, voice: Voice): Promise<Buffer> {
+  if (voice.provider === "server") {
+    if (!voiceInstalled()) {
+      throw new TtsError(
+        "The local Finnish voice is not installed on the server. Ask an admin to choose another TTS model in Settings.",
+        "TTS_VOICE_MISSING",
+        503,
+      )
+    }
+    return synthesizeFinnish(text)
+  }
+  return synthesizeOpenRouter(text, voice.model, voice.label, await apiKeyFor(voice.model))
 }
 
 /** A temporary URL the browser can play. */

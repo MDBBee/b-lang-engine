@@ -3,7 +3,7 @@ import type { Response } from "express"
 import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateSettingsSchema, updatePlacementSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
-import { LLM_PROVIDERS } from "../../core/llm/models.js"
+import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
 import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
 
 const router = Router()
@@ -23,6 +23,9 @@ router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Respo
     models: (await getModelsForTask(CHAT_TASK)).map(toOption),
     // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
     generateModels: (await getModelsForTask(GENERATE_TASK)).map(toOption),
+    // Speech has its own provider list, and the server provider its own single voice.
+    ttsProviders: TTS_PROVIDERS,
+    serverTtsModels: SERVER_TTS_MODELS,
     // TTS models (audio-tts application) for the TTS model setting.
     ttsModels: (await getModelsForApplication("audio-tts")).map(toOption),
   })

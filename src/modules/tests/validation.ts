@@ -63,6 +63,9 @@ export const updateTestQuestionSchema = z
   .object({
     question: z.string().min(1, "Question cannot be empty").max(2000).optional(),
     passage: z.string().max(10000).nullable().optional(),
+    // Editable like the passage: a framing line the leak check cleared, or the model
+    // never wrote, is something an admin should be able to put right by hand.
+    situation: z.string().max(300).nullable().optional(),
     options: z.array(z.string().min(1).max(700)).min(2, "A question needs at least two options").max(6).optional(),
     correctAnswer: z.string().min(1, "Correct answer cannot be empty").max(2000).optional(),
   })

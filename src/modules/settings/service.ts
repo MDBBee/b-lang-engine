@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings, user } from "../../core/database/schema.js"
-import { getModelList, isModelEnabledFor, getModelsForApplication } from "../../core/llm/catalogue.js"
-import type { LlmTask } from "../../core/llm/models.js"
+import { getModelList, isModelEnabledFor, getModelsForApplication, findModel } from "../../core/llm/catalogue.js"
+import type { Voice } from "../../core/tts/voice.js"
+import { LOCAL_TTS_PROVIDER, SERVER_TTS_MODEL, type LlmTask } from "../../core/llm/models.js"
 import type { UpdateSettingsInput } from "./validation.js"
 
 export class SettingsError extends Error {
@@ -27,9 +28,41 @@ async function catalogueDefault(task: LlmTask): Promise<string> {
   return first ?? ""
 }
 
-async function catalogueDefaultTts(): Promise<string> {
+/**
+ * The provider decides the default, and the local provider is the default provider:
+ * Piper is the only one of them with a voice actually wired to `core/tts/`.
+ */
+async function defaultTtsModel(provider: string = LOCAL_TTS_PROVIDER): Promise<string> {
+  if (provider === LOCAL_TTS_PROVIDER) return SERVER_TTS_MODEL
   const [first] = await getModelsForApplication("audio-tts")
   return first?.value ?? ""
+}
+
+/**
+ * The voice in force for this user's tier.
+ *
+ * This is what makes the TTS setting mean something: the provider chosen here decides
+ * which synthesiser runs, rather than every call going to Piper regardless. Ollama is
+ * refused rather than ignored — it is in `TTS_PROVIDERS` through the `LLM_PROVIDERS`
+ * spread and serves no speech, so choosing it has to say so instead of playing Piper
+ * and looking as though the choice took effect.
+ */
+export async function ttsVoiceFor(userId: string): Promise<Voice> {
+  const { ttsProvider, ttsModel } = await getUserSettings(userId)
+  const provider = ttsProvider ?? LOCAL_TTS_PROVIDER
+
+  if (provider === LOCAL_TTS_PROVIDER) return { provider: "server" }
+
+  if (provider === "openrouter" && ttsModel) {
+    const model = await findModel(ttsModel)
+    return { provider: "openrouter", model: ttsModel, label: model?.label ?? ttsModel }
+  }
+
+  throw new SettingsError(
+    `"${provider}" cannot produce speech. Ask an admin to choose another TTS model in Settings.`,
+    "TTS_PROVIDER_UNAVAILABLE",
+    501,
+  )
 }
 
 async function usable(provider: string, model: string, task: LlmTask): Promise<boolean> {
@@ -39,6 +72,7 @@ async function usable(provider: string, model: string, task: LlmTask): Promise<b
 
 async function usableTts(provider: string, model: string): Promise<boolean> {
   if (!model) return false
+  if (provider === LOCAL_TTS_PROVIDER) return model === SERVER_TTS_MODEL
   if (provider === "ollama") return true
   const list = await getModelsForApplication("audio-tts")
   return list.some((m) => m.value === model)
@@ -68,8 +102,8 @@ export async function getUserSettings(userId: string) {
       defaultModel: await catalogueDefault(CHAT_TASK),
       generateProvider: "openrouter",
       generateModel: await catalogueDefault(GENERATE_TASK),
-      ttsProvider: "openrouter",
-      ttsModel: await catalogueDefaultTts(),
+      ttsProvider: LOCAL_TTS_PROVIDER,
+      ttsModel: await defaultTtsModel(),
     }
   }
 
@@ -84,9 +118,9 @@ export async function getUserSettings(userId: string) {
     generateModel: (await usable(settings.generateProvider, savedGenerateModel, GENERATE_TASK))
       ? savedGenerateModel
       : await catalogueDefault(GENERATE_TASK),
-    ttsModel: (await usableTts(settings.ttsProvider ?? "openrouter", savedTtsModel))
+    ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel))
       ? savedTtsModel
-      : await catalogueDefaultTts(),
+      : await defaultTtsModel(settings.ttsProvider ?? LOCAL_TTS_PROVIDER),
   }
 }
 
@@ -101,8 +135,8 @@ export async function getModelPlacement() {
         defaultModel: await catalogueDefault(CHAT_TASK),
         generateProvider: "openrouter",
         generateModel: await catalogueDefault(GENERATE_TASK),
-        ttsProvider: "openrouter",
-        ttsModel: await catalogueDefaultTts(),
+        ttsProvider: LOCAL_TTS_PROVIDER,
+        ttsModel: await defaultTtsModel(),
       }
     }
     const savedGenerateModel = row.generateModel ?? ""
@@ -116,10 +150,10 @@ export async function getModelPlacement() {
       generateModel: (await usable(row.generateProvider, savedGenerateModel, GENERATE_TASK))
         ? savedGenerateModel
         : await catalogueDefault(GENERATE_TASK),
-      ttsProvider: row.ttsProvider ?? "openrouter",
-      ttsModel: (await usableTts(row.ttsProvider ?? "openrouter", savedTtsModel))
+      ttsProvider: row.ttsProvider ?? LOCAL_TTS_PROVIDER,
+      ttsModel: (await usableTts(row.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel))
         ? savedTtsModel
-        : await catalogueDefaultTts(),
+        : await defaultTtsModel(row.ttsProvider ?? LOCAL_TTS_PROVIDER),
     }
   }
 
@@ -137,7 +171,7 @@ export async function updateModelPlacement(input: {
     if (data.generateProvider === "openrouter" && data.generateModel && !(await isModelEnabledFor(data.generateModel, GENERATE_TASK))) {
       throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
     }
-    if (data.ttsProvider === "openrouter" && data.ttsModel && !(await usableTts("openrouter", data.ttsModel))) {
+    if (data.ttsModel && !(await usableTts(data.ttsProvider ?? LOCAL_TTS_PROVIDER, data.ttsModel))) {
       throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
     }
     const generatePair = {
@@ -181,7 +215,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
   if (input.generateProvider === "openrouter" && input.generateModel && !(await isModelEnabledFor(input.generateModel, GENERATE_TASK))) {
     throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
   }
-  if (input.ttsProvider === "openrouter" && input.ttsModel && !(await usableTts("openrouter", input.ttsModel))) {
+  if (input.ttsModel && !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel))) {
     throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
   }
   const generatePair = {

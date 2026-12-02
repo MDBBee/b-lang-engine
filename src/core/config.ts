@@ -29,6 +29,14 @@ const envSchema = z.object({
   TTS_MODEL_DIR: z.string().default("models/vits-piper-fi_FI-harri-medium-int8"),
   /** Threads the voice may use. Two keeps synthesis quick without starving the API. */
   TTS_THREADS: z.coerce.number().int().min(1).max(8).default(2),
+  /**
+   * How many model-backed generations may run at once.
+   *
+   * These jobs wait on OpenRouter rather than burning CPU, so the ceiling is memory and
+   * the model's own rate limit, not cores. Raise it if generations queue up; lower it if
+   * free-tier models start returning 429 in bursts.
+   */
+  JOB_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(12),
 })
 
 export type Env = z.infer<typeof envSchema>
