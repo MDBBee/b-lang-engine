@@ -11,7 +11,8 @@ import { QuestionCounter } from "./question-counter.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
-import { audioKeyFor, playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
+import { playbackUrl } from "../../core/tts/cache.js"
+import { ensureAudioKey, warmListeningAudio } from "./audio-warm.js"
 import {
   getPromptBuilder,
   buildMixedPrompt,
@@ -315,6 +316,15 @@ export async function generateTest(
       }))
     )
     .returning()
+
+  // Recorded now rather than on the first Play, so the student never waits for synthesis.
+  // Enqueued and forgotten: the test is already saved and stays usable either way.
+  warmListeningAudio({
+    userId,
+    testName: name,
+    questions: insertedQuestions,
+    sessionSubtest: subtest,
+  })
 
   return {
     test: testSession,
@@ -1218,23 +1228,12 @@ export async function questionAudio(testId: string, questionId: string, userId: 
   // speaker its own voice, and strips them so they are never spoken. The stored passage
   // and the transcript the student can reveal keep them, so a dialogue still reads as
   // two speakers on screen.
-  const script = question.passage
+  //
+  // Normally this is already recorded — generation warms a test's listening questions —
+  // and then it is only a key comparison and a signature. Synthesis here is the fallback
+  // for a question whose warm failed, or whose voice has since changed in Settings.
   const voice = await ttsVoiceFor(userId)
+  const { key, cached } = await ensureAudioKey(question, voice)
 
-  // A stored recording is reused only when it was made by the voice now in force. The
-  // key is recomputed rather than trusted because switching model in Settings has to
-  // change what the student hears — handing back the old key would make the switch look
-  // as though it had done nothing. Recomputing costs no synthesis and no round trip.
-  const expectedKey = audioKeyFor(script, voice)
-  if (question.audioKey === expectedKey) {
-    return { url: await playbackUrl(question.audioKey), cached: true }
-  }
-
-  const audioKey = await storeFinnishAudio(script, voice)
-  await db
-    .update(testQuestions)
-    .set({ audioKey })
-    .where(eq(testQuestions.id, questionId))
-
-  return { url: await playbackUrl(audioKey), cached: false }
+  return { url: await playbackUrl(key), cached }
 }

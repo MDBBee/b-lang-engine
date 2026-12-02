@@ -198,9 +198,32 @@ export function cancelJob(jobId: string): boolean {
   return true
 }
 
+/** Who set a job going: the user, or the app of its own accord. */
+export type JobOrigin = "app" | "user"
+
+/**
+ * Types the app starts by itself, as a consequence of something else the user did.
+ *
+ * The difference matters to the user, not to the queue: work they asked for may announce
+ * itself when it finishes, work the app decided to do on its own must wait quietly in the
+ * tray to be looked at. Warming a generated test's audio is the app's own idea — the user
+ * asked for a test, not for a recording.
+ *
+ * Derived from the type rather than stored on the row, because today each type has exactly
+ * one enqueue site, so the type already carries the answer. A column is what this needs the
+ * day one type is started both ways.
+ */
+const AUTOMATIC_TYPES = new Set<string>(["tts-synthesize"])
+
+export function jobOrigin(type: string): JobOrigin {
+  return AUTOMATIC_TYPES.has(type) ? "app" : "user"
+}
+
 export type JobView = {
   id: string
   type: string
+  /** Whether the user started this, or the app did. Decides how loudly it is reported. */
+  origin: JobOrigin
   status: string
   label: string
   total: number
@@ -223,6 +246,7 @@ export async function listJobs(userId: string, limit = 30): Promise<JobView[]> {
   return rows.map((row) => ({
     id: row.id,
     type: row.type,
+    origin: jobOrigin(row.type),
     status: row.status,
     label: row.label,
     total: row.total,

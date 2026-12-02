@@ -34,7 +34,8 @@ export async function synthesizeOpenRouter(
   label: string,
   apiKey: string,
   voice?: string | null,
-): Promise<Buffer> {
+  format: "mp3" | "pcm" = "mp3",
+): Promise<{ audio: Buffer; pcm: { rate: number; channels: number } | null }> {
   let response: Response
   try {
     response = await fetch(SPEECH_URL, {
@@ -45,7 +46,7 @@ export async function synthesizeOpenRouter(
         input: text,
         // Omitted when unset: an empty string is rejected as an invalid voice id.
         ...(voice ? { voice } : {}),
-        response_format: "mp3",
+        response_format: format,
       }),
     })
   } catch (error) {
@@ -59,7 +60,46 @@ export async function synthesizeOpenRouter(
 
   const audio = Buffer.from(await response.arrayBuffer())
   if (!audio.length) throw failed(label, "it returned no audio")
-  return audio
+
+  // PCM is handed back raw, with the rate the response stated. A dialogue is several
+  // calls, and raw PCM is the only form that can be joined before one header is added —
+  // concatenating finished WAVs would bury a 44-byte header mid-stream.
+  if (format !== "pcm") return { audio, pcm: null }
+
+  const contentType = response.headers.get("content-type") ?? ""
+  const rate = Number(/rate=(\d+)/.exec(contentType)?.[1])
+  const channels = Number(/channels=(\d+)/.exec(contentType)?.[1] ?? 1)
+  if (!rate || !channels) {
+    throw failed(label, `it returned PCM without a sample rate (content-type "${contentType}")`)
+  }
+  return { audio, pcm: { rate, channels } }
+}
+
+/**
+ * A WAV header for joined PCM, so a browser can play it.
+ *
+ * The rate is never guessed: a wrong one plays the voice at the wrong pitch and speed,
+ * and it is absent from the declared parameters, so it comes from the response that
+ * carried the samples.
+ */
+export function wrapPcmAsWav(pcm: Buffer, rate: number, channels: number): Buffer {
+  const header = Buffer.alloc(44)
+  const bytesPerSample = 2
+  header.write("RIFF", 0, "ascii")
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write("WAVE", 8, "ascii")
+  header.write("fmt ", 12, "ascii")
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(channels, 22)
+  header.writeUInt32LE(rate, 24)
+  header.writeUInt32LE(rate * channels * bytesPerSample, 28)
+  header.writeUInt16LE(channels * bytesPerSample, 32)
+  header.writeUInt16LE(16, 34)
+  header.write("data", 36, "ascii")
+  header.writeUInt32LE(pcm.length, 40)
+
+  return Buffer.concat([header, pcm])
 }
 
 /** OpenRouter reports errors as `{ error: { message } }`; fall back to the raw body. */

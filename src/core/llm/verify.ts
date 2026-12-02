@@ -111,6 +111,22 @@ export async function fetchOpenRouterModels(application: LlmApplication = "text-
   throw new VerifyError("OpenRouter model list answered no data.", "DECLARE_FAILED", 502)
 }
 
+/**
+ * The dedicated speech listing — the only one that declares voices.
+ *
+ * The two listings carry different things and neither is a superset. Measured:
+ * `?output_modality=speech` has 43 entries including the `:free` routing variants but
+ * **0** declaring voices, while `/audio/speech/models` has 39 entries, no `:` suffixes,
+ * and **34** declaring voices. So labels and pricing come from the first and voices from
+ * this one, matched by base id.
+ */
+async function fetchDedicatedSpeechModels(): Promise<OpenRouterModel[]> {
+  const response = await fetch(OPENROUTER_TTS_DEDICATED_URL)
+  if (!response.ok) throw new VerifyError("OpenRouter speech model list is unavailable.", "DECLARE_FAILED", 502)
+  const payload = (await response.json()) as { data?: OpenRouterModel[] }
+  return payload.data ?? []
+}
+
 /** Stage 1: read the provider's declared capabilities from OpenRouter's public list. */
 export async function declareModel(value: string, application: LlmApplication = "text-vision"): Promise<DeclaredCapabilities> {
   const model = (await fetchOpenRouterModels(application)).find((candidate) => candidate.id === value)
@@ -120,26 +136,69 @@ export async function declareModel(value: string, application: LlmApplication = 
   const declared = declaredFrom(model, value, application)
   if (application === "audio-tts") {
     try {
-      const dedicated = (await fetchOpenRouterModels("audio-tts")).find((candidate) => candidate.id === value)
-      // The dedicated endpoint is the one with voices; re-fetch it directly for the single model.
-      const single = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${value}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-      const entry = (single as { data?: OpenRouterModel } | null)?.data ?? dedicated
-      if (entry) {
-        const speechModality = (entry.output_modalities ?? []).find((m) => m?.type === "speech")
-        const params = speechModality?.supported_parameters
-        const voices = params && typeof params === "object" && !Array.isArray(params) && params.voice && typeof params.voice === "object" && "values" in params.voice
-          ? (params.voice as { values?: string[] }).values ?? []
-          : []
-        const formats = params && typeof params === "object" && !Array.isArray(params) && params.response_format && typeof params.response_format === "object" && "values" in params.response_format
-          ? (params.response_format as { values?: string[] }).values ?? []
-          : []
-        declared.declaredTtsParams = { voices, formats }
-      }
+      declared.declaredTtsParams = await declaredSpeechParams(value)
     } catch {
       declared.declaredTtsParams = null
     }
   }
   return declared
+}
+
+/**
+ * The ids to try when looking a catalogue model up on the speech endpoint, narrowest
+ * first.
+ *
+ * Catalogue ids name a routing variant; the speech endpoint names the base model and
+ * **no id on it carries a `:` suffix**, so matching on the full id never found anything
+ * and every model declared no voices at all. Two layers have to come off, and they are
+ * different things:
+ *
+ * - `:free` — the routing suffix. `heygen/heygen-voice-1-turbo:free` needs only this.
+ * - a trailing `-free` in the slug itself. `fish-audio/s2.1-pro-free:free` is listed as
+ *   `fish-audio/s2.1-pro`, so without this Fish still declared nothing.
+ *
+ * Tried in order, so a model genuinely named `…-free` matches itself before the
+ * shortened form is considered.
+ */
+function lookupIds(value: string): string[] {
+  const base = value.split(":")[0]
+  const withoutFree = base.replace(/-free$/, "")
+  return base === withoutFree ? [value, base] : [value, base, withoutFree]
+}
+
+function enumValues(params: Record<string, unknown> | undefined, name: string): string[] {
+  const param = params?.[name]
+  if (!param || typeof param !== "object" || Array.isArray(param)) return []
+  const values = (param as { values?: unknown }).values
+  return Array.isArray(values) ? values.filter((v): v is string => typeof v === "string") : []
+}
+
+/**
+ * The voices and formats a speech model declares.
+ *
+ * Read from the dedicated list endpoint. The per-model URL
+ * (`/audio/speech/models/<id>`) is **not** used: it answers 404 even for a model that
+ * demonstrably works, which is what made this look unavailable.
+ *
+ * `voices` is empty for a model whose `voice` parameter is typed `unknown` rather than an
+ * enum — Fish Audio takes a reference id from the caller's own voice library instead of a
+ * fixed set, so an empty list here means "ask the provider", not "no voices".
+ */
+async function declaredSpeechParams(value: string): Promise<DeclaredCapabilities["declaredTtsParams"]> {
+  const models = await fetchDedicatedSpeechModels()
+  let entry: OpenRouterModel | undefined
+  for (const id of lookupIds(value)) {
+    entry = models.find((candidate) => candidate.id === id)
+    if (entry) break
+  }
+  if (!entry) return { voices: [], formats: [] }
+
+  const params = (entry.output_modalities ?? []).find((m) => m?.type === "speech")?.supported_parameters
+  const record = params && typeof params === "object" && !Array.isArray(params)
+    ? (params as Record<string, unknown>)
+    : undefined
+
+  return { voices: enumValues(record, "voice"), formats: enumValues(record, "response_format") }
 }
 
 /** Read one OpenRouter list entry into the columns the catalogue stores. */
@@ -182,6 +241,8 @@ async function probeTts(value: string, declared: DeclaredCapabilities | null, no
   const params = declared?.declaredTtsParams
   const voices = params?.voices ?? []
   const formats = params?.formats ?? []
+  // The same preference the synthesiser uses, so a passing probe proves the call the app
+  // will actually make: mp3 where offered, otherwise pcm, which is wrapped as WAV.
   const voice = voices[0]
   const format = formats.includes("mp3") ? "mp3" : formats.includes("pcm") ? "pcm" : (formats[0] ?? "mp3")
 

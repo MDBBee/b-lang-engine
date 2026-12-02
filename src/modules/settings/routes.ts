@@ -4,10 +4,38 @@ import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/mid
 import { updateSettingsSchema, updatePlacementSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
-import { finnishVoices } from "../../core/tts/fish-voices.js"
+import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
 import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
 
 const router = Router()
+
+/**
+ * The voices each TTS model offers.
+ *
+ * Declared voices come from verification, which reads OpenRouter's speech listing — that
+ * is the general case and needs no provider-specific code. Fish Audio is the exception:
+ * its `voice` parameter is typed `unknown` rather than an enum because it takes a
+ * reference id from Fish's own library, so for a model that declares none, the library is
+ * consulted and filtered to Finnish. A model that declares nothing and is not Fish gets
+ * an empty list, which the picker shows as "provider default" only.
+ */
+async function voicesByModel(): Promise<Record<string, TtsVoiceOption[]>> {
+  const models = await getModelsForApplication("audio-tts")
+  const entries = await Promise.all(
+    models.map(async (model) => {
+      const declared = (model.declaredTtsParams as { voices?: string[] } | null)?.voices ?? []
+      if (declared.length) {
+        return [
+          model.value,
+          declared.map((id) => ({ id, label: id, gender: "unknown" as const, sampleUrl: "" })),
+        ] as const
+      }
+      const fallback = /fish/i.test(model.vendor ?? "") || model.value.startsWith("fish-audio/")
+      return [model.value, fallback ? await finnishVoices() : []] as const
+    }),
+  )
+  return Object.fromEntries(entries)
+}
 
 // Projected on purpose: the view needs these four, not the probe bookkeeping.
 const toOption = (model: Awaited<ReturnType<typeof getModelsForTask>>[number]) => ({
@@ -29,10 +57,9 @@ router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Respo
     serverTtsModels: SERVER_TTS_MODELS,
     // TTS models (audio-tts application) for the TTS model setting.
     ttsModels: (await getModelsForApplication("audio-tts")).map(toOption),
-    // Finnish voices a cloud model can speak in. Read from Fish's public library
-    // because OpenRouter publishes none, and empty when it cannot be reached — the rest
-    // of the page must still render.
-    ttsVoices: await finnishVoices(),
+    // Voices per TTS model, keyed by model id: each model has its own set and an id
+    // from one is invalid on another, so a single shared list would save a wrong value.
+    ttsVoicesByModel: await voicesByModel(),
   })
 })
 

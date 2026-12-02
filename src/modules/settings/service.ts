@@ -47,6 +47,20 @@ async function defaultTtsModel(provider: string = LOCAL_TTS_PROVIDER): Promise<s
  * spread and serves no speech, so choosing it has to say so instead of playing Piper
  * and looking as though the choice took effect.
  */
+/**
+ * The wire format to ask a speech model for.
+ *
+ * mp3 where the model offers it, because it is a tenth the size of PCM over the wire.
+ * A model that offers only PCM (HeyGen) is still usable: the samples get a WAV header.
+ * mp3 is the fallback for a model that declares nothing, which is what an unverified
+ * model looks like.
+ */
+function preferredFormat(declared: { formats?: string[] } | null | undefined): "mp3" | "pcm" {
+  const formats = declared?.formats ?? []
+  if (formats.includes("mp3")) return "mp3"
+  return formats.includes("pcm") ? "pcm" : "mp3"
+}
+
 export async function ttsVoiceFor(userId: string): Promise<Voice> {
   const settings = await getUserSettings(userId)
   const { ttsProvider, ttsModel } = settings
@@ -62,6 +76,7 @@ export async function ttsVoiceFor(userId: string): Promise<Voice> {
       label: model?.label ?? ttsModel,
       // Order matters: the first voice reads an announcement or the first speaker.
       voices: [settings.ttsVoice ?? "", settings.ttsVoiceAlt ?? ""].filter(Boolean),
+      format: preferredFormat(model?.declaredTtsParams as { formats?: string[] } | null),
     }
   }
 

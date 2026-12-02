@@ -14,7 +14,7 @@ import { createHash } from "node:crypto"
 import { env } from "../config.js"
 import { getFileUrl, objectExists, uploadBuffer } from "../storage/s3.js"
 import { synthesizeFinnish, voiceInstalled, TtsError } from "./piper.js"
-import { synthesizeOpenRouter } from "./openrouter.js"
+import { synthesizeOpenRouter, wrapPcmAsWav } from "./openrouter.js"
 import { voiceFormat, voiceVersion, type Voice } from "./voice.js"
 import { assignVoices, speakerTurns } from "./turns.js"
 import { apiKeyFor } from "../llm/catalogue.js"
@@ -56,10 +56,44 @@ async function alreadyStored(key: string): Promise<boolean> {
   }
 }
 
-/** Synthesises this text in the given voice, stores it, and returns its key. */
-export async function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
+/**
+ * Recordings being made right now, by key.
+ *
+ * The stored object is what normally stops a second synthesis, but it only exists once the
+ * first one has *finished*. Two callers arriving during those seconds both miss the HEAD
+ * and both synthesise — which on a cloud voice is also two bills. That window is the
+ * common case rather than a rare race: warming a generated test and opening its page
+ * happen seconds apart, and they ask for the same keys in the same order.
+ *
+ * So a key in flight is shared instead of started again. One entry per key, dropped in
+ * `finally`; afterwards the HEAD takes over, and a HEAD that succeeds is unambiguous.
+ */
+const inFlight = new Map<string, Promise<string>>()
+
+/**
+ * Synthesises this text in the given voice, stores it, and returns its key.
+ *
+ * Concurrent calls for the same text and voice share one synthesis.
+ */
+export function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
   const trimmed = text.trim()
   const key = audioKeyFor(trimmed, voice)
+
+  const started = inFlight.get(key)
+  if (started) {
+    logDevelopmentEvent("tts.joined_in_flight", {
+      provider: voice.provider,
+      characters: trimmed.length,
+    })
+    return started
+  }
+
+  const run = synthesizeAndStore(trimmed, key, voice).finally(() => inFlight.delete(key))
+  inFlight.set(key, run)
+  return run
+}
+
+async function synthesizeAndStore(trimmed: string, key: string, voice: Voice): Promise<string> {
   const { contentType } = voiceFormat(voice)
 
   if (await alreadyStored(key)) {
@@ -113,14 +147,26 @@ async function synthesize(text: string, voice: Voice): Promise<Buffer> {
    * inside the provider's rate limit on a long dialogue.
    */
   const clips: Buffer[] = []
+  let pcm: { rate: number; channels: number } | null = null
+
   for (const turn of turns) {
-    clips.push(
-      await synthesizeOpenRouter(turn.text, voice.model, voice.label, apiKey, turn.voice),
+    const result = await synthesizeOpenRouter(
+      turn.text,
+      voice.model,
+      voice.label,
+      apiKey,
+      turn.voice,
+      voice.format,
     )
+    clips.push(result.audio)
+    pcm ??= result.pcm
   }
 
   if (!clips.length) throw new TtsError("Nothing to speak", "TTS_EMPTY_TEXT", 400)
-  return clips.length === 1 ? clips[0] : Buffer.concat(clips)
+
+  const joined = clips.length === 1 ? clips[0] : Buffer.concat(clips)
+  // One header over the joined samples, never one per turn.
+  return pcm ? wrapPcmAsWav(joined, pcm.rate, pcm.channels) : joined
 }
 
 /** A temporary URL the browser can play. */

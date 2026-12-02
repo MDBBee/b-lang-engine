@@ -19,6 +19,13 @@ export type Voice =
        * Fish read Finnish in a non-Finnish voice.
        */
       voices: string[]
+      /**
+       * The wire format requested, from the model's declared `response_format` values.
+       * Decided when the voice is resolved rather than from the response, because the
+       * cache key — and so the stored object's extension — has to be known before the
+       * call. `pcm` is wrapped as WAV, so it is stored and served as WAV.
+       */
+      format: "mp3" | "pcm"
     }
 
 /**
@@ -36,14 +43,20 @@ const PIPER_VERSION = "fi-harri-medium-int8-r1.0"
 export function voiceVersion(voice: Voice): string {
   return voice.provider === "server"
     ? PIPER_VERSION
-    : `openrouter|${voice.model}|${voice.voices.join("+")}|r1`
+    : `openrouter|${voice.model}|${voice.voices.join("+")}|${voice.format}|r1`
 }
 
-/** How the bytes are stored and served. S3 needs both, and they must agree. */
+/**
+ * How the bytes are stored and served. S3 needs both, and they must agree.
+ *
+ * A `pcm` model is stored as WAV, because the PCM is given a WAV header on the way in —
+ * nothing downstream should know the difference.
+ */
 export function voiceFormat(voice: Voice): { extension: string; contentType: string } {
-  return voice.provider === "server"
-    ? { extension: "wav", contentType: "audio/wav" }
-    : { extension: "mp3", contentType: "audio/mpeg" }
+  if (voice.provider === "server" || voice.format === "pcm") {
+    return { extension: "wav", contentType: "audio/wav" }
+  }
+  return { extension: "mp3", contentType: "audio/mpeg" }
 }
 
 /** What to call this voice in a message to the person who has to act on it. */
