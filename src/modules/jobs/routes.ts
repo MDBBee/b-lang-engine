@@ -1,15 +1,29 @@
 import { Router } from "express"
 import type { NextFunction, Response } from "express"
-import { z } from "zod"
-import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { listJobs, watchJobs, progressSnapshot } from "../../core/jobs/queue.js"
-import { cancelOwnJob } from "./service.js"
+import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { listAllJobs, listJobs, watchJobs, progressSnapshot } from "../../core/jobs/queue.js"
+import { cancelOwnJob, deleteJobsAsAdmin } from "./service.js"
+import { getJobRetentionDays, setJobRetentionDays } from "./retention.js"
+import {
+  deleteJobsBodySchema,
+  jobIdSchema,
+  jobHistoryQuerySchema,
+  retentionBodySchema,
+} from "./validation.js"
 
 const router = Router()
 
-const jobIdSchema = z.object({ id: z.string().uuid("A job id must be a uuid") })
+/**
+ * The tray and the history are two different surfaces with two different audiences.
+ *
+ * Every signed-in user has a tray: it reports the work their own actions started, so
+ * `GET /` and the stream stay on `requireAuth` and show that user's jobs alone. Browsing
+ * and pruning the history is an administrative job and is admin-only — `requireAdmin`
+ * always after `requireAuth`, since it reads the role off the authenticated user — and it
+ * covers **every** user's jobs, which is the point of an admin having it.
+ */
 
-// GET /api/jobs - this user's recent jobs. What the tray reads on load, so it survives
+// GET /api/jobs - this user's 30 most recent. What the tray reads on load, so it survives
 // a reload or a navigation.
 router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
@@ -18,6 +32,68 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextF
     next(error)
   }
 })
+
+// GET /api/jobs/history - every user's jobs over a longer window, for the admin dialog in
+// Settings. Carries the owner's email so a row can be read back to a person.
+router.get(
+  "/history",
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { limit } = jobHistoryQuerySchema.parse(req.query)
+      res.json({ jobs: await listAllJobs(limit) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// DELETE /api/jobs - remove finished jobs, whosever they are. Live jobs are reported back
+// as skipped rather than deleted; see the service for why.
+router.delete(
+  "/",
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { ids } = deleteJobsBodySchema.parse(req.body)
+      res.json(await deleteJobsAsAdmin(ids))
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// GET /api/jobs/retention - how many days finished jobs are kept.
+router.get(
+  "/retention",
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      res.json({ days: await getJobRetentionDays() })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// PATCH /api/jobs/retention - change it, and sweep straight away so the number means
+// something on the list the admin is looking at.
+router.patch(
+  "/retention",
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { days } = retentionBodySchema.parse(req.body)
+      res.json(await setJobRetentionDays(days))
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
 /**
  * GET /api/jobs/stream - live job updates for this user, on any page.

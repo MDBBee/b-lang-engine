@@ -366,6 +366,15 @@ export const appSettings = pgTable("app_settings", {
    */
   ttsVoice: text(),
   ttsVoiceAlt: text(),
+  /**
+   * How many days a finished `jobs` row is kept before cleanup removes it.
+   *
+   * App-wide rather than per-tier, so it is read from the admin row alone — the one place
+   * this table already keeps a choice that is nobody's personal setting. Nullable because
+   * existing rows predate it: null means "use the default", the same convention
+   * `generateModel` follows above.
+   */
+  jobRetentionDays: integer(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 

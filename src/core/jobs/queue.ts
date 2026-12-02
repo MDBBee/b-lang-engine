@@ -16,7 +16,7 @@
 import PQueue from "p-queue"
 import { eq, inArray, desc } from "drizzle-orm"
 import { db } from "../database/index.js"
-import { jobs } from "../database/schema.js"
+import { jobs, user } from "../database/schema.js"
 import { env } from "../config.js"
 import { logDevelopmentEvent } from "../logging.js"
 
@@ -47,6 +47,16 @@ const lanes = {
 
 /** Statuses a job can still move on from. */
 const LIVE_STATUSES = ["queued", "running"] as const
+
+/**
+ * Statuses whose row may be removed.
+ *
+ * A live job's row *is* the job here — the SSE list, the progress lookup and the cancel
+ * path all read it — so deleting one mid-flight would leave work running that nothing
+ * could report on or stop. Shared by the admin delete and by retention cleanup, so the
+ * two cannot come to disagree about what is safe to remove.
+ */
+export const FINISHED_STATUSES = ["done", "failed", "cancelled"] as const
 
 /**
  * Live progress, in memory only.
@@ -87,6 +97,19 @@ export function watchJobs(userId: string, listener: Listener): () => void {
     set.delete(listener)
     if (set.size === 0) listeners.delete(userId)
   }
+}
+
+/**
+ * Something to do after a job is queued, registered once at boot.
+ *
+ * A hook rather than a direct call because the only thing that wants it — retention
+ * cleanup — reads a setting and so belongs to the jobs *module*, while this file is core
+ * infrastructure. Core must not import a feature, so the feature announces itself instead.
+ */
+let afterEnqueue: (() => void) | null = null
+
+export function onJobEnqueued(hook: () => void): void {
+  afterEnqueue = hook
 }
 
 export type JobContext = {
@@ -187,7 +210,21 @@ export async function enqueueJob(
   })
 
   logDevelopmentEvent("job.queued", { jobId, type: input.type, label: input.label })
+  // Never awaited, and throttled by the hook itself: enqueueing must stay a write and a
+  // return, not a write and a sweep.
+  afterEnqueue?.()
   return { id: jobId }
+}
+
+/**
+ * Tells this user's watchers the list has changed.
+ *
+ * For changes that do not come from the queue itself — rows deleted from the history, for
+ * one. Without it the tray would keep showing jobs that no longer exist until some other
+ * job happened to change status.
+ */
+export function announceJobsChanged(userId: string): void {
+  announce(userId, "status")
 }
 
 /** Stops a running job. Returns false if it already finished or was never here. */
@@ -255,6 +292,45 @@ export async function listJobs(userId: string, limit = 30): Promise<JobView[]> {
     error: row.error,
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
+  }))
+}
+
+/** A job as an admin sees it: the same row, plus whose it is. */
+export type AdminJobView = JobView & {
+  userId: string
+  /** Null only if the row outlived its user, which the cascade should prevent. */
+  userEmail: string | null
+}
+
+/**
+ * Every user's recent jobs, newest first. **Admin only** — the route enforces that.
+ *
+ * Separate from `listJobs` rather than a flag on it, because that one runs again on every
+ * status change for every connected tray: joining `user` there would charge all of them
+ * for a column only this screen shows.
+ */
+export async function listAllJobs(limit = 500): Promise<AdminJobView[]> {
+  const rows = await db
+    .select({ job: jobs, email: user.email })
+    .from(jobs)
+    .leftJoin(user, eq(jobs.userId, user.id))
+    .orderBy(desc(jobs.createdAt))
+    .limit(limit)
+
+  return rows.map(({ job, email }) => ({
+    id: job.id,
+    type: job.type,
+    origin: jobOrigin(job.type),
+    status: job.status,
+    label: job.label,
+    total: job.total,
+    done: progress.get(job.id) ?? 0,
+    result: job.result ?? null,
+    error: job.error,
+    createdAt: job.createdAt.toISOString(),
+    finishedAt: job.finishedAt?.toISOString() ?? null,
+    userId: job.userId,
+    userEmail: email,
   }))
 }
 
