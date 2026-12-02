@@ -164,9 +164,11 @@ REQUIREMENTS:
 - 4 options per question
 - "correctAnswer" must be the full text of the correct option, copied exactly from "options" — never a letter or an index
 - Difficulty must match ${level} level
-- "passage" is spoken aloud word for word. Put ONLY the words that are said in it: no
-  "Kuulutus:" header, no speaker labels, no stage directions. The framing goes in
-  "situation" instead.
+- "passage" holds only what is actually said, plus a speaker label on each line of a
+  dialogue ("Aino: ...", one turn per line). The labels are never spoken — they decide
+  which voice reads each turn, so a two-person conversation is heard as two people. Put
+  no stage directions and no "Kuulutus:"-style framing in it; the framing goes in
+  "situation".
 - Return ONLY valid JSON array, no markdown, no explanation
 
 OUTPUT FORMAT:
@@ -263,7 +265,7 @@ export function allocateSkillCounts(questionCount: number): Record<Subtest, numb
 const MIXED_SKILL_SPECS: Record<Subtest, string> = {
   reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
   writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, with no Finnish in it.',
-  listening: 'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage is spoken aloud verbatim, so it holds only the spoken words — no "Kuulutus:" header and no speaker labels.',
+  listening: 'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage holds only what is said, with a speaker label per line in a dialogue ("Aino: ...", one turn per line) — labels are never spoken, they pick the voice. No "Kuulutus:"-style framing in the passage; that goes in "situation".',
   speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
   spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
 }

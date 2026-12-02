@@ -4,6 +4,7 @@ import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/mid
 import { updateSettingsSchema, updatePlacementSchema } from "./validation.js"
 import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
+import { finnishVoices } from "../../core/tts/fish-voices.js"
 import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
 
 const router = Router()
@@ -28,6 +29,10 @@ router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Respo
     serverTtsModels: SERVER_TTS_MODELS,
     // TTS models (audio-tts application) for the TTS model setting.
     ttsModels: (await getModelsForApplication("audio-tts")).map(toOption),
+    // Finnish voices a cloud model can speak in. Read from Fish's public library
+    // because OpenRouter publishes none, and empty when it cannot be reached — the rest
+    // of the page must still render.
+    ttsVoices: await finnishVoices(),
   })
 })
 

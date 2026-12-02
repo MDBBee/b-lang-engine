@@ -1,28 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { spokenPassage, withoutAnswerLeak } from "./situation.js"
-
-describe("spokenPassage", () => {
-  it("drops a speaker label from every turn", () => {
-    expect(
-      spokenPassage("Aino: Voinko maksaa kortilla?\nOskari: Tietysti."),
-    ).toBe("Voinko maksaa kortilla?\nTietysti.")
-  })
-
-  it("drops a header label", () => {
-    expect(spokenPassage("Kuulutus: Juna lähtee raiteelta neljä.")).toBe(
-      "Juna lähtee raiteelta neljä.",
-    )
-  })
-
-  it("keeps a colon that belongs to the sentence", () => {
-    // Two words before the colon, so it is speech rather than a label.
-    expect(spokenPassage("Minä sanoin: en tule.")).toBe("Minä sanoin: en tule.")
-  })
-
-  it("leaves a plain passage alone", () => {
-    expect(spokenPassage("Juna lähtee raiteelta neljä.")).toBe("Juna lähtee raiteelta neljä.")
-  })
-})
+import { withoutAnswerLeak } from "./situation.js"
 
 describe("withoutAnswerLeak", () => {
   const options = ["Kaupassa.", "Koulussa.", "Kotona.", "Töissä."]

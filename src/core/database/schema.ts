@@ -352,6 +352,20 @@ export const appSettings = pgTable("app_settings", {
   generateModel: text(),
   ttsProvider: text().notNull().default("openrouter"),
   ttsModel: text(),
+  /**
+   * Which voice a cloud TTS model speaks in, and the second voice a dialogue answers in.
+   *
+   * Provider-specific ids (Fish Audio uses a 32-character hex id from its public
+   * library), so no column default would stay meaningful across models. Null means "let
+   * the provider pick", which is what produced the complaint these exist to fix: Fish's
+   * default is not a fixed native Finnish speaker.
+   *
+   * `ttsVoiceAlt` is used only where a passage has more than one speaker — a listening
+   * dialogue alternates between the two so turn-taking is audible. With one voice set,
+   * or on a single-speaker announcement, only `ttsVoice` is used.
+   */
+  ttsVoice: text(),
+  ttsVoiceAlt: text(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 

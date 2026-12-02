@@ -25,7 +25,7 @@ import type { TestSkill } from "./validation.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { generationModels, getUserSettings, ttsVoiceFor } from "../settings/service.js"
-import { spokenPassage, withoutAnswerLeak } from "./situation.js"
+import { withoutAnswerLeak } from "./situation.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 
 export class TestError extends Error {
@@ -1214,9 +1214,11 @@ export async function questionAudio(testId: string, questionId: string, userId: 
     throw new TestError("This question has no script to play", "QUESTION_NO_PASSAGE", 404)
   }
 
-  // Labels are stripped for the voice only: the stored passage and the transcript the
-  // student can reveal keep "Aino:" so a dialogue still reads as two speakers.
-  const script = spokenPassage(question.passage)
+  // The passage goes in with its speaker labels: `core/tts/` reads them to give each
+  // speaker its own voice, and strips them so they are never spoken. The stored passage
+  // and the transcript the student can reveal keep them, so a dialogue still reads as
+  // two speakers on screen.
+  const script = question.passage
   const voice = await ttsVoiceFor(userId)
 
   // A stored recording is reused only when it was made by the voice now in force. The

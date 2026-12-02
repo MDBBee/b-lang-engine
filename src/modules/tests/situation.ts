@@ -1,26 +1,13 @@
 /**
- * The two text rules a listening question needs, kept pure so they can be tested.
+ * The enforcement half of the prompt's situation rule, kept pure so it can be tested.
  *
- * `withoutAnswerLeak` is the enforcement half of the prompt's situation rule. The prompt
- * asks the model not to put the answer in the framing line; a prompt is a request, and
- * the student only gets one attempt at the question, so the rule is checked in code too.
+ * The prompt asks the model not to put the answer in the framing line. A prompt is a
+ * request, and the student only gets one attempt at the question, so the rule is checked
+ * in code too.
  *
- * `spokenPassage` exists because `passage` is handed to the voice verbatim. A dialogue is
- * written one turn per line with a speaker label, which reads well in the transcript but
- * is read out loud as "Aino" by a single-voice model. Stripping happens at synthesis
- * only, so the stored passage and the on-screen transcript keep their labels.
+ * Speaker labels are handled in `core/tts/turns.ts` instead: they now decide which voice
+ * reads each line, so stripping and splitting are one job and live together.
  */
-
-/** A name label at the start of a line: one capitalised word, then a colon. */
-const SPEAKER_LABEL = /^[ \t]*\p{Lu}\p{L}{1,19}:[ \t]*/gmu
-
-/**
- * Only one capitalised word is treated as a label, deliberately. "Minä sanoin:" is part
- * of the sentence and has to survive; "Aino:" and "Kuulutus:" are labels and do not.
- */
-export function spokenPassage(passage: string): string {
-  return passage.replace(SPEAKER_LABEL, "").trim()
-}
 
 /** Words long enough to carry meaning; Finnish function words are shorter than this. */
 const MIN_CONTENT_LENGTH = 4

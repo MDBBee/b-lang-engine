@@ -48,14 +48,21 @@ async function defaultTtsModel(provider: string = LOCAL_TTS_PROVIDER): Promise<s
  * and looking as though the choice took effect.
  */
 export async function ttsVoiceFor(userId: string): Promise<Voice> {
-  const { ttsProvider, ttsModel } = await getUserSettings(userId)
+  const settings = await getUserSettings(userId)
+  const { ttsProvider, ttsModel } = settings
   const provider = ttsProvider ?? LOCAL_TTS_PROVIDER
 
   if (provider === LOCAL_TTS_PROVIDER) return { provider: "server" }
 
   if (provider === "openrouter" && ttsModel) {
     const model = await findModel(ttsModel)
-    return { provider: "openrouter", model: ttsModel, label: model?.label ?? ttsModel }
+    return {
+      provider: "openrouter",
+      model: ttsModel,
+      label: model?.label ?? ttsModel,
+      // Order matters: the first voice reads an announcement or the first speaker.
+      voices: [settings.ttsVoice ?? "", settings.ttsVoiceAlt ?? ""].filter(Boolean),
+    }
   }
 
   throw new SettingsError(
@@ -104,6 +111,8 @@ export async function getUserSettings(userId: string) {
       generateModel: await catalogueDefault(GENERATE_TASK),
       ttsProvider: LOCAL_TTS_PROVIDER,
       ttsModel: await defaultTtsModel(),
+      ttsVoice: null,
+      ttsVoiceAlt: null,
     }
   }
 
@@ -137,6 +146,8 @@ export async function getModelPlacement() {
         generateModel: await catalogueDefault(GENERATE_TASK),
         ttsProvider: LOCAL_TTS_PROVIDER,
         ttsModel: await defaultTtsModel(),
+        ttsVoice: null,
+        ttsVoiceAlt: null,
       }
     }
     const savedGenerateModel = row.generateModel ?? ""
@@ -154,6 +165,8 @@ export async function getModelPlacement() {
       ttsModel: (await usableTts(row.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel))
         ? savedTtsModel
         : await defaultTtsModel(row.ttsProvider ?? LOCAL_TTS_PROVIDER),
+      ttsVoice: row.ttsVoice,
+      ttsVoiceAlt: row.ttsVoiceAlt,
     }
   }
 
@@ -178,9 +191,13 @@ export async function updateModelPlacement(input: {
       ...(data.generateProvider ? { generateProvider: data.generateProvider } : {}),
       ...(data.generateModel ? { generateModel: data.generateModel } : {}),
     }
+    // Voices test `!== undefined`, not truthiness: an empty choice means "let the
+    // provider pick" and has to be able to clear a voice already saved.
     const ttsPair = {
       ...(data.ttsProvider ? { ttsProvider: data.ttsProvider } : {}),
       ...(data.ttsModel ? { ttsModel: data.ttsModel } : {}),
+      ...(data.ttsVoice !== undefined ? { ttsVoice: data.ttsVoice || null } : {}),
+      ...(data.ttsVoiceAlt !== undefined ? { ttsVoiceAlt: data.ttsVoiceAlt || null } : {}),
     }
     await db
       .insert(appSettings)
@@ -225,6 +242,8 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
   const ttsPair = {
     ...(input.ttsProvider ? { ttsProvider: input.ttsProvider } : {}),
     ...(input.ttsModel ? { ttsModel: input.ttsModel } : {}),
+    ...(input.ttsVoice !== undefined ? { ttsVoice: input.ttsVoice || null } : {}),
+    ...(input.ttsVoiceAlt !== undefined ? { ttsVoiceAlt: input.ttsVoiceAlt || null } : {}),
   }
   const [row] = await db
     .insert(appSettings)

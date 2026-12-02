@@ -12,10 +12,11 @@
  */
 import { createHash } from "node:crypto"
 import { env } from "../config.js"
-import { getFileUrl, uploadBuffer } from "../storage/s3.js"
+import { getFileUrl, objectExists, uploadBuffer } from "../storage/s3.js"
 import { synthesizeFinnish, voiceInstalled, TtsError } from "./piper.js"
 import { synthesizeOpenRouter } from "./openrouter.js"
 import { voiceFormat, voiceVersion, type Voice } from "./voice.js"
+import { assignVoices, speakerTurns } from "./turns.js"
 import { apiKeyFor } from "../llm/catalogue.js"
 import { logDevelopmentEvent } from "../logging.js"
 
@@ -35,11 +36,36 @@ export function audioKeyFor(text: string, voice: Voice): string {
   return `${env.AWS_S3_PREFIX}/tts/fi/${hash}.${voiceFormat(voice).extension}`
 }
 
+/**
+ * Already stored, as far as can be told without listing the bucket.
+ *
+ * A HEAD that *succeeds* is unambiguous, and that is the only answer worth acting on.
+ * This bucket has no `s3:ListBucket`, so an absent key answers 403 and the HEAD throws
+ * rather than reporting false — verified, it comes back as "UnknownError". Any failure is
+ * therefore treated as "not there", and the cost of being wrong is one re-synthesis.
+ *
+ * Worth the round trip because the alternative is paying a cloud voice per character on
+ * every replay: `speakFinnishText` holds no key of its own, so without this check every
+ * press of a speaker button in the grammar reference billed again.
+ */
+async function alreadyStored(key: string): Promise<boolean> {
+  try {
+    return (await objectExists(key)).exists
+  } catch {
+    return false
+  }
+}
+
 /** Synthesises this text in the given voice, stores it, and returns its key. */
 export async function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
   const trimmed = text.trim()
   const key = audioKeyFor(trimmed, voice)
   const { contentType } = voiceFormat(voice)
+
+  if (await alreadyStored(key)) {
+    logDevelopmentEvent("tts.cache_hit", { provider: voice.provider, characters: trimmed.length })
+    return key
+  }
 
   const startedAt = Date.now()
   const audio = await synthesize(trimmed, voice)
@@ -70,9 +96,31 @@ async function synthesize(text: string, voice: Voice): Promise<Buffer> {
         503,
       )
     }
-    return synthesizeFinnish(text)
+    // Piper has one voice, so a dialogue's labels are only stripped, never assigned.
+    return synthesizeFinnish(speakerTurns(text).map((turn) => turn.text).join(" "))
   }
-  return synthesizeOpenRouter(text, voice.model, voice.label, await apiKeyFor(voice.model))
+
+  const apiKey = await apiKeyFor(voice.model)
+  const turns = assignVoices(speakerTurns(text), voice.voices)
+
+  /**
+   * One request per turn, concatenated.
+   *
+   * A provider request takes one voice, so two speakers cannot come from one call. The
+   * mp3 frames are joined rather than re-encoded: the segments share an encoder and
+   * sample rate, so players read the result as one stream, and decoding to splice would
+   * mean an audio library for no audible gain. Sequential rather than parallel to stay
+   * inside the provider's rate limit on a long dialogue.
+   */
+  const clips: Buffer[] = []
+  for (const turn of turns) {
+    clips.push(
+      await synthesizeOpenRouter(turn.text, voice.model, voice.label, apiKey, turn.voice),
+    )
+  }
+
+  if (!clips.length) throw new TtsError("Nothing to speak", "TTS_EMPTY_TEXT", 400)
+  return clips.length === 1 ? clips[0] : Buffer.concat(clips)
 }
 
 /** A temporary URL the browser can play. */

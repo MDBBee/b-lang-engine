@@ -9,7 +9,17 @@
 
 export type Voice =
   | { provider: "server" }
-  | { provider: "openrouter"; model: string; label: string }
+  | {
+      provider: "openrouter"
+      model: string
+      label: string
+      /**
+       * Voice ids in speaker order: the first reads an announcement or the first
+       * speaker, the second answers. Empty means the provider picks, which is what made
+       * Fish read Finnish in a non-Finnish voice.
+       */
+      voices: string[]
+    }
 
 /**
  * Bumped when a voice or speaking rate changes, so recordings made by an older voice are
@@ -18,8 +28,15 @@ export type Voice =
  */
 const PIPER_VERSION = "fi-harri-medium-int8-r1.0"
 
+/**
+ * The voice ids are part of the version, not just the model: changing which Finnish
+ * speaker reads a passage has to produce a new recording, or the old one would be served
+ * and the change would look as though it had not applied.
+ */
 export function voiceVersion(voice: Voice): string {
-  return voice.provider === "server" ? PIPER_VERSION : `openrouter|${voice.model}|r1`
+  return voice.provider === "server"
+    ? PIPER_VERSION
+    : `openrouter|${voice.model}|${voice.voices.join("+")}|r1`
 }
 
 /** How the bytes are stored and served. S3 needs both, and they must agree. */

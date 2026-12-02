@@ -33,13 +33,20 @@ export async function synthesizeOpenRouter(
   model: string,
   label: string,
   apiKey: string,
+  voice?: string | null,
 ): Promise<Buffer> {
   let response: Response
   try {
     response = await fetch(SPEECH_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, input: text, response_format: "mp3" }),
+      body: JSON.stringify({
+        model,
+        input: text,
+        // Omitted when unset: an empty string is rejected as an invalid voice id.
+        ...(voice ? { voice } : {}),
+        response_format: "mp3",
+      }),
     })
   } catch (error) {
     throw failed(label, error instanceof Error ? error.message : "the request did not complete")
