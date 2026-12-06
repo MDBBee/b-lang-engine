@@ -523,6 +523,13 @@ export async function listPrivateShares(userId: string, isAdmin: boolean) {
       to: { name: row.toName, email: row.toEmail },
       /** Whether the viewer is the one who shared it, and so may take it back. */
       mine: row.fromUserId === userId,
+      /**
+       * Whether the viewer is the one it was shared with.
+       *
+       * Not the negation of `mine`: an admin's list carries other people's shares, where
+       * the viewer is neither side, so the table would otherwise mark a stranger "(you)".
+       */
+      receivedByMe: row.toUserId === userId,
       createdAt: row.createdAt.toISOString(),
       respondedAt: row.respondedAt?.toISOString() ?? null,
     })),
