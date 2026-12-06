@@ -6,7 +6,7 @@
  * include a CSP would be a larger surface than the problem.
  */
 import type { NextFunction, Request, Response } from "express"
-import { env } from "../config.js"
+import { allowedOrigins } from "../config.js"
 
 /** Methods that can change something, and so are worth an origin check. */
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"])
@@ -33,15 +33,6 @@ export function securityHeaders() {
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     next()
   }
-}
-
-/** The origins allowed to make a cookie-authenticated write. Mirrors the CORS list. */
-export function allowedOrigins(): string[] {
-  const extra = env.CORS_EXTRA_ORIGINS
-    ? env.CORS_EXTRA_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
-    : []
-  const engineOrigin = env.ENGINE_PUBLIC_URL ?? `http://localhost:${env.PORT}`
-  return [env.FRONTEND_URL, engineOrigin, ...extra]
 }
 
 function originOf(value: string): string | null {
@@ -79,7 +70,7 @@ function originOf(value: string): string | null {
  *   third party could abuse. Browsers always send `Origin` on a cross-origin write.
  */
 export function blockCrossSiteWrites() {
-  const allowed = new Set(allowedOrigins().map((o) => originOf(o) ?? o))
+  const allowed = new Set(allowedOrigins.map((o) => originOf(o) ?? o))
 
   return (req: Request, res: Response, next: NextFunction) => {
     if (!MUTATING.has(req.method)) return next()

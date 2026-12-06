@@ -3,7 +3,7 @@ import cors from 'cors';
 import { toNodeHandler } from 'better-auth/node';
 import { auth, enabledSocialProviders } from './core/auth/auth.js';
 import { DEVICE_PAGE_HTML } from './core/auth/device-page.js';
-import { env } from './core/config.js';
+import { allowedOrigins, env } from './core/config.js';
 import { requestLogger } from './core/logging.js';
 import { errorHandler } from './core/http/error-handler.js';
 import { blockCrossSiteWrites, securityHeaders } from './core/http/security.js';
@@ -36,12 +36,9 @@ export function createApp() {
   app.use(requestLogger);
   app.use(securityHeaders());
 
-  const extraOrigins = env.CORS_EXTRA_ORIGINS
-    ? env.CORS_EXTRA_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
-    : [];
   app.use(
     cors({
-      origin: [env.FRONTEND_URL, ...extraOrigins],
+      origin: allowedOrigins,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
       credentials: true,
     }),

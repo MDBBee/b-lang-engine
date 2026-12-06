@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
+import { parseOrigins, pickOrigin } from './origins.js';
 
 dotenv.config();
 
@@ -9,6 +10,7 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
     .default('development'),
+  /** Comma-separated: every origin the view is served from. See `core/origins.ts`. */
   FRONTEND_URL: z.string().default('http://localhost:3000'),
   BETTER_AUTH_SECRET: z.string().optional(),
   TEST_USER_EMAIL: z.string().min(1).optional(),
@@ -24,11 +26,11 @@ const envSchema = z.object({
   AWS_S3_BUCKET: z.string().optional(),
   AWS_S3_PREFIX: z.string().default('my-private-apps'),
   OPENROUTER_API_KEY: z.string().optional(),
-  CORS_EXTRA_ORIGINS: z.string().optional(),
   TRUST_PROXY: z
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  /** Comma-separated: every origin this engine is reachable at. */
   ENGINE_PUBLIC_URL: z.string().optional(),
   COOKIE_DOMAIN: z.string().optional(),
   TTS_MODEL_DIR: z
@@ -43,6 +45,33 @@ export type Env = z.infer<typeof envSchema>;
 
 export const env: Env = envSchema.parse(process.env);
 
+/** Every origin the view is served from, and every one this engine answers at. */
+export const frontendOrigins: string[] = parseOrigins(
+  env.FRONTEND_URL,
+  'http://localhost:3000',
+);
+export const engineOrigins: string[] = parseOrigins(
+  env.ENGINE_PUBLIC_URL,
+  `http://localhost:${env.PORT}`,
+);
+
+/**
+ * The single origin for the two things that can only have one: Better Auth's `baseURL`
+ * (which is also the host in a password-reset email) and the OAuth `redirect_uri` sent to
+ * Google and GitHub. Public in production, localhost otherwise.
+ */
+export const frontendOrigin: string = pickOrigin(frontendOrigins, env.NODE_ENV);
+export const engineOrigin: string = pickOrigin(engineOrigins, env.NODE_ENV);
+
+/**
+ * Everything allowed to call this engine from a browser: the CORS list, Better Auth's
+ * `trustedOrigins` and the cross-site write guard all read this one value, so they cannot
+ * disagree.
+ */
+export const allowedOrigins: string[] = [
+  ...new Set([...frontendOrigins, ...engineOrigins]),
+];
+
 export const testingControlsAvailable: boolean =
   env.NODE_ENV === 'test' && Boolean(env.TEST_USER_EMAIL);
 
@@ -52,9 +81,6 @@ if (env.NODE_ENV === 'production' && !env.BETTER_AUTH_SECRET) {
   );
 }
 
-// Said here rather than left to Better Auth, which warns from inside a dependency where
-// it is easy to miss. Not fatal: a weak secret still works, and refusing to boot over it
-// would be a worse trade in development than making the problem visible.
 if (env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length < 32) {
   console.warn(
     `[config] BETTER_AUTH_SECRET is ${env.BETTER_AUTH_SECRET.length} characters; 32 or more is advised. Generate one with \`openssl rand -base64 32\`.`,
