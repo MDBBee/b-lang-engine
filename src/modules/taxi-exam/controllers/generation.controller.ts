@@ -156,32 +156,27 @@ export class GenerationController {
    * GET /api/taxi-exam/options - Get available models/providers/sections
    */
   async getOptions(req: AuthRequest, res: Response) {
-    try {
-      const userId = req.user!.id;
-      const settings = await getUserSettings(userId);
-      
-      // Only offer models that can return the structured question payload, and
-      // never preselect one that cannot.
-      const models = await getModelsForTask("taxi-exam");
-      res.json({
-        providers: LLM_PROVIDERS,
-        models: models.map((model) => ({
-          value: model.value,
-          label: model.label,
-          provider: model.vendor,
-          contextWindow: model.contextWindow,
-        })),
-        sections: TAXI_EXAM_SECTIONS,
-        // The user's generation pair from Settings. getUserSettings has already
-        // resolved it against the catalogue, falling back when the saved model can no
-        // longer generate questions, so no hardcoded id is needed here either.
-        defaultProvider: settings.generateProvider,
-        defaultModel: settings.generateModel,
-      });
-    } catch (error) {
-      console.error("Get taxi exam options error:", error);
-      res.status(500).json({ error: "Could not load options.", code: "INTERNAL_ERROR" });
-    }
+    const userId = req.user!.id;
+    const settings = await getUserSettings(userId);
+
+    // Only offer models that can return the structured question payload, and
+    // never preselect one that cannot.
+    const models = await getModelsForTask("taxi-exam");
+    res.json({
+      providers: LLM_PROVIDERS,
+      models: models.map((model) => ({
+        value: model.value,
+        label: model.label,
+        provider: model.vendor,
+        contextWindow: model.contextWindow,
+      })),
+      sections: TAXI_EXAM_SECTIONS,
+      // The user's generation pair from Settings. getUserSettings has already
+      // resolved it against the catalogue, falling back when the saved model can no
+      // longer generate questions, so no hardcoded id is needed here either.
+      defaultProvider: settings.generateProvider,
+      defaultModel: settings.generateModel,
+    });
   }
 
   async saveGeneratedQuestions(req: AuthRequest, res: Response) {
@@ -193,21 +188,13 @@ export class GenerationController {
       });
     }
 
-    try {
-      const userId = req.user!.id;
-      const result = await this.attemptService.saveGeneratedQuestionsToBank(
-        userId,
-        parsed.data.difficulty,
-        parsed.data.questions,
-      );
-      return res.status(201).json(result);
-    } catch (error) {
-      if (error instanceof TaxiExamError) {
-        return res.status(error.status).json({ error: error.message, code: error.code });
-      }
-      console.error("Save generated taxi exam questions failed:", error);
-      return res.status(500).json({ error: "Could not save questions to the bank.", code: "INTERNAL_ERROR" });
-    }
+    const userId = req.user!.id;
+    const result = await this.attemptService.saveGeneratedQuestionsToBank(
+      userId,
+      parsed.data.difficulty,
+      parsed.data.questions,
+    );
+    return res.status(201).json(result);
   }
 
   /** Stream validated questions to the admin preview without saving them. */
@@ -349,8 +336,8 @@ export class GenerationController {
       } else {
         // Headers already sent (SSE started), send error via SSE
         try {
-          res.write(`data: ${JSON.stringify({ 
-            type: "error", 
+          res.write(`data: ${JSON.stringify({
+            type: "error",
             error: error instanceof Error ? error.message : "Generation failed",
             code: error instanceof TaxiExamError ? error.code : "INTERNAL_ERROR"
           })}\n\n`);

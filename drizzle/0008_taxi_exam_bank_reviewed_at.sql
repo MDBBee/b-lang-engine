@@ -1,1 +1,0 @@
-ALTER TABLE "taxi_exam_question_bank" ADD COLUMN "reviewed_at" timestamp with time zone;

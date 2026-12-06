@@ -1,1 +1,0 @@
-ALTER TABLE "lectures" ADD COLUMN "difficulty" text DEFAULT 'normal' NOT NULL;

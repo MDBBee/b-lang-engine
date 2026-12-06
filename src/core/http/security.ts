@@ -75,7 +75,7 @@ function originOf(value: string): string | null {
  *   and this router is mounted ahead of the body parser; duplicating it here risks
  *   disagreeing with it.
  * - **A request with no `Origin` and no `Referer`.** That is a non-browser client — curl,
- *   a load test, a server-side `fetch` — which by definition carries no ambient cookie a
+ *   a test runner, a server-side `fetch` — which by definition carries no ambient cookie a
  *   third party could abuse. Browsers always send `Origin` on a cross-origin write.
  */
 export function blockCrossSiteWrites() {

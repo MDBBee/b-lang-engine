@@ -1,5 +1,5 @@
 import { Router } from "express"
-import type { NextFunction, Response } from "express"
+import type { Response } from "express"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { listAllJobs, listJobs, watchJobs, progressSnapshot } from "../../core/jobs/queue.js"
 import { cancelOwnJob, deleteJobsAsAdmin } from "./service.js"
@@ -30,12 +30,8 @@ const router = Router()
 
 // GET /api/jobs - this user's 30 most recent. What the tray reads on load, so it survives
 // a reload or a navigation.
-router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    res.json({ jobs: await listJobs(req.user!.id) })
-  } catch (error) {
-    next(error)
-  }
+router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
+  res.json({ jobs: await listJobs(req.user!.id) })
 })
 
 /**
@@ -50,19 +46,15 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response, next: NextF
  * Writing is a different question and stays admin-only: see the delete and retention
  * routes below.
  */
-router.get("/history", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const { limit } = jobHistoryQuerySchema.parse(req.query)
-    const admin = req.user!.role === "admin"
-    res.json({
-      jobs: admin ? await listAllJobs(limit) : await listJobs(req.user!.id, limit),
-      // Said plainly rather than inferred from the rows, so the client never has to guess
-      // whether an empty list means "nothing ran" or "not allowed to see the rest".
-      scope: admin ? "all" : "own",
-    })
-  } catch (error) {
-    next(error)
-  }
+router.get("/history", requireAuth, async (req: AuthRequest, res: Response) => {
+  const { limit } = jobHistoryQuerySchema.parse(req.query)
+  const admin = req.user!.role === "admin"
+  res.json({
+    jobs: admin ? await listAllJobs(limit) : await listJobs(req.user!.id, limit),
+    // Said plainly rather than inferred from the rows, so the client never has to guess
+    // whether an empty list means "nothing ran" or "not allowed to see the rest".
+    scope: admin ? "all" : "own",
+  })
 })
 
 // DELETE /api/jobs - remove finished jobs, whosever they are. Live jobs are reported back
@@ -71,13 +63,9 @@ router.delete(
   "/",
   requireAuth,
   requireAdmin,
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      const { ids } = deleteJobsBodySchema.parse(req.body)
-      res.json(await deleteJobsAsAdmin(ids))
-    } catch (error) {
-      next(error)
-    }
+  async (req: AuthRequest, res: Response) => {
+    const { ids } = deleteJobsBodySchema.parse(req.body)
+    res.json(await deleteJobsAsAdmin(ids))
   },
 )
 
@@ -86,12 +74,8 @@ router.get(
   "/retention",
   requireAuth,
   requireAdmin,
-  async (_req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      res.json({ days: await getJobRetentionDays() })
-    } catch (error) {
-      next(error)
-    }
+  async (_req: AuthRequest, res: Response) => {
+    res.json({ days: await getJobRetentionDays() })
   },
 )
 
@@ -101,13 +85,9 @@ router.patch(
   "/retention",
   requireAuth,
   requireAdmin,
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      const { days } = retentionBodySchema.parse(req.body)
-      res.json(await setJobRetentionDays(days))
-    } catch (error) {
-      next(error)
-    }
+  async (req: AuthRequest, res: Response) => {
+    const { days } = retentionBodySchema.parse(req.body)
+    res.json(await setJobRetentionDays(days))
   },
 )
 
@@ -196,13 +176,9 @@ router.get("/stream", requireAuth, async (req: AuthRequest, res: Response) => {
 
 // POST /api/jobs/:id/cancel - stop a running job, so the model call ends rather than
 // finishing work nobody is waiting for.
-router.post("/:id/cancel", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const { id } = jobIdSchema.parse(req.params)
-    res.json(await cancelOwnJob(req.user!.id, id))
-  } catch (error) {
-    next(error)
-  }
+router.post("/:id/cancel", requireAuth, async (req: AuthRequest, res: Response) => {
+  const { id } = jobIdSchema.parse(req.params)
+  res.json(await cancelOwnJob(req.user!.id, id))
 })
 
 export default router

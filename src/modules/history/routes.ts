@@ -19,13 +19,8 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     return res.status(400).json({ error: "Invalid history source.", code: "VALIDATION_ERROR" });
   }
 
-  try {
-    const history = await getUserHistory(req.user!.id, query.data.source);
-    res.json(history);
-  } catch (error) {
-    console.error("Get user history failed:", error);
-    res.status(500).json({ error: "Could not load history.", code: "INTERNAL_ERROR" });
-  }
+  const history = await getUserHistory(req.user!.id, query.data.source);
+  res.json(history);
 });
 
 router.delete("/:type/:id", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -34,16 +29,11 @@ router.delete("/:type/:id", requireAuth, async (req: AuthRequest, res: Response)
     return res.status(400).json({ error: "Invalid history item.", code: "VALIDATION_ERROR" });
   }
 
-  try {
-    const deleted = await deleteUserHistoryItem(req.user!.id, params.data.type, params.data.id);
-    if (!deleted) {
-      return res.status(404).json({ error: "History item not found.", code: "NOT_FOUND" });
-    }
-    return res.status(204).end();
-  } catch (error) {
-    console.error("Delete history item failed:", error);
-    return res.status(500).json({ error: "Could not delete history item.", code: "INTERNAL_ERROR" });
+  const deleted = await deleteUserHistoryItem(req.user!.id, params.data.type, params.data.id);
+  if (!deleted) {
+    return res.status(404).json({ error: "History item not found.", code: "NOT_FOUND" });
   }
+  return res.status(204).end();
 });
 
 export default router;

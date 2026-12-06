@@ -1,12 +1,11 @@
-import { ZodError } from "zod"
 import { Router } from "express"
-import type { NextFunction, Response } from "express"
-import { requireAuth, requireAdmin, type AuthRequest } from "../../core/auth/middleware.js"
+import type { Response } from "express"
+import { requireAuth, requireAdmin, requireSessionAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateSettingsSchema, updatePlacementSchema, updateRuntimeFlagsSchema } from "./validation.js"
 import { runtimeFlagsView, setRuntimeFlags } from "../../core/runtime-flags.js"
 import { resetRateLimits } from "../../core/http/rate-limit.js"
-import { authBypassAvailable } from "../../core/config.js"
-import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, SettingsError, CHAT_TASK, GENERATE_TASK } from "./service.js"
+import { testingControlsAvailable } from "../../core/config.js"
+import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, CHAT_TASK, GENERATE_TASK } from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
 import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
@@ -69,78 +68,34 @@ router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Respo
 
 // GET /api/settings - Get user settings
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const userId = req.user!.id
-    const settings = await getUserSettings(userId)
-    res.json(settings)
-  } catch (error) {
-    console.error("Get settings error:", error)
-    res.status(500).json({
-      error: "Internal server error",
-      code: "INTERNAL_ERROR",
-    })
-  }
+  const userId = req.user!.id
+  const settings = await getUserSettings(userId)
+  res.json(settings)
 })
 
 // PATCH /api/settings - Update user settings
 router.patch("/", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
-  try {
-    const userId = req.user!.id
-    const input = updateSettingsSchema.parse(req.body)
+  const userId = req.user!.id
+  const input = updateSettingsSchema.parse(req.body)
 
-    const settings = await updateUserSettings(userId, input)
+  const settings = await updateUserSettings(userId, input)
 
-    res.json(settings)
-  } catch (error) {
-    if (error instanceof SettingsError) {
-      res.status(error.status).json({
-        error: error.message,
-        code: error.code,
-      })
-    } else if (error instanceof ZodError) {
-            res.status(400).json({
-        error: error.issues[0]?.message || "Validation failed",
-        code: "VALIDATION_ERROR",
-      })
-    } else {
-      console.error("Update settings error:", error)
-      res.status(500).json({
-        error: "Internal server error",
-        code: "INTERNAL_ERROR",
-      })
-    }
-  }
+  res.json(settings)
 })
 
 // GET /api/settings/placement - both tiers (read for all, write admin only)
 router.get("/placement", requireAuth, async (_req: AuthRequest, res: Response) => {
-  try {
-    res.json(await getModelPlacement())
-  } catch (error) {
-    console.error("Get placement error:", error)
-    res.status(500).json({ error: "Internal server error", code: "INTERNAL_ERROR" })
-  }
+  res.json(await getModelPlacement())
 })
 
 // PATCH /api/settings/placement - admin only
 router.patch("/placement", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
-  try {
-    const input = updatePlacementSchema.parse(req.body)
-    res.json(await updateModelPlacement(input))
-  } catch (error) {
-    if (error instanceof SettingsError) {
-      res.status(error.status).json({ error: error.message, code: error.code })
-    } else if (error instanceof ZodError) {
-            res.status(400).json({ error: error.issues[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
-    } else {
-      console.error("Update placement error:", error)
-      res.status(500).json({ error: "Internal server error", code: "INTERNAL_ERROR" })
-    }
-  }
+  const input = updatePlacementSchema.parse(req.body)
+  res.json(await updateModelPlacement(input))
 })
 
 /**
- * GET /api/settings/runtime-flags - the load-testing switches.
+ * GET /api/settings/runtime-flags - the testing switches.
  *
  * Admin-only in both directions, unlike the rest of this file: these are not a
  * preference but a pair of protections, and whether they are on is not something an
@@ -150,53 +105,48 @@ router.patch("/placement", requireAuth, requireAdmin, async (req: AuthRequest, r
  */
 router.get(
   "/runtime-flags",
-  requireAuth,
+  requireSessionAuth,
   requireAdmin,
-  async (_req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      res.json(await runtimeFlagsView())
-    } catch (error) {
-      next(error)
-    }
+  async (_req: AuthRequest, res: Response) => {
+    res.json(await runtimeFlagsView())
   },
 )
 
 // PATCH /api/settings/runtime-flags - turn either switch on or off.
 router.patch(
   "/runtime-flags",
-  requireAuth,
+  requireSessionAuth,
   requireAdmin,
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-      const input = updateRuntimeFlagsSchema.parse(req.body)
+  async (req: AuthRequest, res: Response) => {
+    const input = updateRuntimeFlagsSchema.parse(req.body)
 
-      // Refused rather than stored: accepting it would leave the panel showing a switch
-      // as "on" while the engine ignores it, which is worse than saying no. The engine
-      // gate is `LOAD_TEST_USER_ID` plus a non-production NODE_ENV.
-      if (input.authBypassEnabled === true && !authBypassAvailable) {
-        res.status(409).json({
-          error:
-            "Authentication cannot be switched off on this engine. Start it with LOAD_TEST_USER_ID set, outside production.",
-          code: "AUTH_BYPASS_UNAVAILABLE",
-        })
-        return
-      }
-
-      await setRuntimeFlags(input)
-      // Turning the limiter back on starts everyone from a clean allowance, rather than
-      // from counters that kept filling while it was off.
-      if (input.rateLimitEnabled === true) resetRateLimits()
-
-      if (input.authBypassEnabled !== undefined) {
-        console.warn(
-          `[security] authentication bypass turned ${input.authBypassEnabled ? "ON" : "OFF"} by admin ${req.user!.id}`,
-        )
-      }
-
-      res.json(await runtimeFlagsView())
-    } catch (error) {
-      next(error)
+    // Refused rather than stored: accepting it would leave the panel showing a
+    // protection as off while the engine still enforces it, which is worse than saying
+    // no. Both directions are checked, because `runtimeFlags()` now ignores a stored
+    // `rateLimitEnabled: false` on an engine outside the gate just as it has always
+    // ignored a stored bypass — so storing one would be the same silent lie.
+    const relaxing = input.authBypassEnabled === true || input.rateLimitEnabled === false
+    if (relaxing && !testingControlsAvailable) {
+      res.status(409).json({
+        error:
+          "These protections cannot be switched off on this engine. Start it with NODE_ENV=test and TEST_USER_EMAIL set.",
+        code: "TESTING_CONTROLS_UNAVAILABLE",
+      })
+      return
     }
+
+    await setRuntimeFlags(input)
+    // Turning the limiter back on starts everyone from a clean allowance, rather than
+    // from counters that kept filling while it was off.
+    if (input.rateLimitEnabled === true) resetRateLimits()
+
+    if (input.authBypassEnabled !== undefined) {
+      console.warn(
+        `[security] authentication bypass turned ${input.authBypassEnabled ? "ON" : "OFF"} by admin ${req.user!.id}`,
+      )
+    }
+
+    res.json(await runtimeFlagsView())
   },
 )
 

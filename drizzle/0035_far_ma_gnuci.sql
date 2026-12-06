@@ -1,1 +1,0 @@
-ALTER TABLE "llm_models" ADD COLUMN "application" text DEFAULT 'text-vision' NOT NULL;

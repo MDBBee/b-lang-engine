@@ -80,7 +80,7 @@ export function resetRateLimits(): void {
 }
 
 /**
- * Throttles the expensive routes, unless an admin has switched it off for a load test.
+ * Throttles the expensive routes, unless an admin has switched it off for a test.
  *
  * Must run **after** `requireAuth`, since it reads the authenticated user. A request that
  * somehow arrives without one is let through rather than refused: this middleware's job is

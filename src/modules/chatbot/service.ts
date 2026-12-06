@@ -20,10 +20,19 @@ import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
 import { getUserSettings } from "../settings/service.js"
 
+/**
+ * The status belongs here, not on the route.
+ *
+ * `/prepare-local` answered 409 for anything that was not `INVALID_CONTEXT_FILES` and
+ * `/message` answered 404 for the same set, so a missing lecture was a 409 on one route
+ * and a 404 on the other. Carrying the status on the error settles it once: the two
+ * routes raise the same failures and now report them the same way.
+ */
 export class ChatbotError extends Error {
   constructor(
     message: string,
-    public code: string
+    public code: string,
+    public status: number = 400
   ) {
     super(message)
     this.name = "ChatbotError"
@@ -53,7 +62,7 @@ async function buildContext(
       .limit(1)
 
     if (!lecture) {
-      throw new ChatbotError("Lecture not found", "LECTURE_NOT_FOUND")
+      throw new ChatbotError("Lecture not found", "LECTURE_NOT_FOUND", 404)
     }
 
     if (input.contextFileIds?.length) {
@@ -428,7 +437,7 @@ export async function prepareLocalChat(
 ) {
   const settings = await getUserSettings(userId)
   if (settings.defaultProvider !== "ollama") {
-    throw new ChatbotError("Ollama is not the selected provider", "PROVIDER_NOT_OLLAMA")
+    throw new ChatbotError("Ollama is not the selected provider", "PROVIDER_NOT_OLLAMA", 409)
   }
 
   const context = await buildContext(input, userId)

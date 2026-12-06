@@ -1,1 +1,0 @@
-ALTER TABLE "taxi_exam_sets" ALTER COLUMN "status" SET DEFAULT 'ready';

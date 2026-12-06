@@ -1,5 +1,5 @@
 import { createApp } from "./app.js"
-import { authBypassAvailable, env } from "./core/config.js"
+import { testingControlsAvailable, env } from "./core/config.js"
 import { declareUndeclaredModels } from "./core/llm/verify.js"
 import { onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
@@ -45,9 +45,9 @@ app.listen(env.PORT, () => {
   // Said at boot, because "can authentication be switched off here?" is a property of how
   // this process was started and is not otherwise visible from anywhere. An operator
   // reading the logs should not have to infer it from a Settings page.
-  if (authBypassAvailable) {
+  if (testingControlsAvailable) {
     console.warn(
-      "[security] authentication CAN be switched off on this engine (LOAD_TEST_USER_ID is set). Never deploy this to production.",
+      "[security] rate limiting and authentication CAN be switched off on this engine (NODE_ENV=test and TEST_USER_EMAIL are both set). Never deploy this to production.",
     )
   }
 

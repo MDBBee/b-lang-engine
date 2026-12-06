@@ -25,17 +25,22 @@ const envSchema = z.object({
    */
   BETTER_AUTH_SECRET: z.string().optional(),
   /**
-   * The user every request acts as while authentication is switched off.
+   * The user every request acts as while authentication is switched off, by email.
    *
    * This is the gate on the whole bypass, and it is an environment variable on purpose:
    * the admin toggle in Settings can only turn off something this has already made
    * available, so a stolen admin session cannot open an engine that was deployed
-   * without it. It also has to name a real user, because `jobs.userId` and friends are
-   * foreign keys — a synthetic id would fail on the first write.
+   * without it. It names a real account, because `jobs.userId` and friends are foreign
+   * keys — a synthetic user would fail on the first write.
    *
-   * Never set this in production. `authBypassAvailable` below refuses it there anyway.
+   * An email rather than an id: it is the one identifier a person can read off their own
+   * screen and type correctly, and the id is a 32-character string nobody has to hand.
+   * Matched case-insensitively, as `shares/service.ts` does.
+   *
+   * Never set this in production. `testingControlsAvailable` below refuses it there
+   * anyway, and the engine throws on boot rather than starting.
    */
-  LOAD_TEST_USER_ID: z.string().min(1).optional(),
+  TEST_USER_EMAIL: z.string().min(1).optional(),
   EMAIL_FROM: z.string().default("noreply@yourdomain.com"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
@@ -80,16 +85,22 @@ export type Env = z.infer<typeof envSchema>
 export const env: Env = envSchema.parse(process.env)
 
 /**
- * Whether turning authentication off is even an option on this deployment.
+ * Whether the testing switches — rate limiting and authentication — may be used at all on
+ * this deployment.
  *
- * Two independent conditions, both required: a real user to act as, and an environment
- * that is not production. The Settings toggle is only ever allowed to choose *within*
- * this — it cannot grant it. That split is the whole safety argument: the switch an admin
- * can reach is useless on a production engine, so compromising an admin account does not
- * get anybody past the front door.
+ * Two independent conditions, both required: `NODE_ENV=test`, and `TEST_USER_EMAIL`
+ * naming a real account. The Settings toggles are only ever allowed to choose *within*
+ * this — they cannot grant it. That split is the whole safety argument: the switches an
+ * admin can reach do nothing on an ordinary engine, so compromising an admin account
+ * neither gets anybody past the front door nor lifts the spend ceiling.
+ *
+ * `NODE_ENV=test` rather than merely "not production", because relaxing a protection
+ * should take a deliberately named environment and not simply the absence of the riskiest
+ * one — a development or staging engine still holds somebody's real data and bills a real
+ * account for every model call.
  */
-export const authBypassAvailable: boolean =
-  env.NODE_ENV !== "production" && Boolean(env.LOAD_TEST_USER_ID)
+export const testingControlsAvailable: boolean =
+  env.NODE_ENV === "test" && Boolean(env.TEST_USER_EMAIL)
 
 if (env.NODE_ENV === "production" && !env.BETTER_AUTH_SECRET) {
   throw new Error(
@@ -112,8 +123,8 @@ if (!env.BETTER_AUTH_SECRET) {
   )
 }
 
-if (env.NODE_ENV === "production" && env.LOAD_TEST_USER_ID) {
+if (env.NODE_ENV === "production" && env.TEST_USER_EMAIL) {
   throw new Error(
-    "LOAD_TEST_USER_ID is set in production. It disables authentication and must never be deployed; remove it.",
+    "TEST_USER_EMAIL is set in production. It disables authentication and must never be deployed; remove it.",
   )
 }

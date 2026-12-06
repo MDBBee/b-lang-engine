@@ -9,13 +9,26 @@ import { env } from "../config.js";
 /** The only client allowed to start a device login. */
 export const MCP_CLIENT_ID = "b-lang-mcp";
 
+const engineOrigin = env.ENGINE_PUBLIC_URL ?? `http://localhost:${env.PORT}`;
+
+/**
+ * The OAuth callbacks point at **this engine**, not at the frontend.
+ *
+ * Better Auth's handler is mounted here, at `/api/auth/*splat`. The view has no
+ * `app/api/` route handlers and no rewrites, so a callback sent to `FRONTEND_URL` lands
+ * on a Next.js 404 with the provider's `code` in the query string — the sign-in looks
+ * like it worked right up until the redirect.
+ *
+ * Each provider's console must list the matching URI verbatim:
+ *   <engine origin>/api/auth/callback/google
+ */
 const socialProviders = {
   ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
     ? {
         google: {
           clientId: env.GOOGLE_CLIENT_ID,
           clientSecret: env.GOOGLE_CLIENT_SECRET,
-          redirectURI: new URL("/api/auth/callback/google", env.FRONTEND_URL).toString(),
+          redirectURI: new URL("/api/auth/callback/google", engineOrigin).toString(),
         },
       }
     : {}),
@@ -24,13 +37,24 @@ const socialProviders = {
         github: {
           clientId: env.GITHUB_CLIENT_ID,
           clientSecret: env.GITHUB_CLIENT_SECRET,
-          redirectURI: new URL("/api/auth/callback/github", env.FRONTEND_URL).toString(),
+          redirectURI: new URL("/api/auth/callback/github", engineOrigin).toString(),
         },
       }
     : {}),
 };
 
-const engineOrigin = env.ENGINE_PUBLIC_URL ?? `http://localhost:${env.PORT}`;
+/**
+ * Which social providers this deployment actually registered.
+ *
+ * Derived from `socialProviders` above rather than restated, so it cannot drift from what
+ * Better Auth was given. The sign-in form reads this to decide which buttons to draw: a
+ * provider whose env pair is absent has no route behind it, and offering a button that
+ * can only fail is worse than not offering one. Adding the GitHub pair to the environment
+ * is therefore the whole of enabling GitHub — no view change needed.
+ */
+export const enabledSocialProviders = Object.keys(socialProviders) as Array<
+  "google" | "github"
+>;
 
 export const auth = betterAuth({
   baseURL: env.FRONTEND_URL,

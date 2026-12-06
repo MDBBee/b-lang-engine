@@ -11,7 +11,6 @@ import {
   updateBankQuestionSchema,
 } from "../validators/index.js";
 import { TaxiExamBankService } from "../services/bank.service.js";
-import { TaxiExamError } from "../errors.js";
 
 /** Admin management of the shared question bank. */
 export class BankController {
@@ -27,16 +26,12 @@ export class BankController {
       });
     }
 
-    try {
-      const questions = await this.bankService.listSectionQuestions(
-        parsed.data.sectionId,
-        parsed.data.difficulty,
-        { limit: parsed.data.limit, offset: parsed.data.offset },
-      );
-      res.json({ questions });
-    } catch (error) {
-      respondWithError(res, error, "List bank questions failed:", "Could not load bank questions.");
-    }
+    const questions = await this.bankService.listSectionQuestions(
+      parsed.data.sectionId,
+      parsed.data.difficulty,
+      { limit: parsed.data.limit, offset: parsed.data.offset },
+    );
+    res.json({ questions });
   }
 
   /** GET /api/taxi-exam/bank/sources - Corpus passages to ground a new question. */
@@ -49,11 +44,7 @@ export class BankController {
       });
     }
 
-    try {
-      res.json({ passages: await this.bankService.sectionSources(parsed.data.sectionId, parsed.data.focus) });
-    } catch (error) {
-      respondWithError(res, error, "List bank sources failed:", "Could not load corpus passages.");
-    }
+    res.json({ passages: await this.bankService.sectionSources(parsed.data.sectionId, parsed.data.focus) });
   }
 
   /** POST /api/taxi-exam/bank/questions - Save one agent-written question. */
@@ -66,17 +57,13 @@ export class BankController {
       });
     }
 
-    try {
-      const result = await this.bankService.createQuestion(
-        req.user!.id,
-        parsed.data.sectionId,
-        parsed.data.difficulty,
-        parsed.data.question,
-      );
-      res.status(201).json(result);
-    } catch (error) {
-      respondWithError(res, error, "Create bank question failed:", "Could not save this question.");
-    }
+    const result = await this.bankService.createQuestion(
+      req.user!.id,
+      parsed.data.sectionId,
+      parsed.data.difficulty,
+      parsed.data.question,
+    );
+    res.status(201).json(result);
   }
 
   /** POST /api/taxi-exam/bank/questions/generate - Generate straight into the bank. */
@@ -89,22 +76,14 @@ export class BankController {
       });
     }
 
-    try {
-      const result = await this.bankService.generateQuestions(req.user!.id, parsed.data);
-      res.status(201).json(result);
-    } catch (error) {
-      respondWithError(res, error, "Generate bank questions failed:", "Could not generate questions.");
-    }
+    const result = await this.bankService.generateQuestions(req.user!.id, parsed.data);
+    res.status(201).json(result);
   }
 
   /** GET /api/taxi-exam/bank/questions/:id - One question by UUID. */
   async getQuestion(req: AuthRequest, res: Response) {
-    try {
-      const question = await this.bankService.getQuestionById(req.params.id as string);
-      res.json({ question });
-    } catch (error) {
-      respondWithError(res, error, "Get bank question failed:", "Could not load this question.");
-    }
+    const question = await this.bankService.getQuestionById(req.params.id as string);
+    res.json({ question });
   }
 
   /** GET /api/taxi-exam/bank/sections/:sectionId/questions/at/:position - By 1-based position. */
@@ -114,12 +93,8 @@ export class BankController {
       return res.status(400).json({ error: "Invalid section id.", code: "VALIDATION_ERROR" });
     }
     const position = Number(req.params.position);
-    try {
-      const question = await this.bankService.getQuestionByPosition(sectionParsed.data, position);
-      res.json({ question });
-    } catch (error) {
-      respondWithError(res, error, "Get bank question at position failed:", "Could not load this question.");
-    }
+    const question = await this.bankService.getQuestionByPosition(sectionParsed.data, position);
+    res.json({ question });
   }
 
   /** PATCH /api/taxi-exam/bank/questions/:id - Correct one question. */
@@ -132,27 +107,14 @@ export class BankController {
       });
     }
 
-    try {
-      const question = await this.bankService.updateQuestion(req.params.id as string, parsed.data);
-      res.json({ question });
-    } catch (error) {
-      respondWithError(res, error, "Update bank question failed:", "Could not update this question.");
-    }
+    const question = await this.bankService.updateQuestion(req.params.id as string, parsed.data);
+    res.json({ question });
   }
 
   /** POST /api/taxi-exam/bank/questions/:id/help - English help, generated on demand. */
   async questionHelp(req: AuthRequest, res: Response) {
-    try {
-      const help = await this.bankService.questionHelp(req.params.id as string, req.user!.id);
-      res.json({ help });
-    } catch (error) {
-      respondWithError(
-        res,
-        error,
-        "Generate bank question help failed:",
-        "Could not generate English help for this question.",
-      );
-    }
+    const help = await this.bankService.questionHelp(req.params.id as string, req.user!.id);
+    res.json({ help });
   }
 
   /** GET /api/taxi-exam/bank/duplicates - Audit exact and near-duplicate questions. */
@@ -162,11 +124,7 @@ export class BankController {
       return res.status(400).json({ error: "Invalid section id.", code: "VALIDATION_ERROR" });
     }
 
-    try {
-      res.json({ duplicates: await this.bankService.findDuplicates(parsed.data) });
-    } catch (error) {
-      respondWithError(res, error, "Find bank duplicates failed:", "Could not audit the bank for duplicates.");
-    }
+    res.json({ duplicates: await this.bankService.findDuplicates(parsed.data) });
   }
 
   /** GET /api/taxi-exam/bank/questions/pending-review - The review queue. */
@@ -179,11 +137,7 @@ export class BankController {
       });
     }
 
-    try {
-      res.json(await this.bankService.listPendingReview(parsed.data.sectionId, parsed.data.limit));
-    } catch (error) {
-      respondWithError(res, error, "List pending review failed:", "Could not read the review queue.");
-    }
+    res.json(await this.bankService.listPendingReview(parsed.data.sectionId, parsed.data.limit));
   }
 
   /** POST /api/taxi-exam/bank/questions/reviewed - Clear the tags on several questions. */
@@ -196,39 +150,18 @@ export class BankController {
       });
     }
 
-    try {
-      res.json(await this.bankService.markManyReviewed(parsed.data.questionIds));
-    } catch (error) {
-      respondWithError(res, error, "Mark bank questions reviewed failed:", "Could not mark these questions reviewed.");
-    }
+    res.json(await this.bankService.markManyReviewed(parsed.data.questionIds));
   }
 
   /** POST /api/taxi-exam/bank/questions/:id/reviewed - Clear the needs-review tag. */
   async markReviewed(req: AuthRequest, res: Response) {
-    try {
-      const question = await this.bankService.markReviewed(req.params.id as string);
-      res.json({ question });
-    } catch (error) {
-      respondWithError(res, error, "Mark bank question reviewed failed:", "Could not mark this question reviewed.");
-    }
+    const question = await this.bankService.markReviewed(req.params.id as string);
+    res.json({ question });
   }
 
   /** DELETE /api/taxi-exam/bank/questions/:id - Remove one question. */
   async deleteQuestion(req: AuthRequest, res: Response) {
-    try {
-      await this.bankService.deleteQuestion(req.params.id as string);
-      res.status(204).send();
-    } catch (error) {
-      respondWithError(res, error, "Delete bank question failed:", "Could not delete this question.");
-    }
+    await this.bankService.deleteQuestion(req.params.id as string);
+    res.status(204).send();
   }
-}
-
-function respondWithError(res: Response, error: unknown, logPrefix: string, fallback: string) {
-  if (error instanceof TaxiExamError) {
-    res.status(error.status).json({ error: error.message, code: error.code });
-    return;
-  }
-  console.error(logPrefix, error);
-  res.status(500).json({ error: fallback, code: "INTERNAL_ERROR" });
 }

@@ -390,7 +390,7 @@ export const appSettings = pgTable("app_settings", {
    */
   jobRetentionDays: integer(),
   /**
-   * Operational switches for load testing, app-wide like `jobRetentionDays` above and
+   * Operational switches for testing, app-wide like `jobRetentionDays` above and
    * read from the admin tier row for the same reason — they are nobody's personal setting.
    *
    * Both are nullable because existing rows predate them, and in both cases null means
@@ -398,8 +398,11 @@ export const appSettings = pgTable("app_settings", {
    * missing value as the permissive one would mean an older row silently disabled a
    * protection.
    *
-   * `authBypassEnabled` is only ever consulted where `config.ts#authBypassAvailable` is
-   * already true, so this column cannot by itself open a production engine.
+   * **Neither** is consulted unless `config.ts#testingControlsAvailable` is already true
+   * (`NODE_ENV=test` and `TEST_USER_EMAIL` set), so neither column can by itself open an
+   * engine or lift its spend ceiling. `runtime-flags.ts` applies that gate on every read,
+   * not merely on write, so a value stored during a past test run stops counting the
+   * moment the engine is started as something other than a test engine.
    */
   rateLimitEnabled: boolean(),
   authBypassEnabled: boolean(),

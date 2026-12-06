@@ -38,7 +38,7 @@ export const updatePlacementSchema = z.object({
 })
 
 /**
- * The load-testing switches. Both optional, so a caller may change one and leave the
+ * The testing switches. Both optional, so a caller may change one and leave the
  * other alone, but at least one must be present — an empty body would be a silent no-op
  * that still answered 200.
  */

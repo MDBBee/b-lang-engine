@@ -2,7 +2,6 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthRequest } from "../../../core/auth/middleware.js";
 import { rateLimitModelCalls } from "../../../core/http/rate-limit.js";
-import { TaxiExamError } from "../errors.js";
 import { GenerationController } from "../controllers/generation.controller.js";
 import { AttemptController } from "../controllers/attempt.controller.js";
 import { BankController } from "../controllers/bank.controller.js";
@@ -47,17 +46,8 @@ router.post("/sets/:setId/questions/:questionId/help", requireAuth, rateLimitMod
     return res.status(404).json({ error: "Question not found.", code: "NOT_FOUND" });
   }
 
-  try {
-    const help = await getOrGenerateTaxiExamQuestionHelp(req.user!.id, setId.data, questionId.data);
-    res.json({ help });
-  } catch (error) {
-    if (error instanceof TaxiExamError) {
-      res.status(error.status).json({ error: error.message, code: error.code });
-      return;
-    }
-    console.error("Generate taxi exam question help failed:", error);
-    res.status(500).json({ error: "Could not generate English help for this question.", code: "INTERNAL_ERROR" });
-  }
+  const help = await getOrGenerateTaxiExamQuestionHelp(req.user!.id, setId.data, questionId.data);
+  res.json({ help });
 });
 
 // Learner routes for attempts

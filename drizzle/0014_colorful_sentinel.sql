@@ -1,1 +1,0 @@
-ALTER TABLE "llm_models" DROP COLUMN "enabledFor";
