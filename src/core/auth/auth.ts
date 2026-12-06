@@ -77,6 +77,36 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
+    /**
+     * Sets a password, whether or not the account ever had one.
+     *
+     * Two flows land here and both are wanted: "I forgot my password", and "this email
+     * already signs in with Google — I would also like a password". Better Auth's
+     * `resetPassword` **creates** the `credential` account when none exists, so one email
+     * serves both, and the account ends up with several sign-in methods on one user row.
+     *
+     * It is also the only safe way to add the second method: a password typed into the
+     * sign-up form cannot be honoured on the spot, because anyone who knows the address
+     * would then own the account. Proving the inbox is the point of the link.
+     *
+     * **Better Auth's own `url` argument is deliberately unused.** It is built from
+     * `baseURL`, which is `FRONTEND_URL`, giving
+     * `<view>/api/auth/reset-password/<token>` — and the view has no `app/api/` route
+     * handlers and no rewrites, so that is a Next.js 404 with a live token in the path.
+     * The same mistake as aiming an OAuth `redirectURI` at the frontend. The link points
+     * straight at the view's own page instead, which posts the token back here.
+     */
+    async sendResetPassword({ user, token }) {
+      const link = new URL("/reset-password", env.FRONTEND_URL);
+      link.searchParams.set("token", token);
+      await sendEmail(
+        user.email,
+        "Set your b-lang password",
+        `<p>Use this link to set a password for your b-lang account:</p>` +
+          `<p><a href="${link.toString()}">Set my password</a></p>` +
+          `<p>The link expires in an hour. If you did not ask for it, you can ignore this email — nothing changes until a password is set.</p>`
+      );
+    },
   },
   emailVerification: {
     sendOnSignUp: true,
@@ -118,6 +148,10 @@ export const auth = betterAuth({
       "/email-otp/verify-email": { window: 60, max: 10 },
       "/device/code": { window: 60, max: 5 },
       "/device/approve": { window: 60, max: 10 },
+      // Each one sends an email to an address the caller only has to name, so these are
+      // the two cheapest ways to make this app mail a stranger.
+      "/request-password-reset": { window: 60, max: 3 },
+      "/reset-password": { window: 60, max: 10 },
     },
   },
   hooks: {
@@ -150,6 +184,22 @@ export const auth = betterAuth({
     ipAddress: {
       ipAddressHeaders: ["x-forwarded-for"],
     },
+    /**
+     * Widens the session cookie to the domain both apps sit under.
+     *
+     * The engine and the view are separate hosts in production, and a cookie with no
+     * `Domain` is sent to the engine alone. The browser's own calls therefore worked while
+     * the view's server-side `getServerSession` saw nothing, so `/app` redirected a
+     * signed-in user straight back to the landing page.
+     *
+     * The domain must be given explicitly: Better Auth otherwise falls back to the
+     * `baseURL` hostname, which is the *view*, and would scope the engine's cookie to a
+     * host that never sets it. `sameSite: "lax"` stays correct — subdomains of one
+     * registrable domain are same-site.
+     */
+    ...(env.COOKIE_DOMAIN
+      ? { crossSubDomainCookies: { enabled: true as const, domain: env.COOKIE_DOMAIN } }
+      : {}),
     useSecureCookies: env.NODE_ENV === "production",
     defaultCookieAttributes: {
       httpOnly: true,

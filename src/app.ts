@@ -22,6 +22,7 @@ import historyRoutes from './modules/history/routes.js';
 import userRoutes from './modules/users/routes.js';
 import jobRoutes from './modules/jobs/routes.js';
 import shareRoutes from './modules/shares/routes.js';
+import authMethodRoutes from './modules/auth-methods/routes.js';
 
 export function createApp() {
   const app = express();
@@ -56,9 +57,16 @@ export function createApp() {
 
   app.use(express.json({ limit: '2mb' }));
 
-  app.get('/health', (req, res) => {
+  // Served at both paths: `/health` for the platform's own check, `/api/health` so the
+  // browser can reach it through `apiFetch`, which prefixes `/api/`. On Render a cold
+  // instance holds the first request until it has booted, so this request resolving *is*
+  // the moment the engine is up - which is what the sign-in form waits on.
+  const health = (_req: express.Request, res: express.Response) => {
+    res.setHeader('cache-control', 'no-store');
     res.json({ status: 'ok' });
-  });
+  };
+  app.get('/health', health);
+  app.get('/api/health', health);
 
   // Engine-hosted device-approval page, so the MCP's device flow needs only
   // the engine — no view app running. Same-origin to /api/auth/*, so the
@@ -85,6 +93,10 @@ export function createApp() {
     res.setHeader('cache-control', 'no-store');
     res.json({ social: enabledSocialProviders });
   });
+
+  // Public, like /api/auth-providers above and for the same reason: the sign-in form
+  // reads it before anybody is signed in.
+  app.use('/api/auth-methods', authMethodRoutes);
 
   app.use('/api/lectures', lectureRoutes);
   app.use('/api/lectures/:id/tutorial', tutorialRoutes);
