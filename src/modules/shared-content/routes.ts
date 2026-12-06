@@ -17,7 +17,7 @@ router.get("/counts", requireAuth, async (_req: AuthRequest, res: Response, next
 
 router.use(requireAuth, requireAdmin)
 
-const idSchema = z.string().uuid()
+const idSchema = z.uuid()
 
 router.get("/", async (_req: AuthRequest, res: Response, next: NextFunction) => {
   try {

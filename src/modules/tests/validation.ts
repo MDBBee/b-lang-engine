@@ -13,13 +13,17 @@ export const TEST_SKILLS = [...SUBTESTS, "all"] as const
 export type TestSkill = typeof TEST_SKILLS[number]
 
 export const createTestSchema = z.object({
-  lectureId: z.string().uuid("Invalid lecture ID"),
-  subtest: z.literal(TEST_SKILLS).refine((val) => TEST_SKILLS.includes(val as any), {
+  lectureId: z.uuid("Invalid lecture ID"),
+  // `z.enum`, not `z.literal(...).refine(...)`: the refine was unreachable, because the
+  // literal union has already rejected anything outside the list by the time it runs —
+  // so its message could never be shown and the `as any` inside it bought nothing. An
+  // enum does the same check and *does* use the message.
+  subtest: z.enum(TEST_SKILLS, {
     message: "Invalid subtest. Must be one of: reading, writing, listening, speaking, spelling, all",
   }),
-  difficulty: z.literal(TEST_DIFFICULTIES).refine((val) => TEST_DIFFICULTIES.includes(val as any), {
-    message: "Invalid difficulty. Must be one of: normal, hard",
-  }).default("normal"),
+  difficulty: z
+    .enum(TEST_DIFFICULTIES, { message: "Invalid difficulty. Must be one of: normal, hard" })
+    .default("normal"),
   questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
   /**
    * The student's own words, appended to the lecture's name.
@@ -33,11 +37,11 @@ export const createTestSchema = z.object({
 export const saveAnswersSchema = z.object({
   answers: z.array(z.union([
     z.object({
-      questionId: z.string().uuid("Invalid question ID"),
+      questionId: z.uuid("Invalid question ID"),
       answer: z.string().min(1, "Answer cannot be empty"),
     }),
     z.object({
-      questionId: z.string().uuid("Invalid question ID"),
+      questionId: z.uuid("Invalid question ID"),
       skipped: z.boolean(),
     }),
   ])).min(1, "At least one answer or skip is required"),
@@ -47,7 +51,7 @@ export type CreateTestInput = z.infer<typeof createTestSchema>
 export type SaveAnswersInput = z.infer<typeof saveAnswersSchema>
 
 export const historyQuerySchema = z.object({
-  lectureId: z.string().uuid("Invalid lecture ID").optional(),
+  lectureId: z.uuid("Invalid lecture ID").optional(),
 })
 
 export type HistoryQuery = z.infer<typeof historyQuerySchema>

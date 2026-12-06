@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const jobIdSchema = z.object({ id: z.string().uuid("A job id must be a uuid") })
+export const jobIdSchema = z.object({ id: z.uuid("A job id must be a uuid") })
 
 /**
  * How many jobs the history returns.
@@ -15,7 +15,7 @@ export const jobHistoryQuerySchema = z.object({
 
 /** Ids to delete. Capped so one request cannot ask for an unbounded delete. */
 export const deleteJobsBodySchema = z.object({
-  ids: z.array(z.string().uuid("A job id must be a uuid")).min(1).max(500),
+  ids: z.array(z.uuid("A job id must be a uuid")).min(1).max(500),
 })
 
 /**

@@ -1,10 +1,38 @@
 import { createApp } from "./app.js"
-import { env } from "./core/config.js"
+import { authBypassAvailable, env } from "./core/config.js"
 import { declareUndeclaredModels } from "./core/llm/verify.js"
 import { onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
 
 const app = createApp()
+
+/**
+ * A rejected promise nobody awaited must not take the server with it.
+ *
+ * Node's default since v15 is to exit the process, and this app runs its job queue
+ * in-process: an exit mid-flight kills every generation, extraction and synthesis along
+ * with the API. The queue deliberately starts work without awaiting it (`queue.ts`), and
+ * the database it writes to is serverless Postgres that sleeps and reconnects — so a
+ * transient rejection is an expected event here, not a programming error to crash on.
+ *
+ * Logged loudly rather than swallowed: the point is to stay up *and* leave a trace.
+ */
+process.on("unhandledRejection", (reason) => {
+  console.error("[fatal-guard] unhandled rejection:", reason)
+})
+
+/**
+ * An uncaught *synchronous* throw is different, and is left to exit.
+ *
+ * It means the process is in a state this code did not plan for, so carrying on would be
+ * guessing. Logged first so the reason survives, then rethrown by exiting non-zero, which
+ * lets Docker's restart policy do the recovering — `recoverInterruptedJobs()` below is
+ * written for exactly that boot.
+ */
+process.on("uncaughtException", (error) => {
+  console.error("[fatal] uncaught exception, exiting:", error)
+  process.exit(1)
+})
 
 // Finished job rows are swept by age, and this is where the sweeping is arranged: once at
 // boot below, and at most once a day behind a newly queued job. No timer, so an idle app
@@ -13,6 +41,15 @@ onJobEnqueued(sweepRetentionOccasionally)
 
 app.listen(env.PORT, () => {
   console.log(`b-lang-engine running on http://localhost:${env.PORT} [${env.NODE_ENV}]`)
+
+  // Said at boot, because "can authentication be switched off here?" is a property of how
+  // this process was started and is not otherwise visible from anywhere. An operator
+  // reading the logs should not have to infer it from a Settings page.
+  if (authBypassAvailable) {
+    console.warn(
+      "[security] authentication CAN be switched off on this engine (LOAD_TEST_USER_ID is set). Never deploy this to production.",
+    )
+  }
 
   // The queue lives in this process, so a restart left any unfinished job stranded with
   // no function to resume. Mark those failed rather than retry them: re-running a

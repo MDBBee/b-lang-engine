@@ -143,23 +143,54 @@ router.get("/stream", requireAuth, async (req: AuthRequest, res: Response) => {
     send("jobs", list)
   }
 
-  await sendList()
+  /**
+   * Cleanup is registered **before the first await**, and is idempotent.
+   *
+   * It used to be attached after the opening `sendList()`, which is a database round
+   * trip: a client that disconnected during it had already fired `close` by the time the
+   * listener existed, so the handler never ran and the heartbeat interval and the watcher
+   * leaked for the life of the process — each leaked watcher going on to query the
+   * database on every status change, for a response nobody reads.
+   */
+  let unwatch: (() => void) | null = null
+  let heartbeat: NodeJS.Timeout | null = null
 
-  const unwatch = watchJobs(userId, (change) => {
-    if (change === "status") void sendList()
-    else send("progress", progressSnapshot(known))
-  })
+  function cleanup() {
+    open = false
+    if (heartbeat) clearInterval(heartbeat)
+    if (unwatch) unwatch()
+    heartbeat = null
+    unwatch = null
+  }
+
+  res.on("close", cleanup)
 
   // A comment frame, not an event: it stops a proxy closing an idle stream and touches
   // neither the database nor the client's handlers.
-  const heartbeat = setInterval(() => {
+  heartbeat = setInterval(() => {
     if (open && !res.writableEnded) res.write(": keep-alive\n\n")
   }, 25_000)
 
-  res.on("close", () => {
-    open = false
-    clearInterval(heartbeat)
-    unwatch()
+  // Guarded: this is a query, and an unhandled rejection from it would exit the process.
+  await sendList().catch((error: unknown) => {
+    console.error("[jobs] could not send the opening job list:", error)
+  })
+
+  // Closed while that first list was in flight. Without this the watcher below would be
+  // registered onto a dead response, and nothing would ever remove it again.
+  if (!open || res.writableEnded) {
+    cleanup()
+    return
+  }
+
+  unwatch = watchJobs(userId, (change) => {
+    if (change === "status") {
+      void sendList().catch((error: unknown) => {
+        console.error("[jobs] could not push a job list update:", error)
+      })
+    } else {
+      send("progress", progressSnapshot(known))
+    }
   })
 })
 

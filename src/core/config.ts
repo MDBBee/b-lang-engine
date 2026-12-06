@@ -8,7 +8,34 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(3001),
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   FRONTEND_URL: z.string().default("http://localhost:3000"),
+  /**
+   * Signs session cookies and tokens.
+   *
+   * Required in production, and checked here rather than left to Better Auth. Without a
+   * value Better Auth falls back to a secret published in its own source and throws at
+   * boot when `NODE_ENV=production` — correct, but the failure arrives from inside a
+   * dependency, which is the one thing this schema exists to prevent. In development the
+   * fallback is silent, so a missing value is also worth saying out loud.
+   *
+   * Length is **not** enforced by this schema. 32 characters is Better Auth's advice
+   * (`openssl rand -base64 32`) and a shorter one is warned about below — but failing to
+   * parse on it would refuse to start an engine whose secret is merely weak, including in
+   * development, which is a worse outcome than saying so loudly. Absence in production is
+   * the condition genuinely worth refusing, and that is checked separately.
+   */
   BETTER_AUTH_SECRET: z.string().optional(),
+  /**
+   * The user every request acts as while authentication is switched off.
+   *
+   * This is the gate on the whole bypass, and it is an environment variable on purpose:
+   * the admin toggle in Settings can only turn off something this has already made
+   * available, so a stolen admin session cannot open an engine that was deployed
+   * without it. It also has to name a real user, because `jobs.userId` and friends are
+   * foreign keys — a synthetic id would fail on the first write.
+   *
+   * Never set this in production. `authBypassAvailable` below refuses it there anyway.
+   */
+  LOAD_TEST_USER_ID: z.string().min(1).optional(),
   EMAIL_FROM: z.string().default("noreply@yourdomain.com"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
@@ -37,8 +64,56 @@ const envSchema = z.object({
    * free-tier models start returning 429 in bursts.
    */
   JOB_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(12),
+  /**
+   * How many model-backed requests one user may make per minute.
+   *
+   * These calls are billed per token by OpenRouter, and speech also burns this server's
+   * CPU, so an authenticated user in a loop is a cost and an availability problem at
+   * once. The limit is per user rather than per IP because every route behind it is
+   * authenticated, and a user id cannot be rotated the way a header can.
+   */
+  RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(20),
 })
 
 export type Env = z.infer<typeof envSchema>
 
 export const env: Env = envSchema.parse(process.env)
+
+/**
+ * Whether turning authentication off is even an option on this deployment.
+ *
+ * Two independent conditions, both required: a real user to act as, and an environment
+ * that is not production. The Settings toggle is only ever allowed to choose *within*
+ * this — it cannot grant it. That split is the whole safety argument: the switch an admin
+ * can reach is useless on a production engine, so compromising an admin account does not
+ * get anybody past the front door.
+ */
+export const authBypassAvailable: boolean =
+  env.NODE_ENV !== "production" && Boolean(env.LOAD_TEST_USER_ID)
+
+if (env.NODE_ENV === "production" && !env.BETTER_AUTH_SECRET) {
+  throw new Error(
+    "BETTER_AUTH_SECRET is required in production. Generate one with `openssl rand -base64 32`.",
+  )
+}
+
+// Said here rather than left to Better Auth, which warns from inside a dependency where
+// it is easy to miss. Not fatal: a weak secret still works, and refusing to boot over it
+// would be a worse trade in development than making the problem visible.
+if (env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length < 32) {
+  console.warn(
+    `[config] BETTER_AUTH_SECRET is ${env.BETTER_AUTH_SECRET.length} characters; 32 or more is advised. Generate one with \`openssl rand -base64 32\`.`,
+  )
+}
+
+if (!env.BETTER_AUTH_SECRET) {
+  console.warn(
+    "[config] BETTER_AUTH_SECRET is not set. Better Auth will fall back to a secret published in its own source — fine for local work, and refused in production.",
+  )
+}
+
+if (env.NODE_ENV === "production" && env.LOAD_TEST_USER_ID) {
+  throw new Error(
+    "LOAD_TEST_USER_ID is set in production. It disables authentication and must never be deployed; remove it.",
+  )
+}

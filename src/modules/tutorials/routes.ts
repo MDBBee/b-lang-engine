@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { regenerateTutorialSchema, updateTutorialSchema } from "./validation.js"
 import * as service from "./service.js"
 import { streamTutorialTranslation } from "./translation.service.js"
@@ -44,7 +45,7 @@ router.get("/stream", requireAuth, (req: AuthRequest, res: Response, next: NextF
   }
 })
 
-router.post("/", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+router.post("/", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lectureId = req.params.id as string
     // An empty body is the plain "generate this lecture" call; a regenerate sends the
@@ -93,7 +94,7 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response, next: Ne
  * opens go to `next(err)` as ordinary JSON; anything after arrives as an SSE `error`
  * event, which is why the service draws that line itself.
  */
-router.post("/translation", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+router.post("/translation", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lectureId = req.params.id as string
     await streamTutorialTranslation(lectureId, req.user!.id, res)

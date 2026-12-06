@@ -276,6 +276,25 @@ export async function deleteLecture(userId: string, lectureId: string) {
  * Callers do their own authorisation first. Tests generated from it survive, because
  * test_sessions.lectureId is set-null rather than cascading.
  */
+/**
+ * Removes an object, and says so when it cannot.
+ *
+ * Deletion must not block the database delete — an object that is already gone, or a
+ * transient S3 failure, should not leave the user unable to remove their own lecture. But
+ * the failure was previously swallowed by a bare `.catch(() => {})`, so objects could be
+ * orphaned in the bucket indefinitely with nothing anywhere saying it had happened.
+ */
+async function forgetObject(key: string, context: string): Promise<void> {
+  try {
+    await s3Delete(key)
+  } catch (error) {
+    console.error(
+      `[lectures] could not delete ${context} object "${key}":`,
+      error instanceof Error ? error.message : error,
+    )
+  }
+}
+
 export async function purgeLecture(lectureId: string) {
   const files = await db
     .select()
@@ -283,7 +302,7 @@ export async function purgeLecture(lectureId: string) {
     .where(eq(lectureFiles.lectureId, lectureId))
 
   for (const file of files) {
-    await s3Delete(file.storageKey).catch(() => {})
+    await forgetObject(file.storageKey, "lecture file")
 
     const images = await db
       .select()
@@ -291,7 +310,8 @@ export async function purgeLecture(lectureId: string) {
       .where(eq(lectureImages.lectureFileId, file.id))
 
     for (const img of images) {
-      await s3Delete(img.imageUrl).catch(() => {})
+      // Holds a storage key, despite the column name.
+      await forgetObject(img.imageUrl, "lecture image")
     }
   }
 
@@ -314,9 +334,10 @@ export async function deleteFile(
     .from(lectureImages)
     .where(eq(lectureImages.lectureFileId, fileId))
 
-  await s3Delete(file.storageKey).catch(() => {})
+  await forgetObject(file.storageKey, "lecture file")
   for (const img of images) {
-    await s3Delete(img.imageUrl).catch(() => {})
+    // Holds a storage key, despite the column name.
+    await forgetObject(img.imageUrl, "lecture image")
   }
   await db.delete(lectureFiles).where(eq(lectureFiles.id, fileId))
   return true

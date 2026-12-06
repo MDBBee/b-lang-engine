@@ -37,5 +37,21 @@ export const updatePlacementSchema = z.object({
   public: profileSchema,
 })
 
+/**
+ * The load-testing switches. Both optional, so a caller may change one and leave the
+ * other alone, but at least one must be present — an empty body would be a silent no-op
+ * that still answered 200.
+ */
+export const updateRuntimeFlagsSchema = z
+  .object({
+    rateLimitEnabled: z.boolean().optional(),
+    authBypassEnabled: z.boolean().optional(),
+  })
+  .refine(
+    (input) => input.rateLimitEnabled !== undefined || input.authBypassEnabled !== undefined,
+    { message: "Choose at least one switch to change." },
+  )
+
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>
 export type UpdatePlacementInput = z.infer<typeof updatePlacementSchema>
+export type UpdateRuntimeFlagsInput = z.infer<typeof updateRuntimeFlagsSchema>

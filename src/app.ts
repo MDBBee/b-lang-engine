@@ -6,6 +6,8 @@ import { auth } from './core/auth/auth.js';
 import { DEVICE_PAGE_HTML } from './core/auth/device-page.js';
 import { env } from './core/config.js';
 import { requestLogger } from './core/logging.js';
+import { blockCrossSiteWrites, securityHeaders } from './core/http/security.js';
+import { StorageError } from './core/storage/s3.js';
 import lectureRoutes from './modules/lectures/routes.js';
 import tutorialRoutes from './modules/tutorials/routes.js';
 import testRoutes from './modules/tests/routes.js';
@@ -28,7 +30,11 @@ export function createApp() {
 
   if (env.TRUST_PROXY) app.set('trust proxy', 1);
 
+  // Nothing here reveals the server's stack, and an API gains nothing from announcing it.
+  app.disable('x-powered-by');
+
   app.use(requestLogger);
+  app.use(securityHeaders());
 
   const extraOrigins = env.CORS_EXTRA_ORIGINS
     ? env.CORS_EXTRA_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
@@ -44,6 +50,10 @@ export function createApp() {
   app.all('/api/auth/*splat', (req, res) => {
     return authHandler(req, res);
   });
+
+  // After the auth router, which runs Better Auth's own origin check, and before every
+  // other route: a cookie-authenticated write must come from an origin we know.
+  app.use(blockCrossSiteWrites());
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -87,12 +97,39 @@ export function createApp() {
       res: express.Response,
       _next: express.NextFunction,
     ) => {
-      if (res.headersSent) return;
+      // Mid-stream failure on an SSE route: the status and headers are long gone, so
+      // there is no error document to send. End the response rather than returning and
+      // leaving the socket open for the client to wait on.
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
 
       if (err instanceof ZodError) {
         res.status(400).json({
           error: err.issues?.[0]?.message || 'Validation failed',
           code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      /**
+       * S3's own statuses must not be served as this app's.
+       *
+       * The bucket has no `s3:ListBucket`, so a *missing* object answers 403 — and
+       * because StorageError carries S3's `statusCode`, that reached the client as a
+       * 403 whose body was Amazon's raw authorization message. It read as "you may not
+       * do this" when the truth was "that file is not there", and it named the bucket
+       * and key while doing so.
+       */
+      if (err instanceof StorageError) {
+        console.error(`[${req.method} ${req.originalUrl}] ${err.code}:`, err);
+        const missing = err.statusCode === 403 || err.statusCode === 404;
+        res.status(missing ? 404 : 502).json({
+          error: missing
+            ? 'That file is no longer available.'
+            : 'File storage is unavailable. Please try again.',
+          code: missing ? 'FILE_NOT_FOUND' : 'STORAGE_UNAVAILABLE',
         });
         return;
       }
@@ -105,11 +142,22 @@ export function createApp() {
       const anyErr = err as Error & { status?: unknown; statusCode?: unknown; code?: string };
       const status = httpStatus(anyErr.status) ?? httpStatus(anyErr.statusCode) ?? 500;
       const code = anyErr.code ?? 'INTERNAL_ERROR';
+
+      // A 5xx message is written for us, not for the caller: provider errors, driver
+      // errors and storage errors all carry infrastructure detail — bucket names, keys,
+      // connection strings — and sending it on told a user nothing they could act on
+      // while describing the inside of the server. Logged in full, answered in one line.
+      // 4xx messages are deliberate and still travel: they say what to do differently.
       if (status >= 500) {
         console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err);
+        // The code is kept: it names the class of failure without describing the
+        // internals, and the view already branches on it.
+        res.status(status).json({ error: 'Internal Server Error', code });
+        return;
       }
+
       res.status(status).json({
-        error: err.message || 'Internal Server Error',
+        error: err.message || 'Request failed',
         code,
       });
     },

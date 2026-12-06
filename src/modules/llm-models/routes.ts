@@ -28,7 +28,7 @@ router.post("/", async (req: AuthRequest, res: Response, next: NextFunction) => 
 })
 
 /** A model id such as `openai/gpt-4o-mini` has a slash, so rows are keyed by uuid. */
-const idSchema = z.string().uuid()
+const idSchema = z.uuid()
 
 router.patch("/:id", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {

@@ -1,9 +1,10 @@
 import { Router } from "express"
 import type { NextFunction, Response } from "express"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { streamTestGeneration } from "./generation-stream.js"
 import { cancelRun } from "./generation-runs.js"
-import { z } from "zod"
+import { ZodError, z } from "zod"
 import {
   createTestSchema,
   saveAnswersSchema,
@@ -31,7 +32,7 @@ import {
 const router = Router()
 
 // POST /api/tests/stream - Generate a test, reporting progress over SSE
-router.post("/stream", requireAuth, async (req: AuthRequest, res: Response) => {
+router.post("/stream", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
   try {
     const input = createTestSchema.parse(req.body)
     await streamTestGeneration(req.user!.id, input, res)
@@ -65,7 +66,7 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
 })
 
 // POST /api/tests - Generate a new test
-router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
+router.post("/", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
   try {
     const input = createTestSchema.parse(req.body)
     const userId = req.user!.id
@@ -86,10 +87,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
         error: error.message,
         code: error.code,
       })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    } else if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -141,10 +141,9 @@ router.patch("/:id/answers", requireAuth, async (req: AuthRequest, res: Response
         error: error.message,
         code: error.code,
       })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    } else if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -175,10 +174,9 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     const tests = await getUserTests(userId, query.lectureId)
     res.json({ tests })
   } catch (error) {
-    if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -216,7 +214,7 @@ router.post("/:id/complete", requireAuth, async (req: AuthRequest, res: Response
 })
 
 // POST /api/tests/:id/evaluate-stream - SSE streaming evaluation for open_ended questions
-router.post("/:id/evaluate-stream", requireAuth, async (req: AuthRequest, res: Response) => {
+router.post("/:id/evaluate-stream", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
   try {
     const testId = req.params.id as string
     const userId = req.user!.id
@@ -257,10 +255,9 @@ router.patch(
           error: error.message,
           code: error.code,
         })
-      } else if (error instanceof Error && error.name === "ZodError") {
-        const zodError = error as any
-        res.status(400).json({
-          error: zodError.issues?.[0]?.message || "Validation failed",
+      } else if (error instanceof ZodError) {
+                res.status(400).json({
+          error: error.issues[0]?.message || "Validation failed",
           code: "VALIDATION_ERROR",
         })
       } else {
@@ -278,6 +275,7 @@ router.patch(
 router.post(
   "/:id/questions/:questionId/retry",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const result = await retryTestQuestion(
@@ -315,6 +313,7 @@ router.post(
 router.post(
   "/:id/questions/:questionId/audio",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const result = await questionAudio(
@@ -333,6 +332,7 @@ router.post(
 router.post(
   "/:id/questions/:questionId/feedback-translation",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const result = await translateFeedback(

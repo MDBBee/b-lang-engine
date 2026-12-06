@@ -15,7 +15,7 @@ import { createShareSchema, respondSchema, seenSchema } from "./validation.js"
 const router = Router()
 router.use(requireAuth)
 
-const idSchema = z.string().uuid()
+const idSchema = z.uuid()
 
 /** The notification list: offers waiting on me, and answers to what I sent. */
 router.get("/", async (req: AuthRequest, res: Response, next: NextFunction) => {

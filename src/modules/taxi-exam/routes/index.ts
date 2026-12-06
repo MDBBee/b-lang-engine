@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthRequest } from "../../../core/auth/middleware.js";
+import { rateLimitModelCalls } from "../../../core/http/rate-limit.js";
 import { TaxiExamError } from "../errors.js";
 import { GenerationController } from "../controllers/generation.controller.js";
 import { AttemptController } from "../controllers/attempt.controller.js";
@@ -39,9 +40,9 @@ router.post("/local/plan", requireAuth, requireAdmin, (req, res) => generationCo
 router.post("/local/question", requireAuth, requireAdmin, (req, res) => generationController.appendLocalQuestion(req, res));
 
 // Help endpoint - available to all authenticated users
-router.post("/sets/:setId/questions/:questionId/help", requireAuth, async (req: AuthRequest, res) => {
-  const setId = z.string().uuid().safeParse(req.params.setId);
-  const questionId = z.string().uuid().safeParse(req.params.questionId);
+router.post("/sets/:setId/questions/:questionId/help", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res) => {
+  const setId = z.uuid().safeParse(req.params.setId);
+  const questionId = z.uuid().safeParse(req.params.questionId);
   if (!setId.success || !questionId.success) {
     return res.status(404).json({ error: "Question not found.", code: "NOT_FOUND" });
   }

@@ -148,65 +148,81 @@ export async function enqueueJob(
 
   // Not awaited: the point is that the caller's request returns now. Failures are
   // recorded on the row, so nothing is lost by ignoring the promise.
+  //
+  // **Everything inside is wrapped**, not just `work`. The status writes below are
+  // database calls too, and this promise is discarded with `void` — so a rejection from
+  // one of them was an unhandled rejection, which Node answers by exiting the process.
+  // That took the whole engine down, every other running job with it. The bookkeeping
+  // writes are now inside a guard of their own, and the lane callback cannot reject.
   void lanes[JOB_LANES[input.type]].add(async () => {
-    // Cancelled while it was still waiting for a lane slot. Without this the work would
-    // start anyway: an AbortSignal that has *already* aborted never fires a listener, so
-    // `work` would attach its handler and then run to completion regardless. Jobs do sit
-    // waiting whenever a lane is full, so this is the common case, not an edge one.
-    if (controller.signal.aborted) {
-      await db
-        .update(jobs)
-        .set({ status: "cancelled", finishedAt: new Date() })
-        .where(eq(jobs.id, jobId))
-      controllers.delete(jobId)
-      announce(input.userId, "status")
-      logDevelopmentEvent("job.cancelled_before_start", { jobId, type: input.type })
-      return
-    }
-
-    await db
-      .update(jobs)
-      .set({ status: "running", startedAt: new Date() })
-      .where(eq(jobs.id, jobId))
-    announce(input.userId, "status")
-
     try {
-      const result = await work({
-        jobId,
-        onProgress: (done) => {
-          progress.set(jobId, done)
-          announce(input.userId, "progress")
-        },
-        signal: controller.signal,
-      })
+      // Cancelled while it was still waiting for a lane slot. Without this the work would
+      // start anyway: an AbortSignal that has *already* aborted never fires a listener, so
+      // `work` would attach its handler and then run to completion regardless. Jobs do sit
+      // waiting whenever a lane is full, so this is the common case, not an edge one.
+      if (controller.signal.aborted) {
+        await db
+          .update(jobs)
+          .set({ status: "cancelled", finishedAt: new Date() })
+          .where(eq(jobs.id, jobId))
+        controllers.delete(jobId)
+        announce(input.userId, "status")
+        logDevelopmentEvent("job.cancelled_before_start", { jobId, type: input.type })
+        return
+      }
 
       await db
         .update(jobs)
-        .set({ status: "done", result: result ?? null, finishedAt: new Date() })
+        .set({ status: "running", startedAt: new Date() })
         .where(eq(jobs.id, jobId))
-      logDevelopmentEvent("job.done", { jobId, type: input.type })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      // A cancelled job did not go wrong, so it is not reported as failed — the tray
-      // should show "you stopped this", not an error the user might try to diagnose.
-      const cancelled = controller.signal.aborted
-      await db
-        .update(jobs)
-        .set({
-          status: cancelled ? "cancelled" : "failed",
-          error: cancelled ? null : message,
-          finishedAt: new Date(),
+      announce(input.userId, "status")
+
+      try {
+        const result = await work({
+          jobId,
+          onProgress: (done) => {
+            progress.set(jobId, done)
+            announce(input.userId, "progress")
+          },
+          signal: controller.signal,
         })
-        .where(eq(jobs.id, jobId))
-      logDevelopmentEvent(cancelled ? "job.cancelled" : "job.failed", {
-        jobId,
-        type: input.type,
-        error: message,
-      })
-    } finally {
+
+        await db
+          .update(jobs)
+          .set({ status: "done", result: result ?? null, finishedAt: new Date() })
+          .where(eq(jobs.id, jobId))
+        logDevelopmentEvent("job.done", { jobId, type: input.type })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        // A cancelled job did not go wrong, so it is not reported as failed — the tray
+        // should show "you stopped this", not an error the user might try to diagnose.
+        const cancelled = controller.signal.aborted
+        await db
+          .update(jobs)
+          .set({
+            status: cancelled ? "cancelled" : "failed",
+            error: cancelled ? null : message,
+            finishedAt: new Date(),
+          })
+          .where(eq(jobs.id, jobId))
+        logDevelopmentEvent(cancelled ? "job.cancelled" : "job.failed", {
+          jobId,
+          type: input.type,
+          error: message,
+        })
+      } finally {
+        progress.delete(jobId)
+        controllers.delete(jobId)
+        announce(input.userId, "status")
+      }
+    } catch (error) {
+      // Only the bookkeeping writes reach here — the work's own failure is handled above.
+      // Nothing is left to record it with, since recording is what just failed, so the
+      // row stays as it was and the boot reconcile will mark it interrupted. In-memory
+      // state is still released, or a cancelled job would hold its controller forever.
       progress.delete(jobId)
       controllers.delete(jobId)
-      announce(input.userId, "status")
+      console.error(`[jobs] could not record status for ${input.type} job ${jobId}:`, error)
     }
   })
 

@@ -389,6 +389,20 @@ export const appSettings = pgTable("app_settings", {
    * `generateModel` follows above.
    */
   jobRetentionDays: integer(),
+  /**
+   * Operational switches for load testing, app-wide like `jobRetentionDays` above and
+   * read from the admin tier row for the same reason — they are nobody's personal setting.
+   *
+   * Both are nullable because existing rows predate them, and in both cases null means
+   * the safe default: rate limiting **on**, authentication bypass **off**. Reading a
+   * missing value as the permissive one would mean an older row silently disabled a
+   * protection.
+   *
+   * `authBypassEnabled` is only ever consulted where `config.ts#authBypassAvailable` is
+   * already true, so this column cannot by itself open a production engine.
+   */
+  rateLimitEnabled: boolean(),
+  authBypassEnabled: boolean(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 

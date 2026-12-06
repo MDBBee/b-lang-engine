@@ -103,7 +103,7 @@ const taxiExamSavedSourceSchema = z.object({
 });
 
 export const taxiExamSavedQuestionSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   topic: taxiExamSectionIdSchema,
   learningObjective: z.string().min(1).max(300),
   finnish: z.string().min(1).max(1200),
@@ -153,7 +153,7 @@ export const taxiExamQuestionSchema = generatedTaxiExamQuestionSchema.extend({
   id: z.string().min(1).max(100),
   topic: taxiExamSectionIdSchema,
   sourceTitle: z.string().min(1).max(300),
-  sourceUrl: z.string().url().nullable(),
+  sourceUrl: z.url().nullable(),
 });
 
 const questionCountSchema = z.number().int().min(1).max(60);
@@ -208,14 +208,14 @@ export const startBankExamSchema = z.object({
 export const updateTaxiExamAttemptSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("answer"),
-    questionId: z.string().uuid(),
+    questionId: z.uuid(),
     optionId: z.enum(["A", "B", "C", "D"]),
     checked: z.boolean(),
     currentQuestionIndex: z.number().int().min(0).max(59),
   }),
   z.object({
     action: z.literal("skip"),
-    questionId: z.string().uuid(),
+    questionId: z.uuid(),
     skipped: z.boolean(),
     currentQuestionIndex: z.number().int().min(0).max(59),
   }),
@@ -246,7 +246,7 @@ export const bankPendingReviewQuerySchema = z.object({
 
 /** Clearing a generated batch in one action rather than one call per question. */
 export const bankMarkManyReviewedSchema = z.object({
-  questionIds: z.array(z.string().uuid()).min(1).max(50),
+  questionIds: z.array(z.uuid()).min(1).max(50),
 });
 
 /**

@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { executeToolSchema, sendMessageSchema } from "./validation.js"
 import { ToolError } from "../../core/tools/runners.js"
 import * as service from "./service.js"
@@ -10,6 +11,7 @@ const router = Router()
 router.post(
   "/prepare-local",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const input = sendMessageSchema.parse(req.body)
@@ -35,6 +37,7 @@ router.post(
 router.post(
   "/message",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const input = sendMessageSchema.parse(req.body)
@@ -78,6 +81,7 @@ router.post(
 router.post(
   "/tools/execute",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const input = executeToolSchema.parse(req.body)

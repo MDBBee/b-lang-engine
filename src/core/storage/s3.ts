@@ -62,9 +62,28 @@ export async function uploadBuffer(
   }
 }
 
+/**
+ * A short-lived URL the browser may PUT one file to.
+ *
+ * **`contentLength` is part of the signature, and that is the point.** The caller
+ * validates a declared size against a maximum, and before this the number was then
+ * thrown away: the signed URL constrained only the content type, so a client that
+ * declared one byte could upload fifty gigabytes to the bucket and the project paid for
+ * it. S3 now rejects any body that is not exactly this long, so the limit is enforced by
+ * the store rather than trusted from the client.
+ *
+ * Both headers are named in `signableHeaders` deliberately. The presigner force-adds
+ * `content-type` to its *unsignable* set, and `getCanonicalHeaders` in
+ * `@smithy/signature-v4` lets `signableHeaders` override that — so listing them here is
+ * what actually gets them signed. `content-length` is not in `ALWAYS_UNSIGNABLE_HEADERS`,
+ * so it signs cleanly.
+ *
+ * The browser sets both headers itself for a `File` body, so callers need no change.
+ */
 export async function getUploadUrl(
   key: string,
   contentType: string,
+  contentLength: number,
   expiresIn = 600
 ): Promise<string> {
   return getSignedUrl(
@@ -73,10 +92,11 @@ export async function getUploadUrl(
       Bucket: env.AWS_S3_BUCKET!,
       Key: key,
       ContentType: contentType,
+      ContentLength: contentLength,
     }),
     {
       expiresIn,
-      signableHeaders: new Set(["content-type"]),
+      signableHeaders: new Set(["content-type", "content-length"]),
     }
   )
 }

@@ -134,7 +134,10 @@ router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Respon
     const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
     const fileRecord = await service.createFileRecord(lectureId, input.originalName, storageKey, input.pageCount)
 
-    const uploadUrl = await getUploadUrl(storageKey, input.contentType, 600)
+    // The declared size is signed into the URL, so S3 refuses a body of any other
+    // length. Validating it against MAX_FILE_SIZE and then not binding it left the
+    // bucket open to an upload of any size for the life of the URL.
+    const uploadUrl = await getUploadUrl(storageKey, input.contentType, input.size, 600)
 
     res.json({
       uploadUrl,

@@ -1,6 +1,8 @@
+import { ZodError } from "zod"
 import { Router } from "express"
 import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
+import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import {
   createVocabularySchema,
   updateVocabularySchema,
@@ -42,9 +44,8 @@ router.post("/collections", requireAuth, async (req: AuthRequest, res: Response)
   } catch (error) {
     if (error instanceof VocabularyError) {
       res.status(error.status).json({ error: error.message, code: error.code })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({ error: zodError.issues?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else if (error instanceof ZodError) {
+            res.status(400).json({ error: error.issues[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
     } else {
       console.error("Create vocabulary collection error:", error)
       res.status(500).json({ error: "Could not create this folder.", code: "INTERNAL_ERROR" })
@@ -66,10 +67,9 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     const entries = await getUserVocabulary(userId, filters)
     res.json({ vocabulary: entries, total: entries.length })
   } catch (error) {
-    if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -90,10 +90,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
     const entry = await createVocabulary(userId, input.word, input.context, input.translation, input.collectionId)
     res.status(201).json({ vocabulary: entry })
   } catch (error) {
-    if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -120,10 +119,9 @@ router.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
         error: error.message,
         code: error.code,
       })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    } else if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {
@@ -160,7 +158,7 @@ router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 // POST /api/vocabulary/:id/breakdown - Generate a deep/shallow grammar breakdown
-router.post("/:id/breakdown", requireAuth, async (req: AuthRequest, res: Response) => {
+router.post("/:id/breakdown", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id as string
     const userId = req.user!.id
@@ -170,9 +168,8 @@ router.post("/:id/breakdown", requireAuth, async (req: AuthRequest, res: Respons
   } catch (error) {
     if (error instanceof VocabularyError) {
       res.status(error.status).json({ error: error.message, code: error.code })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({ error: zodError.issues?.[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
+    } else if (error instanceof ZodError) {
+            res.status(400).json({ error: error.issues[0]?.message || "Validation failed", code: "VALIDATION_ERROR" })
     } else {
       console.error("Generate vocabulary breakdown error:", error)
       res.status(500).json({ error: "Could not generate a breakdown for this word.", code: "INTERNAL_ERROR" })
@@ -195,10 +192,9 @@ router.post("/review", requireAuth, async (req: AuthRequest, res: Response) => {
         error: error.message,
         code: error.code,
       })
-    } else if (error instanceof Error && error.name === "ZodError") {
-      const zodError = error as any
-      res.status(400).json({
-        error: zodError.issues?.[0]?.message || "Validation failed",
+    } else if (error instanceof ZodError) {
+            res.status(400).json({
+        error: error.issues[0]?.message || "Validation failed",
         code: "VALIDATION_ERROR",
       })
     } else {

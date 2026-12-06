@@ -79,5 +79,5 @@ export const signUploadSchema = z.object({
 })
 
 export const confirmUploadSchema = z.object({
-  fileId: z.string().uuid(),
+  fileId: z.uuid(),
 })

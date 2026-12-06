@@ -7,7 +7,7 @@ import { deleteUserHistoryItem, getUserHistory } from "./service.js";
 const router = Router();
 const deleteHistoryParamsSchema = z.object({
   type: z.enum(["lecture-tests", "taxi-exams"]),
-  id: z.string().uuid(),
+  id: z.uuid(),
 });
 const historyQuerySchema = z.object({
   source: z.enum(["all", "mine", "public", "private"]).default("mine"),

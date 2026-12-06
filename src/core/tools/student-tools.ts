@@ -30,7 +30,7 @@ function query(params: Record<string, string | undefined>): string {
 
 const q = (id: string) => encodeURIComponent(id)
 
-const uuid = z.string().uuid()
+const uuid = z.uuid()
 
 /** Tool names here that only read. Merged into the registry's read-only set. */
 export const STUDENT_READ_ONLY = [

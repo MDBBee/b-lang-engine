@@ -6,3 +6,8 @@ allowBuilds:
 # @esbuild-kit/* packages, which have no newer release, so pinning it here is the only fix.
 overrides:
   esbuild: ">=0.25.0"
+  # cross-spawn <7.1.1 (GHSA-ghv9-86vm-4v8m command injection, plus two
+  # argument-injection advisories) is Windows-only and reaches us only through
+  # @modelcontextprotocol/sdk, so it cannot be fixed by upgrading what we declare.
+  # Development here is on Windows; production is Linux and unaffected.
+  cross-spawn: ">=7.1.1"
