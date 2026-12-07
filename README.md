@@ -406,16 +406,21 @@ services:
 | **Writes** | A cookie-authenticated mutating request must carry an `Origin` this service knows |
 
 > [!CAUTION]
-> **Behind a proxy that *appends* to `x-forwarded-for`, the auth rate limiter very likely
-> shares one bucket across every caller.** `auth.ts` sets
+> **If `x-forwarded-for` arrives here with more than one value, the auth rate limiter shares
+> one bucket across every caller.** `auth.ts` sets
 > `advanced.ipAddress.ipAddressHeaders: ['x-forwarded-for']` and no `trustedProxies`, and
 > with no trusted list Better Auth trusts a forwarded header **only when it carries a single
 > value**. A multi-hop header resolves to `null`, and the limiter then falls back to one
 > shared per-path bucket — so one caller exhausting `/request-password-reset` (3 per minute)
-> exhausts it for everyone, and any client can force that state by sending a bogus header.
-> Better Auth logs a warning when it happens.
+> exhausts it for everyone.
 >
-> Measured with `tsx scripts/check-auth-client-ip.ts`, against better-auth 1.7.29:
+> **Whether that is happening is a property of the deployment, so check before changing
+> anything.** Two ways, both free: search the logs for Better Auth's own warning,
+> `Rate limiting could not determine a client IP` (emitted once per process, the first time
+> the fallback fires, so the logger must pass `warn`), or read the `x-forwarded-for` value on
+> one ordinary production request.
+>
+> Measured with `tsx scripts/check-auth-client-ip.ts` against `@better-auth/core` 1.7.29:
 >
 > | `x-forwarded-for` | no `trustedProxies` | with them |
 > |---|---|---|
