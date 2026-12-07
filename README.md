@@ -398,12 +398,38 @@ services:
 | **Health probe** | `GET /health` (also `/api/health` so the browser can reach it through the same `/api/` prefix) |
 | **Readiness** | The process listens before it reconciles jobs or declares models, and none of that is awaited. It serves with the database or the provider unreachable, by design |
 | **Graceful shutdown** | Not implemented. Expect in-flight jobs to be marked interrupted on the next boot |
-| **Proxy** | Set `TRUST_PROXY=true` behind a load balancer |
+| **Proxy** | Set `TRUST_PROXY=true` behind a load balancer. That sets Express's own `trust proxy` and **nothing else** — Better Auth resolves the client IP separately, through `advanced.ipAddress`, so the auth rate limiter is not covered by it. See the caution below |
 | **SSE** | The job stream writes a `: keep-alive` comment frame every **25 s** and sets `X-Accel-Buffering: no`, so a 60 s idle timeout is ample for it. The **generation** streams carry no heartbeat — their longest silent gap is the model's time to first token, and an idle timeout measures silence between bytes, not total stream length. Size it against that gap |
 | **Crash policy** | An unhandled *rejection* is logged and survived — the queue starts work without awaiting it, and serverless Postgres sleeps and reconnects, so a transient rejection is expected. An uncaught *synchronous* throw exits non-zero and lets the restart policy recover |
 | **Logging** | Request logging and dev-event logging are development-only by design, with values sanitised: keys matching password/auth/cookie/secret/token are redacted, data URLs and binary dropped, long strings truncated |
 | **Body limit** | 2 MB on every JSON route |
 | **Writes** | A cookie-authenticated mutating request must carry an `Origin` this service knows |
+
+> [!CAUTION]
+> **Behind a proxy that *appends* to `x-forwarded-for`, the auth rate limiter very likely
+> shares one bucket across every caller.** `auth.ts` sets
+> `advanced.ipAddress.ipAddressHeaders: ['x-forwarded-for']` and no `trustedProxies`, and
+> with no trusted list Better Auth trusts a forwarded header **only when it carries a single
+> value**. A multi-hop header resolves to `null`, and the limiter then falls back to one
+> shared per-path bucket — so one caller exhausting `/request-password-reset` (3 per minute)
+> exhausts it for everyone, and any client can force that state by sending a bogus header.
+> Better Auth logs a warning when it happens.
+>
+> Measured with `tsx scripts/check-auth-client-ip.ts`, against better-auth 1.7.29:
+>
+> | `x-forwarded-for` | no `trustedProxies` | with them |
+> |---|---|---|
+> | `203.0.113.7` | `203.0.113.7` | `203.0.113.7` |
+> | `1.2.3.4, 203.0.113.7` | **`null`** | `203.0.113.7` |
+> | `203.0.113.7, 172.16.3.9, 10.1.2.3` | **`null`** | `203.0.113.7` |
+>
+> The fix is to set `advanced.ipAddress.trustedProxies` to the **real** CIDR ranges of
+> whatever fronts this service; Better Auth then strips the chain from the right to the first
+> untrusted hop. It is a deployment fact, not a code change, which is why it is not set here
+> — and a wrong list is worse than none, because the rightmost *untrusted* value then wins
+> and that one is chosen by the caller. Confirm the live header shape first, then set it.
+> Note this is **not** the old "leftmost value is spoofable" bug: that was fixed upstream,
+> and the failure mode now is a collapsed limiter rather than a bypassed one.
 
 ### Database portability
 
@@ -486,13 +512,14 @@ the real provider or the real gate. It was cleared of one-off leftovers on 2026-
 treat it as curated rather than scratch space.
 
 ```bash
-tsx scripts/tmp-live-vs-schema.ts   # MANDATORY before any db:push — prints what it
-                                    # would create and what it would DROP
-tsx scripts/tmp-share-revoke.ts     # public-template copies survive un-publishing
-tsx scripts/tmp-testing-gate.ts     # reads the testing-controls gate without booting
-tsx scripts/tmp-local-db-check.ts   # the app's own driver reaches local Postgres
-tsx scripts/tmp-ws-proxy-gate.ts    # the wsproxy gate, with no database at all
-node scripts/tmp-tts-bench.mjs      # re-measure synthesis timings
+tsx scripts/tmp-live-vs-schema.ts    # MANDATORY before any db:push — prints what it
+                                     # would create and what it would DROP
+tsx scripts/tmp-share-revoke.ts      # public-template copies survive un-publishing
+tsx scripts/tmp-testing-gate.ts      # reads the testing-controls gate without booting
+tsx scripts/tmp-local-db-check.ts    # the app's own driver reaches local Postgres
+tsx scripts/tmp-ws-proxy-gate.ts     # the wsproxy gate, with no database at all
+tsx scripts/check-auth-client-ip.ts  # what Better Auth resolves as the client IP
+node scripts/tmp-tts-bench.mjs       # re-measure synthesis timings
 ```
 
 `fetch-tts-voice.sh` is the seventh; it is wired into `package.json` and
@@ -520,7 +547,7 @@ src/
   mcp/                   MCP server over stdio
 corpus2/                 the Finnish legal corpus
 drizzle/                 one squashed baseline migration
-scripts/                 7 operational procedures (see Tests)
+scripts/                 8 operational procedures (see Tests)
 ```
 
 ---
