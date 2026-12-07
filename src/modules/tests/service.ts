@@ -10,7 +10,7 @@ import type { CompletionUsage } from "openai/resources/completions"
 import { QuestionCounter } from "./question-counter.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
-import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
+import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { playbackUrl } from "../../core/tts/cache.js"
 import { ensureAudioKey, warmListeningAudio } from "./audio-warm.js"
 import {

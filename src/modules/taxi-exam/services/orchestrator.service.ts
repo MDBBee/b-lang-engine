@@ -1,7 +1,6 @@
 import type { Response } from "express";
 import { allocateSectionCounts, countPlannedQuestions } from "./allocation.service.js";
 import { BatchGeneratorService, correctionForGenerationError } from "./batch-generator.service.js";
-import { normalizeStem } from "./question-shaper.service.js";
 import { markUnfinishedAsSkipped, progressCounts, type TaxiExamProgressStage, type TaxiExamTaskStatus } from "./progress.service.js";
 import { DuplicateDetectorService, type ExistingTaxiExamQuestion } from "./duplicate-detector.service.js";
 import { AttemptService } from "./attempt.service.js";
@@ -49,7 +48,6 @@ export class GenerationOrchestratorService {
       existingQuestions?: ExistingTaxiExamQuestion[];
       blueprint?: TaxiExamQuestion[];
       clientRequestId?: string;
-      sourceSetId?: string;
       /**
        * Receives each run event instead of the socket, for a queued job.
        *
@@ -61,7 +59,7 @@ export class GenerationOrchestratorService {
       signal?: AbortSignal;
     } = {},
   ): Promise<TaxiExamGenerationSummary> {
-    const { existingQuestions: existingQuestionsOverride, blueprint, clientRequestId, sourceSetId } = options;
+    const { existingQuestions: existingQuestionsOverride, blueprint, clientRequestId } = options;
     logLine(`[taxi-exam] stream.opened ${JSON.stringify({ clientRequestId, userId, provider: input.provider, model: input.model, sectionId: input.sectionId, questionCount: input.questionCount })}`);
 
     if (res) {

@@ -18,7 +18,7 @@ import { asc, eq } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { LLMError } from "./client.js"
-import { API_KEY_ENV_PATTERN, LLM_APPLICATIONS, LLM_TASKS, type LlmApplication, type LlmTask } from "./models.js"
+import { API_KEY_ENV_PATTERN, LLM_TASKS, type LlmApplication, type LlmTask } from "./models.js"
 
 export type LlmModel = typeof llmModels.$inferSelect
 export type { LlmApplication, LlmTask } from "./models.js"

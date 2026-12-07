@@ -2,7 +2,7 @@ import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../../core/database/index.js";
 import { taxiExamQuestionBank } from "../../../core/database/schema.js";
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
-import { getModelList, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
+import { taxiExamModelRejection } from "../../../core/llm/catalogue.js";
 import { generationModels } from "../../settings/service.js";
 import { generateQuestionHelp } from "./question-help.service.js";
 import type {

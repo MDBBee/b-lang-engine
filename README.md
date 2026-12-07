@@ -481,6 +481,23 @@ permissions and runs, vocabulary breakdown, share permissions, and origin resolu
 > The taxi-exam generation orchestrator and the job queue itself have **no tests**. Treat
 > changes there as unprotected and verify by running something real.
 
+`scripts/` holds what the unit tests cannot: seven checks that talk to the real database,
+the real provider or the real gate. It was cleared of one-off leftovers on 2026-12-07, so
+treat it as curated rather than scratch space.
+
+```bash
+tsx scripts/tmp-live-vs-schema.ts   # MANDATORY before any db:push — prints what it
+                                    # would create and what it would DROP
+tsx scripts/tmp-share-revoke.ts     # public-template copies survive un-publishing
+tsx scripts/tmp-testing-gate.ts     # reads the testing-controls gate without booting
+tsx scripts/tmp-local-db-check.ts   # the app's own driver reaches local Postgres
+tsx scripts/tmp-ws-proxy-gate.ts    # the wsproxy gate, with no database at all
+node scripts/tmp-tts-bench.mjs      # re-measure synthesis timings
+```
+
+`fetch-tts-voice.sh` is the seventh; it is wired into `package.json` and
+`core/tts/piper.ts` rather than run by hand.
+
 ---
 
 ## Repository layout
@@ -503,7 +520,7 @@ src/
   mcp/                   MCP server over stdio
 corpus2/                 the Finnish legal corpus
 drizzle/                 one squashed baseline migration
-scripts/                 operational and throwaway scripts
+scripts/                 7 operational procedures (see Tests)
 ```
 
 ---

@@ -1,4 +1,4 @@
-import { eq, and } from "drizzle-orm"
+import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   lectures,
@@ -9,7 +9,7 @@ import {
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
-import { apiKeyFor, getModelList } from "../../core/llm/catalogue.js"
+import { apiKeyFor } from "../../core/llm/catalogue.js"
 import {
   buildScenarioLectureSystemPrompt,
   buildScenarioLectureUserPrompt,

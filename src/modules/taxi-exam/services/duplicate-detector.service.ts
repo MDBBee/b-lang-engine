@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { cosineSimilarity, createEmbeddings } from "../../../core/llm/embeddings.js";
-import { logDevelopmentEvent } from "../../../core/logging.js";
 import { normalizeStem } from "./question-shaper.service.js";
 import type { TaxiExamDifficulty, TaxiExamDuplicateWarning, TaxiExamQuestion } from "../questions.js";
 

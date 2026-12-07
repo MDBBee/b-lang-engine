@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import type { Response } from "express";
 import type { AuthRequest } from "../../../core/auth/middleware.js";
 import { z } from "zod";
 import { generateTaxiExamSchema, saveTaxiExamQuestionsSchema, taxiExamGenerationSelectionSchema, type GenerateTaxiExamInput } from "../validators/index.js";
@@ -8,7 +8,7 @@ import { LocalGenerationService } from "../services/local-generation.service.js"
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js";
 import { LLM_PROVIDERS } from "../../../core/llm/models.js";
 import { getModelsForTask, taxiExamModelRejection } from "../../../core/llm/catalogue.js";
-import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "../questions.js";
+import { TAXI_EXAM_SECTIONS } from "../questions.js";
 import { getUserSettings } from "../../settings/service.js";
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js";
 import { enqueueJob } from "../../../core/jobs/queue.js";

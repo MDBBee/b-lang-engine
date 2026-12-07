@@ -18,7 +18,6 @@ router.get("/bank/questions", requireAuth, requireAdmin, (req, res) => bankContr
 router.post("/bank/questions", requireAuth, requireAdmin, (req, res) => bankController.createQuestion(req, res));
 router.get("/bank/sources", requireAuth, requireAdmin, (req, res) => bankController.listSources(req, res));
 router.get("/bank/duplicates", requireAuth, requireAdmin, (req, res) => bankController.findDuplicates(req, res));
-router.post("/bank/questions/save", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }));
 router.post("/bank/questions/generate", requireAuth, requireAdmin, (req, res) => bankController.generateQuestions(req, res));
 // Literal paths before the ":id" routes below, or Express matches them as an id.
 router.get("/bank/questions/pending-review", requireAuth, requireAdmin, (req, res) => bankController.listPendingReview(req, res));
@@ -51,7 +50,6 @@ router.post("/sets/:setId/questions/:questionId/help", requireAuth, rateLimitMod
 });
 
 // Learner routes for attempts
-router.post("/bank/sections/:sectionId/start", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }));
 router.post("/bank/exams", requireAuth, (req, res) => attemptController.startBankExam(req, res));
 router.get("/sets", requireAuth, (req, res) => attemptController.listSets(req, res));
 router.get("/sets/:id", requireAuth, (req, res) => attemptController.getSet(req, res));
