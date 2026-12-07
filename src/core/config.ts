@@ -33,6 +33,8 @@ const envSchema = z.object({
   /** Comma-separated: every origin this engine is reachable at. */
   ENGINE_PUBLIC_URL: z.string().optional(),
   COOKIE_DOMAIN: z.string().optional(),
+  /** Directory holding `fin.traineddata.gz`. Unset, tesseract.js fetches it from a CDN. */
+  OCR_LANG_PATH: z.string().optional(),
   TTS_MODEL_DIR: z
     .string()
     .default('models/vits-piper-fi_FI-harri-medium-int8'),

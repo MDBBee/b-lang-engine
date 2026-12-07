@@ -1,4 +1,5 @@
 import { createWorker, type Worker } from "tesseract.js"
+import { env } from "../config.js"
 
 const RESET_THRESHOLD = 500
 
@@ -10,7 +11,14 @@ async function getWorker(): Promise<Worker> {
     if (worker) {
       await worker.terminate().catch(() => {})
     }
-    worker = await createWorker("fin")
+    // With OCR_LANG_PATH set the 9 MB model is read from disk and never cached: the
+    // image ships it, so there is nothing to fetch and nowhere to write. Unset, this
+    // keeps tesseract.js's own default of downloading it from the jsDelivr CDN.
+    worker = await createWorker(
+      "fin",
+      undefined,
+      env.OCR_LANG_PATH ? { langPath: env.OCR_LANG_PATH, cacheMethod: "none" } : undefined,
+    )
     jobCount = 0
   }
   return worker

@@ -3,6 +3,13 @@
 .env*
 *.md
 !corpus2/**/*.md
+
+# Not read at runtime; the prod stage copies corpus2 only.
+corpus1
+kb-builder
+data-png
+scripts
+logs
 .vscode
 .idea
 coverage

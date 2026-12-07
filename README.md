@@ -14,7 +14,7 @@ Express 5 · TypeScript · Drizzle · Postgres · an in-process job queue that o
 
 <br/>
 
-![Node](https://img.shields.io/badge/node-24_LTS-1B3A2F?style=for-the-badge&logo=nodedotjs&logoColor=8FD4A8&labelColor=0B1F16)
+![Node](https://img.shields.io/badge/node-26_LTS-1B3A2F?style=for-the-badge&logo=nodedotjs&logoColor=8FD4A8&labelColor=0B1F16)
 ![TypeScript](https://img.shields.io/badge/typescript-7.0-14304F?style=for-the-badge&logo=typescript&logoColor=79B8E8&labelColor=081624)
 ![Express](https://img.shields.io/badge/express-5.3-3A2456?style=for-the-badge&logo=express&logoColor=C4A5E8&labelColor=1C0F2B)
 ![Postgres](https://img.shields.io/badge/postgres-drizzle_orm-0E3B4A?style=for-the-badge&logo=postgresql&logoColor=7FC4DB&labelColor=05212B)
@@ -291,6 +291,7 @@ below; no values are published in this repository.
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | See [Storage portability](#storage-portability) |
 | `AWS_S3_PREFIX` | `my-private-apps` | Key prefix |
 | `OPENROUTER_API_KEY` | — | Inference |
+| `OCR_LANG_PATH` | — | Directory holding `fin.traineddata.gz`. Unset, tesseract.js downloads the 9 MB model from a CDN on first OCR and caches it in the working directory. The image ships it and sets this |
 | `TTS_MODEL_DIR` | `models/vits-piper-…` | Voice weights on disk |
 | `TTS_THREADS` | `2` | 1–8 |
 | `JOB_CONCURRENCY` | `12` | 1–64. Width of the `generate` lane |
@@ -306,7 +307,8 @@ read from a committed file.
 
 ### Locally
 
-Requires **Node 24+** and `pnpm@12`. The production image pins Node 24.
+Requires **Node 26+** and `pnpm@12`. The images pin Node 26 on Debian 13 (trixie).
+Corepack is no longer distributed with Node from v25, so pnpm is installed with npm.
 
 ```bash
 pnpm install
@@ -370,6 +372,7 @@ services:
       start_period: 40s
     deploy:
       replicas: 1        # not negotiable — see Operational contract
+    init: true        # prompt `docker stop`; node as PID 1 forwards no signals
     restart: unless-stopped
 ```
 
