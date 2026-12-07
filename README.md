@@ -1,0 +1,512 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.svg">
+  <img src="docs/banner-dark.svg" alt="b-lang-engine" width="100%">
+</picture>
+
+# `b-lang-engine`
+
+**The inference, identity and orchestration tier for a Finnish-language learning platform.**
+
+Express 5 · TypeScript · Drizzle · Postgres · an in-process job queue that outlives the browser.
+
+<br/>
+
+![Node](https://img.shields.io/badge/node-24_LTS-1B3A2F?style=for-the-badge&logo=nodedotjs&logoColor=8FD4A8&labelColor=0B1F16)
+![TypeScript](https://img.shields.io/badge/typescript-7.0-14304F?style=for-the-badge&logo=typescript&logoColor=79B8E8&labelColor=081624)
+![Express](https://img.shields.io/badge/express-5.3-3A2456?style=for-the-badge&logo=express&logoColor=C4A5E8&labelColor=1C0F2B)
+![Postgres](https://img.shields.io/badge/postgres-drizzle_orm-0E3B4A?style=for-the-badge&logo=postgresql&logoColor=7FC4DB&labelColor=05212B)
+
+![Unit tests](https://img.shields.io/badge/unit_tests-159-1B3A2F?style=flat-square&labelColor=0B1F16)
+![Tables](https://img.shields.io/badge/schema-28_tables-0E3B4A?style=flat-square&labelColor=05212B)
+![Modules](https://img.shields.io/badge/modules-16-3A2456?style=flat-square&labelColor=1C0F2B)
+![Surface](https://img.shields.io/badge/~21.7k-lines_TS-4A3410?style=flat-square&labelColor=241904)
+![Replicas](https://img.shields.io/badge/replicas-exactly_1-6B1D1D?style=flat-square&labelColor=2B0808)
+
+</div>
+
+---
+
+## What this is
+
+A single Express 5 service that owns everything the browser is not allowed to: the database,
+identity, object storage, file extraction, and **every** call to a language or speech model.
+The companion Next.js app holds no database and no provider credentials — it is a client of
+this API and nothing more.
+
+Two product surfaces sit on top:
+
+| Surface | Pipeline |
+|---|---|
+| **Lectures** | upload PDFs and images → OCR and vision captioning → tutorial generation → test generation → spaced-repetition vocabulary |
+| **Taxi exam** | generate Finnish taxi-driver exam questions, grounded in a curated Finnish legal corpus rather than model memory |
+
+> [!IMPORTANT]
+> This service is **stateful by design**. The job queue, live progress and SSE fan-out all
+> live in process memory. It runs as **exactly one replica**. See
+> [Operational contract](#operational-contract) before you provision anything.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph EDGE["edge"]
+        V["Next.js view<br/>cross-origin, cookie-bearing"]
+        M["MCP server<br/>stdio · device-code auth"]
+    end
+
+    subgraph APP["b-lang-engine · one process"]
+        direction TB
+        H["app.ts<br/>CORS · security headers<br/>cross-site write guard"]
+        A["Better Auth<br/>/api/auth/*splat"]
+        R["16 feature modules<br/>routes → service → validation"]
+        Q["core/jobs/queue.ts<br/>lanes: generate · ocr · voice"]
+        E["error-handler.ts<br/>the only place a throw becomes JSON"]
+        H --> A
+        H --> R
+        R --> Q
+        R --> E
+    end
+
+    subgraph DATA["state"]
+        D["Postgres · 28 tables<br/>Drizzle + Neon serverless driver"]
+        S["S3<br/>uploads · cached audio"]
+    end
+
+    subgraph PROV["providers"]
+        O["OpenRouter<br/>all inference"]
+        P["Piper / sherpa-onnx<br/>local Finnish TTS"]
+        X["Resend · transactional mail"]
+    end
+
+    V --> H
+    M --> H
+    R --> D
+    R --> S
+    Q --> O
+    Q --> P
+    A --> X
+
+    classDef edge fill:#1C0F2B,stroke:#8B5CF6,stroke-width:2px,color:#DDD2F5
+    classDef app fill:#081624,stroke:#38BDF8,stroke-width:2px,color:#CDE8FA
+    classDef data fill:#05212B,stroke:#22D3EE,stroke-width:2px,color:#C6ECF5
+    classDef prov fill:#241904,stroke:#F59E0B,stroke-width:2px,color:#F8E3BC
+
+    class V,M edge
+    class H,A,R,Q,E app
+    class D,S data
+    class O,P,X prov
+```
+
+`src/core/` is shared infrastructure. `src/modules/<feature>/` is one feature each, and most
+are three files: `routes.ts` (router, guard, Zod parse), `service.ts` (Drizzle queries and
+business logic), `validation.ts` (schemas). `taxi-exam` is the exception and is layered
+further into controllers, services, validators and routes.
+
+`src/app.ts` builds the app; `src/server.ts` only listens. That split is deliberate — the app
+stays importable without binding a port.
+
+---
+
+## The invariants
+
+These are the load-bearing decisions. Breaking one does not fail loudly; it fails quietly and
+expensively.
+
+<table>
+<tr><td width="32"><b>1</b></td><td><b>Routes throw. They never catch.</b></td></tr>
+<tr><td></td><td>
+
+Express 5 forwards a rejected async handler to the terminal middleware by itself, so a handler
+declares no `next` and no `try`. `core/http/error-handler.ts` is the **single** place a thrown
+error becomes `{ error, code }`. A service raises an error carrying `status` and `code`, and
+that is the whole of error handling. A 5xx is logged in full and answered with one generic
+line, because provider and driver messages carry bucket names and connection strings.
+
+The exceptions are the streaming routes, and they are deliberate: a handler that owns an open
+SSE response must not let the central handler call `res.end()` before the service writes its
+own `error` frame. A late write does not throw — it returns `false` and reports
+`ERR_STREAM_WRITE_AFTER_END` to a callback nobody reads. The failure mode is silent
+truncation, not a crash.
+
+</td></tr>
+
+<tr><td><b>2</b></td><td><b>No broker, because there is no hardware split.</b></td></tr>
+<tr><td></td><td>
+
+An external queue earns its keep when the worker runs on different hardware from the API. It
+does not here, so there is none. Enqueueing is a function call. **Nothing polls** — no timer,
+no database sweep on a schedule — so an idle deployment does no work at all, which is the
+point when the database bills for staying awake. Retention cleanup runs at boot and at most
+once a day *behind a job that was just queued*.
+
+</td></tr>
+
+<tr><td><b>3</b></td><td><b>Lanes are sized by what the work waits on, not by job count.</b></td></tr>
+<tr><td></td><td>
+
+`generate` is `JOB_CONCURRENCY` wide (default 12) — that work waits on OpenRouter, so the
+ceiling is memory and the provider's rate limit, not cores. `ocr` is 3 and `voice` is 2;
+both are CPU-bound.
+
+</td></tr>
+
+<tr><td><b>4</b></td><td><b>Boot recovery never retries.</b></td></tr>
+<tr><td></td><td>
+
+`recoverInterruptedJobs()` runs once at startup and marks every `queued` and `running` row
+`failed: "interrupted"`. The work only ever existed as a function in the previous process, so
+it cannot be resumed — and re-running a generation that was most of the way through would pay
+the provider twice and risk duplicate writes.
+
+</td></tr>
+
+<tr><td><b>5</b></td><td><b>Live progress never touches the database.</b></td></tr>
+<tr><td></td><td>
+
+The `jobs` table has **no `progress` column**. A 20-question run ticks 20 times; persisting
+each tick would be 20 round trips for a number a restart invalidates anyway. The SSE endpoint
+emits two event kinds for this reason — `jobs` (the whole list, costs a query, sent on a
+status change) and `progress` (numbers only, costs nothing, sent on every tick).
+
+</td></tr>
+
+<tr><td><b>6</b></td><td><b>Speech stays off the event loop.</b></td></tr>
+<tr><td></td><td>
+
+Piper synthesis runs through `generateAsync`, never `generate`. Measured on a 12-core machine
+at `TTS_THREADS=2`: the synchronous call stalls the loop for **6931 ms**; the async one does
+the same work with a **53 ms** worst-case stall. Results are content-addressed into S3 under
+`sha256(voiceVersion|text)` and de-duplicated in flight, so a replay is free — measured
+3084 ms to synthesise, 62 ms on the cache hit.
+
+</td></tr>
+
+<tr><td><b>7</b></td><td><b>A permission, not a handover.</b></td></tr>
+<tr><td></td><td>
+
+Private content sharing is one table and no notifications table — both notification lists are
+derived from the share rows. Only an `accepted` row grants anything, and `shares/access.ts` is
+the single place that says so. Revoking hides; it never deletes, because that same row is the
+key to the recipient's answers. The gate is applied at **all ten** session-scoped entry points,
+not just the list, so a revoked share makes a stale tab's submit fail rather than merely
+hiding a card.
+
+</td></tr>
+</table>
+
+---
+
+## Subsystems
+
+**Identity.** Better Auth, mounted at `/api/auth/*splat`, with email + password and mandatory
+verification. Sessions are HttpOnly cookies. Guards are `requireAuth` / `requireAdmin`, in
+that order, since the latter reads the role off the authenticated user. One deliberate
+bearer-token path exists for the MCP server: a device-code flow, admin-gated end to end,
+approved at an engine-hosted `/device` page. OAuth providers register only when both halves of
+their env pair are present, and the `redirect_uri` is built from `ENGINE_PUBLIC_URL` — the
+auth handler lives on *this* service, so a callback aimed at the frontend lands on a 404 with
+the provider's `code` in the query string.
+
+**Inference.** Everything goes to OpenRouter through the OpenAI SDK. Use `LLMClientFactory`,
+not the raw constructor: it caches clients by API key and wraps calls in a retry that honours
+`Retry-After`, backs off harder on 429, and fails fast with `QUOTA_EXCEEDED` when the provider
+reports an exhausted daily allowance rather than a transient limit. The model catalogue is a
+**database table**, not a hardcoded array — capabilities are *declared* from the provider's
+listing, then *probed* with real inference before a model becomes eligible for a task.
+
+> [!WARNING]
+> A verified model can go stale. Eligibility is derived from a past probe, so the catalogue
+> will happily offer a model the provider has since withdrawn. When a whole generation fails,
+> check the model before the code.
+
+**Grounded generation.** The taxi-exam corpus is a curated set of Finnish statutes and
+regulations, retrieved by section-specific keyword search and cited per question. The sourcing
+rules distinguish *law* from *regulation* from *supporting, not law*, and gate which documents
+may back a question at all. The production image copies the corpus explicitly — adding a
+source means editing the `Dockerfile` too, or it is simply absent at runtime.
+
+**Extraction.** One convergence point: S3 download → images through Tesseract OCR then vision
+captioning; PDFs through `unpdf`, with every embedded image uploaded and captioned. Status
+transitions are written at each stage, and a picture-per-page PDF is the heaviest job the
+service runs.
+
+**Speech.** Finnish audio is synthesised locally by Piper via `sherpa-onnx-node` **1.x** — do
+not bump the major, as v2 dropped the built-in espeak-ng frontend. Cloud voices are available
+through OpenRouter; a dialogue is split on its speaker labels and read by two voices, mapped by
+order of first appearance so a speaker keeps its voice. There is no silent fallback: a cloud
+failure raises a 502 naming the provider's own reason.
+
+---
+
+## Data
+
+One Drizzle schema file, **28 tables**: Better Auth's identity set, then lectures, files,
+chunks and images, tutorials, notes, test sessions and questions, chatbot, vocabulary,
+progress, app settings, the model catalogue, jobs, content shares, and the taxi-exam tables.
+
+The driver is `drizzle-orm/neon-serverless` — a **WebSocket** pool driver. This matters for
+hosting; see [Database portability](#database-portability).
+
+Migrations were squashed to a single baseline, which is in step with `schema.ts`, so
+`db:migrate` is a no-op against an existing database and builds a correct one from empty.
+
+> [!CAUTION]
+> Never hand-edit the baseline SQL or its snapshot. Drizzle keys its ledger on the file's
+> hash: editing the file makes `db:migrate` believe it was never applied and try to create
+> every table again. Ordinary changes are ordinary — edit `schema.ts`, `db:generate`, review
+> the SQL, `db:migrate`.
+
+Vocabulary scheduling uses `@open-spaced-repetition/sm-2`. Ownership is checked explicitly per
+request and a miss returns **404, not 403**, so asking cannot confirm that someone else's
+content exists.
+
+---
+
+## Configuration
+
+Parsed through a Zod schema at import time in `src/core/config.ts`. **Adding an environment
+variable means adding it there** — otherwise it is invisible to the app. Names and defaults
+below; no values are published in this repository.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATABASE_URL` | — | **Required.** The only one. |
+| `PORT` | `3001` | |
+| `NODE_ENV` | `development` | `development` \| `production` \| `test` |
+| `FRONTEND_URL` | `http://localhost:3000` | **Comma-separated list** of every origin the view is served from |
+| `ENGINE_PUBLIC_URL` | `http://localhost:$PORT` | Comma-separated. The OAuth `redirect_uri` is built from this — set it, or the provider is handed a localhost callback |
+| `BETTER_AUTH_SECRET` | — | **Required in production**; the process refuses to boot without it. 32+ chars advised |
+| `COOKIE_DOMAIN` | — | |
+| `TRUST_PROXY` | `false` | Set `true` behind any load balancer |
+| `EMAIL_FROM` | placeholder | Sender for verification and reset mail |
+| `RESEND_API_KEY` | — | Transactional email |
+| `GOOGLE_CLIENT_ID` / `_SECRET` | — | **Both halves** or the provider does not register |
+| `GITHUB_CLIENT_ID` / `_SECRET` | — | Likewise |
+| `AWS_REGION`, `AWS_S3_BUCKET` | — | Object storage |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | See [Storage portability](#storage-portability) |
+| `AWS_S3_PREFIX` | `my-private-apps` | Key prefix |
+| `OPENROUTER_API_KEY` | — | Inference |
+| `TTS_MODEL_DIR` | `models/vits-piper-…` | Voice weights on disk |
+| `TTS_THREADS` | `2` | 1–8 |
+| `JOB_CONCURRENCY` | `12` | 1–64. Width of the `generate` lane |
+| `RATE_LIMIT_PER_MINUTE` | `20` | 1–10 000. Per user, **in-memory, per instance** |
+| `TEST_USER_EMAIL` | — | Test harness only. The process **refuses to boot in production** if it is set |
+
+Secrets belong in your platform's secret store, injected as environment variables. Nothing is
+read from a committed file.
+
+---
+
+## Running it
+
+### Locally
+
+Requires **Node 24+** and `pnpm@12`. The production image pins Node 24.
+
+```bash
+pnpm install
+pnpm tts:voice          # fetch the Finnish Piper voice (~21 MB, not committed)
+pnpm db:migrate         # apply the baseline
+pnpm dev                # tsx watch, port 3001
+```
+
+| Command | |
+|---|---|
+| `pnpm dev` | watch mode |
+| `pnpm build` / `pnpm start` | `tsc` → `dist/`, then run it |
+| `pnpm typecheck` | `tsc --noEmit` **and** the Drizzle project — both must pass |
+| `pnpm test` | vitest, 14 files / 159 tests, all pure units |
+| `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle Kit |
+| `pnpm mcp` | the MCP server over stdio |
+
+`tsx watch` restarts on every save, so boot recovery fires often in development — expect
+in-flight jobs to be marked interrupted.
+
+> [!NOTE]
+> **ESM with Node16 resolution.** Every relative import carries a `.js` extension
+> (`./core/config.js`) even though the source is `.ts`. This is non-negotiable at build time.
+
+### Docker
+
+The `Dockerfile` is a six-stage build. Stage 3 fetches the Piper voice from a pinned release
+rather than committing 21 MB of weights; the `prod` target is the default and runs as the
+`node` user with a `HEALTHCHECK` against `/health`.
+
+```bash
+# production image
+docker build -t b-lang-engine .
+docker run --rm -p 3001:3001 --env-file ./your.env b-lang-engine
+
+# development image, with watch
+docker build --target dev -t b-lang-engine:dev .
+```
+
+### Compose
+
+Engine-only, for a local stack. Point `DATABASE_URL` at a managed Postgres or add your own
+service.
+
+```yaml
+services:
+  engine:
+    build:
+      context: .
+      target: prod
+    ports:
+      - "3001:3001"
+    env_file: ./your.env
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "false"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+    deploy:
+      replicas: 1        # not negotiable — see Operational contract
+    restart: unless-stopped
+```
+
+---
+
+## Operational contract
+
+> [!WARNING]
+> **Provision exactly one replica. `min = max = 1`. Disable autoscaling.**
+>
+> The job queue, the live-progress map and the SSE watcher list are process-local. A second
+> instance booting runs `recoverInterruptedJobs()` and will mark the **first instance's**
+> in-flight jobs as failed. The in-memory rate limiter is per-process for the same reason.
+> A rolling deploy terminates in-flight generations; they are recorded as interrupted, never
+> silently retried.
+>
+> This is a deliberate trade — it is what buys an idle deployment that costs nothing and needs
+> no broker. Scaling out is a project, not a slider: it needs a shared queue, a shared
+> progress channel and a distributed limiter.
+
+| Concern | Position |
+|---|---|
+| **Health probe** | `GET /health` (also `/api/health` so the browser can reach it through the same `/api/` prefix) |
+| **Readiness** | The process listens before it reconciles jobs or declares models, and none of that is awaited. It serves with the database or the provider unreachable, by design |
+| **Graceful shutdown** | Not implemented. Expect in-flight jobs to be marked interrupted on the next boot |
+| **Proxy** | Set `TRUST_PROXY=true` behind a load balancer |
+| **SSE** | The job stream writes a `: keep-alive` comment frame every **25 s** and sets `X-Accel-Buffering: no`, so a 60 s idle timeout is ample for it. The **generation** streams carry no heartbeat — their longest silent gap is the model's time to first token, and an idle timeout measures silence between bytes, not total stream length. Size it against that gap |
+| **Crash policy** | An unhandled *rejection* is logged and survived — the queue starts work without awaiting it, and serverless Postgres sleeps and reconnects, so a transient rejection is expected. An uncaught *synchronous* throw exits non-zero and lets the restart policy recover |
+| **Logging** | Request logging and dev-event logging are development-only by design, with values sanitised: keys matching password/auth/cookie/secret/token are redacted, data URLs and binary dropped, long strings truncated |
+| **Body limit** | 2 MB on every JSON route |
+| **Writes** | A cookie-authenticated mutating request must carry an `Origin` this service knows |
+
+### Database portability
+
+The driver is `@neondatabase/serverless` over **WebSockets**. Neon-hosted Postgres is
+drop-in. **Amazon RDS and Azure Database for PostgreSQL are not** — they speak the wire
+protocol over TCP. Either front them with Neon's WebSocket proxy, or swap
+`drizzle-orm/neon-serverless` for `drizzle-orm/node-postgres` and add `pg`. Either route is confined to
+`core/database/index.ts` — the proxy needs a `neonConfig.wsProxy` setup, the swap needs one
+import and one dependency — and the schema, migrations and every query are untouched. Plan it as a deliberate step
+rather than discovering it at deploy time.
+
+### Storage portability
+
+`core/storage/s3.ts` constructs its client with **static credentials** and sets no `endpoint`
+or `forcePathStyle`.
+
+- **ECS task roles, IRSA and Azure managed identity will not be picked up** as the code
+  stands. Inject keys from Secrets Manager or Key Vault as environment variables, or widen the
+  client to the default credential provider chain.
+- **Azure Blob has no S3 API.** Running on Azure means either keeping object storage on AWS S3
+  (supported today, nothing to change) or adding a storage adapter behind the `StorageError`
+  boundary. The boundary is already there and is the only thing the rest of the code depends
+  on — that is the room left for it.
+
+### AWS
+
+**ECS on Fargate behind an ALB.** One service, desired count 1, no scaling policy.
+
+- Target group health check → `/health`. The ALB idle timeout measures silence between bytes, so size it against the generation streams' longest gap between frames (time to first token), not against total generation time.
+- Secrets from **Secrets Manager** into the task definition as env, not baked into the image.
+- S3 for uploads and cached audio; the bucket needs no `s3:ListBucket` — a missing object
+  answers 403, which the cache treats as "not there".
+- Postgres: Neon, or RDS with the driver swap above.
+- Logs to CloudWatch via `awslogs`.
+- Enable **ECS Exec** rather than opening SSH; the task runs as a non-root user.
+
+App Runner is being sunset — use ECS. EKS works too, but a single-replica stateful service
+gains nothing from it.
+
+### Azure
+
+**Container Apps.**
+
+- `minReplicas: 1`, `maxReplicas: 1`. Disable every scale rule, **including** the default
+  HTTP one.
+- Ingress: external, target port 3001. Session affinity is irrelevant at one replica; the
+  idle limit is not. The only documented knob is **premium ingress**
+  `request-idle-limit` — minutes, default **4**, maximum **30** — and it is an *idle*
+  limit, not a cap on total duration. Standard ingress exposes no documented equivalent,
+  so validate a long generation against your own environment before trusting it.
+- Health probe → `/health`.
+- Secrets from **Key Vault** via a secret reference, surfaced as env.
+- Image from **ACR**.
+- Storage: see [Storage portability](#storage-portability) — keep S3, or write the adapter.
+- Postgres: Neon, or Azure Database for PostgreSQL with the driver swap.
+
+Container Instances also works and is simpler, but has no revision model and no managed
+ingress worth having.
+
+---
+
+## Tests
+
+```bash
+pnpm test     # 14 files, 159 tests
+```
+
+All pure unit tests — nothing touches the database or the network. They cover the terminal
+error handler (the only test of an HTTP response, and every route now depends on it), the rate
+limiter, markdown block splitting, the tool registry, speaker-turn splitting for TTS,
+taxi-exam logic, generation runs, question counting, listening-question framing, tutorial
+permissions and runs, vocabulary breakdown, share permissions, and origin resolution.
+
+> [!CAUTION]
+> The taxi-exam generation orchestrator and the job queue itself have **no tests**. Treat
+> changes there as unprotected and verify by running something real.
+
+---
+
+## Repository layout
+
+```
+src/
+  app.ts                 Express app: mounting, CORS, body limits, error handler
+  server.ts              listen, crash guards, boot reconciliation
+  core/
+    auth/                Better Auth config, guards, device-approval page
+    config.ts            the Zod env schema — the source of truth
+    database/            one schema file, 28 tables
+    http/                error-handler · rate-limit · security
+    jobs/                the queue: lanes, cancellation, recovery
+    llm/                 factory · catalogue · capability verification
+    tts/                 Piper · OpenRouter voices · cache · speaker turns
+    ocr/ pdf/ vision/    extraction stack
+    storage/             S3 boundary
+  modules/<feature>/     routes.ts · service.ts · validation.ts
+  mcp/                   MCP server over stdio
+corpus2/                 the Finnish legal corpus
+drizzle/                 one squashed baseline migration
+scripts/                 operational and throwaway scripts
+```
+
+---
+
+<div align="center">
+
+**Private project.** Published for review, not for redistribution.
+
+</div>
