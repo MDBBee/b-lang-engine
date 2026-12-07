@@ -12,6 +12,7 @@ models/
 *.md
 !README.md
 !readme.md
+!corpus2/**/*.md
 .DS_Store
 
 # AI development tooling.

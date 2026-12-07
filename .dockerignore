@@ -2,6 +2,7 @@
 .gitignore
 .env*
 *.md
+!corpus2/**/*.md
 .vscode
 .idea
 coverage
