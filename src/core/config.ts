@@ -6,6 +6,12 @@ dotenv.config();
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  /**
+   * `host:port/route` of Neon's wsproxy, with no protocol, so the serverless driver can
+   * reach a local Postgres. Development only; `database/index.ts` ignores it in
+   * production. See DATA_TRANSFER.md at the project root.
+   */
+  DATABASE_WS_PROXY: z.string().optional(),
   PORT: z.coerce.number().default(3001),
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
