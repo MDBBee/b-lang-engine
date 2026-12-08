@@ -6,6 +6,7 @@ import { testingControlsAvailable, env } from "../config.js"
 import { runtimeFlags } from "../runtime-flags.js"
 import { db } from "../database/index.js"
 import { user as userTable } from "../database/schema.js"
+import { isProOrAdmin } from "./roles.js"
 
 export interface AuthRequest extends Request {
   user?: {
@@ -122,6 +123,24 @@ export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction
     return res.status(403).json({
       error: "Admin access required",
       code: "FORBIDDEN",
+    })
+  }
+
+  next()
+}
+
+/**
+ * Requires `pro` or `admin`. Must follow `requireAuth`, as `requireAdmin` does, since it
+ * reads the role off the authenticated user.
+ *
+ * Separate from `requireAdmin` rather than a relaxation of it: the routes behind this are
+ * ones a paying learner may use, and an admin passes only because the roles are a ladder.
+ */
+export function requireProOrAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!isProOrAdmin(req.user?.role)) {
+    return res.status(403).json({
+      error: "This feature is available to Pro accounts.",
+      code: "PRO_REQUIRED",
     })
   }
 

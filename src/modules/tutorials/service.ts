@@ -13,6 +13,7 @@ import {
 } from "../../core/llm/prompts.js"
 import { generationModels } from "../settings/service.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
+import { assertWithinLimit, recordUsage } from "../limits/service.js"
 import {
   MAX_SCENARIO_PAGES,
   MIN_SCENARIO_PAGES,
@@ -241,14 +242,24 @@ export async function generateTutorialWithFallback(
     throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 
+  // Is this lecture already generating? Read first, act later: joining that run must
+  // not be charged or refused — it is the same generation, already paid for — but the
+  // allowance has to be checked *before* anything is written, which is why the attach
+  // itself happens further down.
+  const live = runs.getRun(lectureId, userId)
+
+  // Checked here rather than as route middleware for two reasons: rejoining is exempt,
+  // and a refusal must land before `applyRegenerationOptions` below writes the new
+  // options onto the lecture row — otherwise a Pro at their cap would get a 429 and a
+  // lecture relabelled for a lesson that was never generated. Nothing has been written
+  // to the response on this path yet, so the 429 reaches the client as a 429.
+  if (!live) await assertWithinLimit(userId, "lecture")
+
   // Changed options are stored on the lecture, not just used for this one run: the
   // workspace, its tests and its vocabulary all read the lecture row, so a lesson
   // regenerated at a different level would otherwise sit under a stale label.
   const lecture = await applyRegenerationOptions(existingLecture, options)
 
-  // This lecture is already generating: join that run rather than spend a second
-  // generation writing to the same row. The caller gets the checkpoint and follows on.
-  const live = runs.getRun(lectureId, userId)
   if (live) {
     runs.attach(live, res)
     return
@@ -288,6 +299,8 @@ export async function generateTutorialWithFallback(
         // the model stream, so the two are tied together here. The other direction is in
         // `runs.cancelRun`, which cancels the job.
         signal.addEventListener("abort", () => run.abort.abort())
+        // `driveTutorialRun` throws on both failure paths, and charges the allowance
+        // itself just before it closes the stream — see `runModels`.
         return await driveTutorialRun(run, lecture, userId, options)
       },
     )
@@ -451,6 +464,15 @@ async function runModels(
   const { models, systemPrompt, fullContent, maxTokens } = request
   const lectureId = run.lectureId
   let lastError: Error | null = null
+  /**
+   * The saved tutorial, set by whichever model succeeded.
+   *
+   * Carried out of the loop rather than finished inside it, because the charge and the
+   * `finishRun` must not sit in the per-model `try`: a throw from either would be caught
+   * as a *model* failure and `continue` to the next one, generating and billing a second
+   * tutorial over a lesson already saved. Outside, a throw fails the run exactly once.
+   */
+  let saved: unknown
 
   for (const model of models) {
     if (run.abort.signal.aborted) return
@@ -498,8 +520,8 @@ async function runModels(
           .returning()
       }
 
-      runs.finishRun(run, tutorial)
-      return
+      saved = tutorial
+      break
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
       logDevelopmentEvent("llm.request_failed", {
@@ -528,6 +550,17 @@ async function runModels(
   }
 
   if (run.abort.signal.aborted) return
+
+  if (saved !== undefined) {
+    // Charged **before** the stream closes, not after `driveTutorialRun` returns.
+    // `finishRun` broadcasts `done` and ends the response, and the client re-reads its
+    // allowance the moment that lands — so recording afterwards raced that read, and the
+    // low-allowance warning missed exactly the generation that spent the last one. The
+    // tutorial row is already saved, so this is still success-only.
+    await recordUsage(run.userId, "lecture")
+    runs.finishRun(run, saved)
+    return
+  }
 
   runs.failRun(run, {
     code: isRateLimitError(lastError) ? "TUTORIAL_RATE_LIMITED" : "TUTORIAL_GENERATION_FAILED",

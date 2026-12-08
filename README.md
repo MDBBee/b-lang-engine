@@ -19,8 +19,8 @@ Express 5 · TypeScript · Drizzle · Postgres · an in-process job queue that o
 ![Express](https://img.shields.io/badge/express-5.3-3A2456?style=for-the-badge&logo=express&logoColor=C4A5E8&labelColor=1C0F2B)
 ![Postgres](https://img.shields.io/badge/postgres-drizzle_orm-0E3B4A?style=for-the-badge&logo=postgresql&logoColor=7FC4DB&labelColor=05212B)
 
-![Unit tests](https://img.shields.io/badge/unit_tests-159-1B3A2F?style=flat-square&labelColor=0B1F16)
-![Tables](https://img.shields.io/badge/schema-28_tables-0E3B4A?style=flat-square&labelColor=05212B)
+![Unit tests](https://img.shields.io/badge/unit_tests-164-1B3A2F?style=flat-square&labelColor=0B1F16)
+![Tables](https://img.shields.io/badge/schema-31_tables-0E3B4A?style=flat-square&labelColor=05212B)
 ![Modules](https://img.shields.io/badge/modules-16-3A2456?style=flat-square&labelColor=1C0F2B)
 ![Surface](https://img.shields.io/badge/~22.9k-lines_TS-4A3410?style=flat-square&labelColor=241904)
 ![Replicas](https://img.shields.io/badge/replicas-exactly_1-6B1D1D?style=flat-square&labelColor=2B0808)
@@ -73,7 +73,7 @@ flowchart LR
     end
 
     subgraph DATA["state"]
-        D["Postgres · 28 tables<br/>Drizzle + Neon serverless driver"]
+        D["Postgres · 31 tables<br/>Drizzle + Neon serverless driver"]
         S["S3<br/>uploads · cached audio"]
     end
 
@@ -246,17 +246,193 @@ failure raises a 502 naming the provider's own reason.
 
 ---
 
+## Roles
+
+Three, a ladder: `user`, `pro`, `admin`, declared once in `core/auth/roles.ts` and enforced by
+`users/validation.ts`. `requireAdmin` is unchanged and still guards everything administrative;
+`requireProOrAdmin` is the new guard for what a paying learner may do.
+
+What `pro` adds over `user`:
+
+- **Their own models.** `app_settings` is keyed per *tier* — `__admin_tier__` and
+  `__public_tier__` — but a `pro` row is keyed by the **real user id**, so one pro's choice is
+  not every pro's. A pro with no row yet inherits the public tier, and their first save is
+  **seeded from it** rather than from the column defaults: without that, saving a chat model in
+  the tutor panel moved their voice from free local Piper to a cloud model billed per
+  character. `PATCH /api/settings` is `requireProOrAdmin` for this; a plain user is refused
+  because their models are whatever an admin set for everybody.
+- **No sight of the admin tiers.** `GET /api/settings/placement` is **scoped by role**: a pro
+  is sent `admin: null`. Their own models replaced the tier panel in the UI, so the admin tier
+  is neither theirs to read nor to write, and scoping the read is what makes that a rule rather
+  than a convention. A plain user still gets the public tier they are on; an admin gets both.
+- **A larger allowance**, if an admin sets one. See [Role limits](#role-limits).
+
+**Locked models.** `llm_models.proLocked` hides a model from Pro pickers alone. It is not
+`disabledFor`: a locked model stays fully eligible and keeps serving every fallback chain the
+app drives itself — only who may *choose* it changes. `catalogue.ts#offeredTo` is the single
+rule, and it restricts **`pro` only**: an admin may choose anything, and a plain `user` chooses
+nothing, so filtering their tier would make an admin's own choice silently fall back. Enforced
+on the write as well as the read (`isModelOfferedFor` in `updateUserSettings`), so posting a
+locked id is refused rather than merely hidden. Admins toggle it with the padlock in the LLM
+models panel.
+
+---
+
+## Role limits
+
+How much of one activity a role may do in one window. Admin-only to set
+(`/api/role-limits`), and governed by two rules worth stating because they are what make the
+feature safe to ship:
+
+- **No row means no limit.** Nothing is capped until an admin sets a cap, so a fresh database
+  behaves exactly as it did before the table existed. `maxCount: null` clears a cap, which is
+  how "unlimited" is stored — a very large number would leave the panel unable to tell a
+  generous cap from no cap at all.
+- **A role is saved as a whole row.** `PUT /api/role-limits` takes
+  `{ role, window, limits: { lecture, test, "taxi-exam" } }` and writes all three in one
+  transaction, because the panel offers three numbers, one window and one button — the three
+  caps are read as one sentence, and a half-saved row is not a state it can show. The table
+  still keeps a window per activity, and `setRoleLimit` still writes one; only the UI
+  declines to offer three windows where one reads better.
+- **An admin is never limited**, and is never charged a usage row either. The one
+  exception is the upload size cap below, which bounds memory rather than budget.
+- **One person can be given their own caps**, in `user_limits`, which override their
+  role's. A table of its own rather than a nullable `userId` on `role_limits`, so the role
+  rows keep their unique `(role, activity)` index and the panel that writes them is
+  untouched. It needs **three** states, which is why it cannot reuse the role table's
+  "null deletes the row" convention:
+
+  | State | Stored as | Means |
+  | --- | --- | --- |
+  | Inherit | no row | follow the role's cap — the default for everybody |
+  | Unlimited | a row with `maxCount: null` | uncapped **even though** the role is capped |
+  | Own cap | a row with a number | this number in place of the role's |
+
+  `limitFor` reads the user's row first and falls back to the role's. An admin opens one
+  person's caps from the users table; `GET /api/role-limits/users/:id` is loaded on expand
+  rather than folded into the user list, which is read on every admin visit.
+
+Three activities, each charged at the point the work **succeeded**, so a run that failed on the
+provider costs nobody their allowance:
+
+| Activity | Charged where | Refused where |
+| --- | --- | --- |
+| `lecture` | `tutorials/service.ts`, after `driveTutorialRun` returns | inside the service, **after** the rejoin-a-live-run branch |
+| `test` | `tests/generation.service.ts#generateTest`, before it returns | `enforceRoleLimit("test")` on both generate routes |
+| `taxi-exam` | `attempt.controller.ts#startBankExam`, after the exam is built | `enforceRoleLimit("taxi-exam")` on `POST /bank/exams` |
+
+Taxi **generation** is deliberately not here: it stays `requireAdmin`, because
+`saveGeneratedQuestionsToBank` writes `status: "published"` and `createBankExam` draws any
+published row without consulting `reviewed_at` — so opening it would put unreviewed questions
+into every learner's exam. A learner's taxi activity is *starting* an exam, which is what the
+cap counts.
+
+> [!NOTE]
+> The lecture check sits inside the service rather than in middleware for one reason: route
+> middleware would also refuse a student **rejoining their own in-flight generation**, which is
+> the same generation, already paid for. It still runs before anything is written to the
+> response — a 429 thrown after headers are sent would truncate the stream instead of
+> reporting the refusal.
+
+### The upload size cap
+
+A fourth cap, and the odd one out: **a size, not a rate**. `app_settings.maxUploadMb`
+(default 50, read from the `__admin_tier__` row as `jobRetentionDays` is) is the largest
+single file anyone may upload, bounded by `MAX_UPLOAD_MB_CEILING` (200). A person may be
+given their own figure through `user_limits` under the activity `upload-mb`, which carries
+no window.
+
+**It applies to admins too.** `extractFileContent` pulls the whole object through
+`downloadBuffer` and `sharp` makes a second copy of each page it converts, so this bounds
+what the instance can hold in memory rather than what an account may spend — exempting
+anybody would only exempt them from a crash. That is also why the ceiling exists: an admin
+typing 5000 would be configuring an out-of-memory kill, not a preference.
+
+`assertUploadWithinCap` is checked in `POST /lectures/:id/files/sign` **before**
+`createFileRecord`, and that order is load-bearing: a refusal that left a `pending` file
+behind would disable that lecture's Generate button for good, since `canGenerateTutorial`
+requires every file to have finished extracting. Checking at signing time is enough — the
+size is bound into the presigned URL, so S3 refuses a body of any other length.
+
+### Seeing your own allowance
+
+`GET /api/role-limits/mine` is `requireAuth` **alone**, on a router registered before the
+admin one, and it answers with every cap that applies to the caller plus their upload
+figure. Without it a learner could not see an allowance until it refused them. The view
+keeps it in a module-level store (`lib/my-limits.ts`), shows it in Settings for every role,
+and raises a dismissable card when fewer than two of anything are left.
+
+### How usage is counted
+
+**`user_usage`: one row per non-admin user, updated in place.** Three counters
+(`lectureCount`, `testCount`, `taxiExamCount`) and three window-start instants, so a
+person who has generated two hundred lessons still has exactly one row. An admin has no
+row and is never given one.
+
+- **The row is created on first sight**, by `ensureUsageRow`, which `myLimits` calls — and
+  `GET /api/role-limits/mine` is read when the user signs in, so coming back is what
+  brings a row into being for an account that predates the table. It cascades away with
+  the account.
+- **The window tumbles; it does not roll.** Each counter carries the instant its window
+  opened and is zeroed by the first read or write after `WINDOW_MS` has passed. So "5 a
+  day" is whole again a day later — what a learner expects — rather than dripping back an
+  hour at a time. It is **not** a calendar window: nothing resets everybody at midnight,
+  and the instant is per user and per activity.
+- **The reset is lazy. Nothing sweeps this table on a timer**, which is what keeps an idle
+  app costing nothing, the same invariant the job queue is built on.
+- **Three window instants, not one**, because `role_limits` keeps a window per activity and
+  an admin may set them apart; one shared instant would zero a weekly cap on the day a
+  daily one rolled over.
+- **The increment is `count + 1` in SQL**, not a read-then-write, so two runs finishing at
+  the same instant cannot both read 2 and both store 3.
+- **Usage is recorded whether or not a cap exists**, so an admin who sets one later sees a
+  real figure rather than a zero. With no cap there is no window to take, so the counter
+  tumbles on `DEFAULT_WINDOW` (a day) and cannot climb for ever.
+
+This replaced `generation_usage`, which wrote **one row per generation** and counted them
+over a trailing window. That was correct and answered a question the content tables cannot
+(`test_sessions` also holds retakes and share copies, `taxi_exam_sets` holds `sourceSetId`
+copies, deleting a lecture would have refunded its quota, and finished `jobs` rows are
+swept after five days) — but it was a table that grows for ever to hold a number a single
+integer holds, and nothing ever deleted a row from it. It was **dropped in `0006`** on
+2026-12-08, having never held a row.
+
+**The accepted cost:** successes-only counting plus a pre-check means several runs started at
+the same instant all pass before any of them increments, so a determined user can exceed a cap by
+however many they can hold in flight. `rateLimitModelCalls` bounds that. Reserving a row up
+front would mean either charging for failures or sweeping reservations at boot, and neither is
+worth it for a bound this soft.
+
+---
+
 ## Data
 
-One Drizzle schema file, **28 tables**: Better Auth's identity set, then lectures, files,
+One Drizzle schema file, **31 tables**: Better Auth's identity set, then lectures, files,
 chunks and images, tutorials, notes, test sessions and questions, chatbot, vocabulary,
-progress, app settings, the model catalogue, jobs, content shares, and the taxi-exam tables.
+progress, app settings, the model catalogue, jobs, content shares, role limits, per-user limit
+overrides and per-user usage, and the taxi-exam tables.
 
 The driver is `drizzle-orm/neon-serverless` — a **WebSocket** pool driver. This matters for
 hosting; see [Database portability](#database-portability).
 
-Migrations were squashed to a single baseline, which is in step with `schema.ts`, so
-`db:migrate` is a no-op against an existing database and builds a correct one from empty.
+Migrations were squashed to a single baseline on 2026-12-06, and **three ordinary
+migrations have been generated on top of it since**: `0001` adds `llm_models.proLocked`,
+`0002` adds `role_limits` and `generation_usage`, `0003` adds `user_limits` and
+`app_settings.maxUploadMb`, `0004` adds `user_usage`, `0005` backfills a usage row for
+every existing non-admin account, and `0006` drops the superseded `generation_usage`.
+`0001`-`0005` are purely additive — `CREATE TABLE`, `ADD COLUMN`,
+a foreign key and an index, with no drop and no rename — so an older engine keeps running
+against a migrated database, Drizzle selecting columns by name.
+
+`db:migrate` is a no-op against a database already carrying them and builds a correct one
+from empty.
+
+> [!IMPORTANT]
+> **Nothing in the deploy runs migrations.** The production image's `CMD` is
+> `node dist/server.js` and no start script calls `drizzle-kit`, so `pnpm db:migrate` is a
+> manual step that must happen **before** the new engine serves: code selecting
+> `maxUploadMb` from a database without the column fails every `app_settings` read, which
+> is every model call.
 
 > [!CAUTION]
 > Never hand-edit the baseline SQL or its snapshot. Drizzle keys its ledger on the file's
@@ -284,7 +460,7 @@ below; no values are published in this repository.
 | `FRONTEND_URL` | `http://localhost:3000` | **Comma-separated list** of every origin the view is served from |
 | `ENGINE_PUBLIC_URL` | `http://localhost:$PORT` | Comma-separated. The OAuth `redirect_uri` is built from this — set it, or the provider is handed a localhost callback |
 | `BETTER_AUTH_SECRET` | — | **Required in production**; the process refuses to boot without it. 32+ chars advised |
-| `COOKIE_DOMAIN` | — | |
+| `COOKIE_DOMAIN` | — | The domain Better Auth's cookies are scoped to. **Ignored unless this engine's own host is that domain or a subdomain of it**, with a warning on startup — see below |
 | `TRUST_PROXY` | `false` | Set `true` behind any load balancer |
 | `EMAIL_FROM` | placeholder | Sender for verification and reset mail |
 | `RESEND_API_KEY` | — | Transactional email |
@@ -303,6 +479,41 @@ below; no values are published in this repository.
 
 Secrets belong in your platform's secret store, injected as environment variables. Nothing is
 read from a committed file.
+
+### Session cookies
+
+The session is an **HttpOnly cookie** set by the engine, which the view reads two ways: the
+browser sends it back with `credentials: "include"`, and server components forward the
+incoming `cookie` header by hand. Three attributes decide whether any of that works.
+
+> [!CAUTION]
+> A browser **discards** a `Set-Cookie` whose `Domain` is not the host it is talking to, or
+> a parent of it. It is not a no-op — the cookie never exists. So `COOKIE_DOMAIN` left at a
+> production value on a laptop made every sign-in succeed and then immediately ask to sign
+> in again, with no error anywhere: the callback answered `302`, and the next
+> `/api/auth/get-session` answered **`200` with a body of `null`**, which is what Better
+> Auth sends when there is no session. Measured on 2026-12-08:
+> `Domain=bobbyugbebor.store` on a `Set-Cookie` from `http://localhost:3001`.
+
+`cookieDomainFor` (`core/origins.ts`, 5 tests) is the guard: the domain is applied exactly
+when the browser would accept it — this engine's host is that domain or a subdomain of it —
+and `config.ts` warns on startup whenever it has to ignore the setting. Keyed on the host
+rather than on `NODE_ENV`, because the browser's rule is about the host and nothing else.
+
+On localhost the domain is therefore dropped and the cookie is **host-only**, which is why
+`localhost:3000` and `localhost:3001` share one session: `SameSite` ignores the port, so a
+host-only cookie on `localhost` is sent to both.
+
+`sameSite: "lax"` is correct **only while the view and the engine are the same site** — the
+same registrable domain, ports and subdomains ignored. Two subdomains of
+`bobbyugbebor.store` qualify. Two different domains (a `*.vercel.app` view against a
+`*.onrender.com` engine) do not, and there `Lax` means the browser never sends the cookie on
+a cross-site `fetch`; that needs `sameSite: "none"` with `secure: true`, and is then also
+subject to the browser's third-party cookie rules. Check which case you are in before
+changing it.
+
+Also note `get-session` never returns 401, so **a 200 is not proof of a session**;
+`lib/server-auth.ts` relies on the `null` body, not the status.
 
 ---
 
@@ -325,7 +536,7 @@ pnpm dev                # tsx watch, port 3001
 | `pnpm dev` | watch mode |
 | `pnpm build` / `pnpm start` | `tsc` → `dist/`, then run it |
 | `pnpm typecheck` | `tsc --noEmit` **and** the Drizzle project — both must pass |
-| `pnpm test` | vitest, 14 files / 159 tests, all pure units |
+| `pnpm test` | vitest, 14 files / 164 tests, all pure units |
 | `pnpm format` / `format:check` | Prettier — `semi: false`, `printWidth: 100`, `endOfLine: "auto"`; `*.md` and `*.yaml` ignored |
 | `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle Kit |
 | `pnpm mcp` | the MCP server over stdio |
@@ -524,6 +735,8 @@ treat it as curated rather than scratch space.
 tsx scripts/tmp-live-vs-schema.ts    # MANDATORY before any db:push — prints what it
                                      # would create and what it would DROP
 tsx scripts/tmp-share-revoke.ts      # public-template copies survive un-publishing
+tsx scripts/tmp-role-limits-check.ts # the role-limit chain, end to end on the real
+                                     # database; creates and deletes its own pro account
 tsx scripts/tmp-testing-gate.ts      # reads the testing-controls gate without booting
 tsx scripts/tmp-local-db-check.ts    # the app's own driver reaches local Postgres
 tsx scripts/tmp-ws-proxy-gate.ts     # the wsproxy gate, with no database at all
@@ -531,7 +744,7 @@ tsx scripts/check-auth-client-ip.ts  # what Better Auth resolves as the client I
 node scripts/tmp-tts-bench.mjs       # re-measure synthesis timings
 ```
 
-`fetch-tts-voice.sh` is the seventh; it is wired into `package.json` and
+`fetch-tts-voice.sh` is the eighth; it is wired into `package.json` and
 `core/tts/piper.ts` rather than run by hand.
 
 ---

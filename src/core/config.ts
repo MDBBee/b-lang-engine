@@ -1,6 +1,6 @@
 import { z } from "zod"
 import dotenv from "dotenv"
-import { parseOrigins, pickOrigin } from "./origins.js"
+import { cookieDomainFor, parseOrigins, pickOrigin } from "./origins.js"
 
 dotenv.config()
 
@@ -63,6 +63,27 @@ export const engineOrigins: string[] = parseOrigins(
  */
 export const frontendOrigin: string = pickOrigin(frontendOrigins, env.NODE_ENV)
 export const engineOrigin: string = pickOrigin(engineOrigins, env.NODE_ENV)
+
+/**
+ * The `Domain` for Better Auth's cookies, or null to let the browser scope them to the
+ * host that set them. Applied only when this engine's own host is that domain or a
+ * subdomain of it — see `cookieDomainFor`, which explains why a mismatch is not a
+ * harmless no-op but throws every cookie away.
+ */
+export const cookieDomain: string | null = cookieDomainFor(env.COOKIE_DOMAIN, engineOrigin)
+
+if (env.COOKIE_DOMAIN && !cookieDomain) {
+  // Warned rather than thrown: a laptop with the production .env copied over is the
+  // common case, and it now works. But it is said out loud, because the failure it
+  // replaces — a sign-in that succeeds and then asks to sign in again — looks like
+  // anything but a cookie attribute.
+  console.warn(
+    `[auth] COOKIE_DOMAIN="${env.COOKIE_DOMAIN}" does not match this engine at ${engineOrigin}, ` +
+      `so it is ignored and cookies are scoped to the host that sets them. ` +
+      `A browser discards any cookie whose Domain is not the host it is talking to. ` +
+      `If this is production, set ENGINE_PUBLIC_URL to the engine's public origin.`,
+  )
+}
 
 /**
  * Everything allowed to call this engine from a browser: the CORS list, Better Auth's

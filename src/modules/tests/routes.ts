@@ -23,6 +23,7 @@ import {
 } from "./sessions.service.js"
 import { reviewQuestion, translateFeedback } from "./review.service.js"
 import { startSharedTest, setTestShared } from "./sharing.service.js"
+import { enforceRoleLimit } from "../limits/middleware.js"
 import { completeTest, evaluateTestStream } from "./completion.service.js"
 
 const router = Router()
@@ -32,6 +33,7 @@ router.post(
   "/stream",
   requireAuth,
   rateLimitModelCalls(),
+  enforceRoleLimit("test"),
   async (req: AuthRequest, res: Response) => {
     const input = createTestSchema.parse(req.body)
     await streamTestGeneration(req.user!.id, input, res)
@@ -48,21 +50,27 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
 })
 
 // POST /api/tests - Generate a new test
-router.post("/", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
-  const input = createTestSchema.parse(req.body)
-  const userId = req.user!.id
+router.post(
+  "/",
+  requireAuth,
+  rateLimitModelCalls(),
+  enforceRoleLimit("test"),
+  async (req: AuthRequest, res: Response) => {
+    const input = createTestSchema.parse(req.body)
+    const userId = req.user!.id
 
-  const result = await generateTest(
-    userId,
-    input.lectureId,
-    input.subtest,
-    input.difficulty,
-    input.questionCount,
-    input.nameSuffix,
-  )
+    const result = await generateTest(
+      userId,
+      input.lectureId,
+      input.subtest,
+      input.difficulty,
+      input.questionCount,
+      input.nameSuffix,
+    )
 
-  res.json(result)
-})
+    res.json(result)
+  },
+)
 
 // GET /api/tests/:id - Get test with questions
 router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {

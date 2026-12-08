@@ -64,6 +64,31 @@ function isEligible(model: LlmModel, task: LlmTask): boolean {
 }
 
 /**
+ * Whether a role may be *offered* this model.
+ *
+ * Separate from `isEligible`, which is about capability: a locked model stays eligible
+ * and keeps serving every fallback chain the app drives itself. This only governs what a
+ * person is shown and allowed to save.
+ *
+ * **Only `pro` is restricted.** An admin may choose anything, and a plain `user` chooses
+ * nothing at all — their models are whatever an admin set for the public tier, which must
+ * not silently fall back just because that model is locked away from Pro pickers.
+ */
+export function offeredTo(model: { proLocked: boolean }, role: string | null | undefined): boolean {
+  return role !== "pro" || !model.proLocked
+}
+
+/** Capable of the task, not opted out of it, and offerable to this role. */
+export async function isModelOfferedFor(
+  value: string,
+  task: LlmTask,
+  role: string | null | undefined,
+): Promise<boolean> {
+  const model = await findModel(value)
+  return model !== null && isEligible(model, task) && offeredTo(model, role)
+}
+
+/**
  * Free models are tried first so a fallback chain spends nothing it need not.
  * Uses the declared pricing when known, else the `:free` naming rule.
  */

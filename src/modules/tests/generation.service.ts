@@ -16,6 +16,7 @@ import { getUserSettings } from "../settings/service.js"
 import { withoutAnswerLeak } from "./situation.js"
 import { lectureSharedWith } from "../shares/access.js"
 import { TestError } from "./errors.js"
+import { recordUsage } from "../limits/service.js"
 
 interface GeneratedQuestion {
   type: "multiple_choice" | "true_false" | "open_ended" | "fill_blank"
@@ -314,6 +315,10 @@ export async function generateTest(
     questions: insertedQuestions,
     sessionSubtest: subtest,
   })
+
+  // Charged here rather than in the route, so both the plain and the streaming caller
+  // record exactly once, and only now that the questions are saved.
+  await recordUsage(userId, "test")
 
   return {
     test: testSession,

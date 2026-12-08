@@ -38,3 +38,36 @@ export function pickOrigin(origins: string[], nodeEnv: string): string {
     nodeEnv === "production" ? origins.find((origin) => !isLocal(origin)) : origins.find(isLocal)
   return wanted ?? origins[0]
 }
+
+/**
+ * The `Domain` to put on a cookie, or `null` to leave it off and let the browser scope the
+ * cookie to the host that set it.
+ *
+ * A browser **discards** a `Set-Cookie` whose `Domain` is not the host it is talking to, or
+ * a parent of it. So `COOKIE_DOMAIN=example.com` on an engine answering at `localhost`
+ * does not merely fail to widen the cookie — every cookie the engine sets is thrown away
+ * on arrival, and a sign-in appears to succeed and then immediately asks to sign in again.
+ * Measured: `Domain=bobbyugbebor.store` from `http://localhost:3001` on 2026-12-08.
+ *
+ * Hence the check is the browser's own rule, not `NODE_ENV`: the domain is applied exactly
+ * when it would be accepted. On localhost it is dropped and the cookie becomes host-only,
+ * which is what makes `localhost:3000` and `localhost:3001` share a session — `SameSite`
+ * ignores the port, and a host-only cookie on `localhost` is sent to both.
+ */
+export function cookieDomainFor(domain: string | undefined, engineOrigin: string): string | null {
+  if (!domain) return null
+
+  // A leading dot is legal and historically meant "and subdomains", which is now the
+  // default. Compare without it, but hand back what was configured.
+  const wanted = domain.trim().replace(/^\./, "").toLowerCase()
+  if (!wanted) return null
+
+  let host: string
+  try {
+    host = new URL(engineOrigin).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+
+  return host === wanted || host.endsWith(`.${wanted}`) ? domain.trim() : null
+}

@@ -1,7 +1,7 @@
 import { Router, type Response } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { updateUserSchema } from "./validation.js"
+import { blockUserSchema, updateUserSchema } from "./validation.js"
 import * as service from "./service.js"
 import { getUserTests } from "../tests/sessions.service.js"
 
@@ -38,6 +38,21 @@ router.patch("/:id", async (req: AuthRequest, res: Response) => {
   const id = idSchema.parse(req.params.id)
   const input = updateUserSchema.parse(req.body)
   res.json({ user: await service.updateUser(req.user!.id, id, input) })
+})
+
+/**
+ * Block an account. The duration is a word (`1h`…`unlimited`); the engine works out when
+ * it lifts, and signs the person out by deleting their sessions.
+ */
+router.post("/:id/block", async (req: AuthRequest, res: Response) => {
+  const id = idSchema.parse(req.params.id)
+  const input = blockUserSchema.parse(req.body)
+  res.json({ user: await service.blockUser(req.user!.id, id, input) })
+})
+
+router.delete("/:id/block", async (req: AuthRequest, res: Response) => {
+  const id = idSchema.parse(req.params.id)
+  res.json({ user: await service.unblockUser(id) })
 })
 
 router.delete("/:id", async (req: AuthRequest, res: Response) => {

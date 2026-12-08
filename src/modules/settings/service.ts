@@ -3,9 +3,12 @@ import { db } from "../../core/database/index.js"
 import { appSettings, user } from "../../core/database/schema.js"
 import {
   getModelList,
+  getModelsForTask,
   isModelEnabledFor,
+  isModelOfferedFor,
   getModelsForApplication,
   findModel,
+  offeredTo,
 } from "../../core/llm/catalogue.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { LOCAL_TTS_PROVIDER, SERVER_TTS_MODEL, type LlmTask } from "../../core/llm/models.js"
@@ -28,18 +31,29 @@ export const GENERATE_TASK: LlmTask = "taxi-exam"
 export const ADMIN_TIER_ID = "__admin_tier__"
 export const PUBLIC_TIER_ID = "__public_tier__"
 
-async function catalogueDefault(task: LlmTask): Promise<string> {
-  const [first] = await getModelList(task)
-  return first ?? ""
+/**
+ * The model to fall back to when nothing is saved, or what is saved cannot be used.
+ *
+ * Role-aware, because a locked model must not come back as a Pro account's default
+ * after their own choice stopped being offerable.
+ */
+async function catalogueDefault(task: LlmTask, role?: string): Promise<string> {
+  const [first] = (await getModelsForTask(task)).filter((model) => offeredTo(model, role))
+  return first?.value ?? ""
 }
 
 /**
  * The provider decides the default, and the local provider is the default provider:
  * Piper is the only one of them with a voice actually wired to `core/tts/`.
  */
-async function defaultTtsModel(provider: string = LOCAL_TTS_PROVIDER): Promise<string> {
+async function defaultTtsModel(
+  provider: string = LOCAL_TTS_PROVIDER,
+  role?: string,
+): Promise<string> {
   if (provider === LOCAL_TTS_PROVIDER) return SERVER_TTS_MODEL
-  const [first] = await getModelsForApplication("audio-tts")
+  const [first] = (await getModelsForApplication("audio-tts")).filter((model) =>
+    offeredTo(model, role),
+  )
   return first?.value ?? ""
 }
 
@@ -92,17 +106,22 @@ export async function ttsVoiceFor(userId: string): Promise<Voice> {
   )
 }
 
-async function usable(provider: string, model: string, task: LlmTask): Promise<boolean> {
+async function usable(
+  provider: string,
+  model: string,
+  task: LlmTask,
+  role?: string,
+): Promise<boolean> {
   if (!model) return false
-  return provider === "ollama" || (await isModelEnabledFor(model, task))
+  return provider === "ollama" || (await isModelOfferedFor(model, task, role))
 }
 
-async function usableTts(provider: string, model: string): Promise<boolean> {
+async function usableTts(provider: string, model: string, role?: string): Promise<boolean> {
   if (!model) return false
   if (provider === LOCAL_TTS_PROVIDER) return model === SERVER_TTS_MODEL
   if (provider === "ollama") return true
   const list = await getModelsForApplication("audio-tts")
-  return list.some((m) => m.value === model)
+  return list.some((m) => m.value === model && offeredTo(m, role))
 }
 
 async function userRole(userId: string): Promise<string> {
@@ -114,23 +133,40 @@ function tierIdForRole(role: string): string {
   return role === "admin" ? ADMIN_TIER_ID : PUBLIC_TIER_ID
 }
 
+/**
+ * Which `app_settings` row holds this person's choices.
+ *
+ * A `pro` account gets a row of its own, keyed by the real user id — choosing a model is
+ * the point of the tier, and a shared `__pro_tier__` row would mean one pro's choice
+ * changed every other pro's. `user` and `admin` keep their tier rows: a plain user
+ * chooses nothing, and the admin row is the one Model placement edits.
+ */
+function settingsRowFor(role: string, userId: string): string {
+  return role === "pro" ? userId : tierIdForRole(role)
+}
+
+async function settingsRow(rowId: string) {
+  const [row] = await db.select().from(appSettings).where(eq(appSettings.userId, rowId)).limit(1)
+  return row
+}
+
 export async function getUserSettings(userId: string) {
-  const tierId = tierIdForRole(await userRole(userId))
-  const [settings] = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, tierId))
-    .limit(1)
+  const role = await userRole(userId)
+  // A pro who has not chosen yet inherits the public tier rather than the bare catalogue
+  // order: that is what they were already using the moment before they were upgraded.
+  const settings =
+    (await settingsRow(settingsRowFor(role, userId))) ??
+    (role === "pro" ? await settingsRow(PUBLIC_TIER_ID) : undefined)
 
   if (!settings) {
     return {
       userId,
       defaultProvider: "openrouter",
-      defaultModel: await catalogueDefault(CHAT_TASK),
+      defaultModel: await catalogueDefault(CHAT_TASK, role),
       generateProvider: "openrouter",
-      generateModel: await catalogueDefault(GENERATE_TASK),
+      generateModel: await catalogueDefault(GENERATE_TASK, role),
       ttsProvider: LOCAL_TTS_PROVIDER,
-      ttsModel: await defaultTtsModel(),
+      ttsModel: await defaultTtsModel(LOCAL_TTS_PROVIDER, role),
       ttsVoice: null,
       ttsVoiceAlt: null,
     }
@@ -141,19 +177,32 @@ export async function getUserSettings(userId: string) {
 
   return {
     ...settings,
-    defaultModel: (await usable(settings.defaultProvider, settings.defaultModel, CHAT_TASK))
+    userId,
+    defaultModel: (await usable(settings.defaultProvider, settings.defaultModel, CHAT_TASK, role))
       ? settings.defaultModel
-      : await catalogueDefault(CHAT_TASK),
-    generateModel: (await usable(settings.generateProvider, savedGenerateModel, GENERATE_TASK))
+      : await catalogueDefault(CHAT_TASK, role),
+    generateModel: (await usable(
+      settings.generateProvider,
+      savedGenerateModel,
+      GENERATE_TASK,
+      role,
+    ))
       ? savedGenerateModel
-      : await catalogueDefault(GENERATE_TASK),
-    ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel))
+      : await catalogueDefault(GENERATE_TASK, role),
+    ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel, role))
       ? savedTtsModel
-      : await defaultTtsModel(settings.ttsProvider ?? LOCAL_TTS_PROVIDER),
+      : await defaultTtsModel(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, role),
   }
 }
 
-export async function getModelPlacement() {
+/**
+ * Both model tiers, as Model Placement edits them.
+ *
+ * `role` scopes what comes back: a **pro** is sent `admin: null`, because their own models
+ * replaced the tier panel for them and an admin's placement is neither theirs to read nor
+ * to write. Called with no role (the admin write path) it returns everything.
+ */
+export async function getModelPlacement(role?: string) {
   const [adminRow] = await db
     .select()
     .from(appSettings)
@@ -198,7 +247,10 @@ export async function getModelPlacement() {
     }
   }
 
-  return { admin: await toProfile(adminRow), public: await toProfile(publicRow) }
+  return {
+    admin: role === "pro" ? null : await toProfile(adminRow),
+    public: await toProfile(publicRow),
+  }
 }
 
 export async function updateModelPlacement(input: {
@@ -263,23 +315,26 @@ export async function updateModelPlacement(input: {
 }
 
 export async function updateUserSettings(userId: string, input: UpdateSettingsInput) {
-  const tierId = tierIdForRole(await userRole(userId))
+  const role = await userRole(userId)
+  const tierId = settingsRowFor(role, userId)
+  // Checked with the caller's role, so a Pro account cannot save a locked model by
+  // posting its id: the picker filter is the convenience, this is the rule.
   if (
     input.defaultProvider === "openrouter" &&
-    !(await isModelEnabledFor(input.defaultModel, CHAT_TASK))
+    !(await isModelOfferedFor(input.defaultModel, CHAT_TASK, role))
   ) {
     throw new SettingsError("Choose a supported chat model", "UNSUPPORTED_MODEL")
   }
   if (
     input.generateProvider === "openrouter" &&
     input.generateModel &&
-    !(await isModelEnabledFor(input.generateModel, GENERATE_TASK))
+    !(await isModelOfferedFor(input.generateModel, GENERATE_TASK, role))
   ) {
     throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
   }
   if (
     input.ttsModel &&
-    !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel))
+    !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel, role))
   ) {
     throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
   }
@@ -293,14 +348,27 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
     ...(input.ttsVoice !== undefined ? { ttsVoice: input.ttsVoice || null } : {}),
     ...(input.ttsVoiceAlt !== undefined ? { ttsVoiceAlt: input.ttsVoiceAlt || null } : {}),
   }
+  // A Pro's first save must not quietly reset what they were already using. With no row
+  // of their own, `getUserSettings` inherits the public tier, so that row — not the
+  // column defaults — is what the fields this request left out should keep. Without it,
+  // saving a chat model in the chat panel moved their voice from free local Piper to a
+  // cloud model that bills per character, and dropped the admin's chosen voices.
+  const seed =
+    (await settingsRow(tierId)) ?? (role === "pro" ? await settingsRow(PUBLIC_TIER_ID) : undefined)
+
   const [row] = await db
     .insert(appSettings)
     .values({
       userId: tierId,
       defaultProvider: input.defaultProvider,
       defaultModel: input.defaultModel,
-      ...generatePair,
-      ...ttsPair,
+      generateProvider: input.generateProvider ?? seed?.generateProvider ?? "openrouter",
+      generateModel: input.generateModel ?? seed?.generateModel ?? null,
+      ttsProvider: input.ttsProvider ?? seed?.ttsProvider ?? LOCAL_TTS_PROVIDER,
+      ttsModel: input.ttsModel ?? seed?.ttsModel ?? null,
+      ttsVoice: input.ttsVoice !== undefined ? input.ttsVoice || null : (seed?.ttsVoice ?? null),
+      ttsVoiceAlt:
+        input.ttsVoiceAlt !== undefined ? input.ttsVoiceAlt || null : (seed?.ttsVoiceAlt ?? null),
     })
     .onConflictDoUpdate({
       target: appSettings.userId,

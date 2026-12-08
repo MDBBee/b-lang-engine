@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MAX_UPLOAD_MB_CEILING, MB } from "../../core/limits/activities.js"
 import {
   CUSTOM_SCENARIO,
   DEFAULT_DIFFICULTY,
@@ -19,7 +20,15 @@ export const ALLOWED_CONTENT_TYPES = new Set([
   "text/markdown",
 ])
 
-export const MAX_FILE_SIZE = 50 * 1024 * 1024
+/**
+ * The absolute ceiling on one upload, in bytes.
+ *
+ * Not the limit a user meets: that is `uploadCapMbFor`, which an admin sets and may
+ * override per person. This is the bound on *that* setting, so the two cannot disagree —
+ * it is the same `MAX_UPLOAD_MB_CEILING` the admin field is capped at, and it exists
+ * because the extraction pipeline holds the whole file in memory.
+ */
+export const MAX_FILE_SIZE = MAX_UPLOAD_MB_CEILING * MB
 
 /**
  * Flat with a superRefine rather than a discriminated union: `source` carries a default

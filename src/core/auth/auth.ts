@@ -4,7 +4,8 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins"
 import { db } from "../database/index.js"
 import { sendEmail } from "../email/resend.js"
-import { allowedOrigins, engineOrigin, env, frontendOrigin } from "../config.js"
+import { allowedOrigins, cookieDomain, engineOrigin, env, frontendOrigin } from "../config.js"
+import { blockStatus } from "./blocks.js"
 
 /** The only client allowed to start a device login. */
 export const MCP_CLIENT_ID = "b-lang-mcp"
@@ -42,7 +43,7 @@ export const auth = betterAuth({
   user: {
     additionalFields: {
       role: {
-        type: ["user", "admin"],
+        type: ["user", "pro", "admin"],
         required: false,
         defaultValue: "user",
         input: false,
@@ -103,6 +104,44 @@ export const auth = betterAuth({
       "/reset-password": { window: 60, max: 10 },
     },
   },
+  /**
+   * The one place a blocked account is refused a new session.
+   *
+   * Every way in creates a session, so this single hook covers email and password, Google
+   * and GitHub, the auto sign-in after email verification and the agent device login —
+   * which a check per sign-in route would not.
+   *
+   * The two paths report it differently, and `code` is what makes the second one work.
+   * Email and password surfaces this `message` verbatim, since
+   * `auth-form.tsx#describeAuthError` passes anything under a 500 through. A social
+   * sign-in throws inside the OAuth callback, which **only** redirects to
+   * `errorCallbackURL` when the thrown error carries a `body.code` (read in
+   * `api/routes/callback.mjs`) — without one it rethrows and the person is left looking at
+   * raw JSON on the engine's own origin. `sign-in/page.tsx` turns the code into a
+   * sentence; it deliberately ignores the `error_description` travelling beside it, which
+   * is a query parameter anyone could write.
+   *
+   * The block is **not** declared in `user.additionalFields` on purpose: Better Auth
+   * returns those on the session and accepts them at `/update-user`, so a forgotten
+   * `input: false` would be a user clearing their own block.
+   */
+  databaseHooks: {
+    session: {
+      create: {
+        async before(newSession) {
+          const { blocked, until } = await blockStatus(newSession.userId)
+          if (!blocked) return
+
+          throw new APIError("FORBIDDEN", {
+            code: "ACCOUNT_BLOCKED",
+            message: until
+              ? `This account is blocked until ${until.toUTCString()}.`
+              : "This account has been blocked. Contact an administrator.",
+          })
+        },
+      },
+    },
+  },
   hooks: {
     before: createAuthMiddleware(async (context) => {
       if (context.path === "/device/approve") {
@@ -135,11 +174,15 @@ export const auth = betterAuth({
       ipAddressHeaders: ["x-forwarded-for"],
     },
 
-    ...(env.COOKIE_DOMAIN
+    // Only when this engine actually answers on that domain. A `Domain` the browser
+    // does not recognise makes it discard the cookie outright, which reads as a sign-in
+    // that worked and then immediately asked to sign in again; `config.ts` says so on
+    // startup when it has to ignore the setting.
+    ...(cookieDomain
       ? {
           crossSubDomainCookies: {
             enabled: true as const,
-            domain: env.COOKIE_DOMAIN,
+            domain: cookieDomain,
           },
         }
       : {}),

@@ -12,6 +12,7 @@ import {
   getTaxiExamBankSections,
 } from "../services/bank-exam.service.js"
 import { getTaxiExamSet, getTaxiExamSets } from "../services/sets.service.js"
+import { recordUsage } from "../../limits/service.js"
 
 export async function listBankSections(_req: Request, res: Response) {
   res.json({ sections: await getTaxiExamBankAvailability() })
@@ -50,6 +51,9 @@ export async function startBankExam(req: AuthRequest, res: Response) {
       requestedTotal: result.requestedTotal,
     })
   }
+  // Charged only now: a shortfall above is not an exam, so it costs no allowance.
+  await recordUsage(req.user!.id, "taxi-exam")
+
   res.status(201).json({
     setId: result.set.id,
     attempt: result.attempt,

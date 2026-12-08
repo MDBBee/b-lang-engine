@@ -8,6 +8,55 @@
       "when": 1796578796848,
       "tag": "0000_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796707827621,
+      "tag": "0001_powerful_wrecker",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796708699943,
+      "tag": "0002_furry_supreme_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796715383220,
+      "tag": "0003_fixed_madrox",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796717279225,
+      "tag": "0004_thankful_ma_gnuci",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796717878894,
+      "tag": "0005_backfill_user_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796718532296,
+      "tag": "0006_sad_madelyne_pryor",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796719574402,
+      "tag": "0007_rainy_kulan_gath",
+      "breakpoints": true
     }
   ]
 }

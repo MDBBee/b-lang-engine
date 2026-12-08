@@ -2,6 +2,7 @@ import { Router } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../../core/auth/middleware.js"
 import { rateLimitModelCalls } from "../../../core/http/rate-limit.js"
+import { enforceRoleLimit } from "../../limits/middleware.js"
 import * as generation from "../controllers/generation.controller.js"
 import * as attempt from "../controllers/attempt.controller.js"
 import * as bank from "../controllers/bank.controller.js"
@@ -83,7 +84,9 @@ router.post(
 )
 
 // Learner routes for attempts
-router.post("/bank/exams", requireAuth, (req, res) => attempt.startBankExam(req, res))
+router.post("/bank/exams", requireAuth, enforceRoleLimit("taxi-exam"), (req, res) =>
+  attempt.startBankExam(req, res),
+)
 router.get("/sets", requireAuth, (req, res) => attempt.listSets(req, res))
 router.get("/sets/:id", requireAuth, (req, res) => attempt.getSet(req, res))
 router.post("/sets/:id/start", requireAuth, (req, res) => attempt.startAttempt(req, res))

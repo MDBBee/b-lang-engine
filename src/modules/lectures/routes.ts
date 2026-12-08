@@ -13,6 +13,7 @@ import {
   MAX_SCENARIO_PAGES,
   MIN_SCENARIO_PAGES,
 } from "./scenarios.js"
+import { assertUploadWithinCap } from "../limits/service.js"
 
 const router = Router()
 
@@ -106,6 +107,13 @@ router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Respon
   }
 
   const input = signUploadSchema.parse(req.body)
+
+  // Before `createFileRecord`, not after: a refusal that left a `pending` file behind
+  // would disable that lecture's Generate button for good, since `canGenerateTutorial`
+  // requires every file to have finished extracting. Checking at signing time is enough —
+  // the size is bound into the URL below, so S3 refuses a body of any other length.
+  await assertUploadWithinCap(req.user!.id, input.size)
+
   const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
   const fileRecord = await service.createFileRecord(
     lectureId,

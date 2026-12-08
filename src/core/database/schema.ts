@@ -20,6 +20,12 @@ export const user = pgTable("user", {
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
   role: text("role").default("user").notNull(),
+  // Two columns, because a block has three states and one column cannot say them.
+  // `blockedAt` null means not blocked; set with `blockedUntil` null means indefinitely;
+  // set with an instant means until then. Expiry is read lazily against now(), so
+  // nothing sweeps this on a timer — the idle app still does no work.
+  blockedAt: timestamp("blocked_at"),
+  blockedUntil: timestamp("blocked_until"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
@@ -460,6 +466,19 @@ export const appSettings = pgTable("app_settings", {
    */
   jobRetentionDays: integer(),
   /**
+   * The largest single upload accepted, in megabytes.
+   *
+   * App-wide and read from the admin tier row, like `jobRetentionDays` above: it is
+   * nobody's personal setting. Nullable for the same reason too — existing rows predate
+   * it, and null means the default, `DEFAULT_MAX_UPLOAD_MB`.
+   *
+   * It bounds **memory, not budget**, which is why it applies to admins as well: the
+   * extraction pipeline loads the whole object with `downloadBuffer` and `sharp` makes a
+   * second copy of each page, so the ceiling in `core/limits/activities.ts` is what keeps
+   * a small instance from being killed. A per-user override may raise it only to there.
+   */
+  maxUploadMb: integer(),
+  /**
    * Operational switches for testing, app-wide like `jobRetentionDays` above and
    * read from the admin tier row for the same reason — they are nobody's personal setting.
    *
@@ -518,6 +537,14 @@ export const llmModels = pgTable("llm_models", {
   apiKeyEnv: text().notNull().default("OPENROUTER_API_KEY"),
   /** Admin opt-out: tasks this model is capable of but must not be offered for. */
   disabledFor: text().array().notNull().default([]),
+  /**
+   * Locked away from Pro accounts: the model is still used wherever the app chooses one
+   * itself, but a `pro` user is never offered it in a picker.
+   *
+   * Default false, so adding a model opens it to everyone who may choose — the lock is a
+   * deliberate act, like `disabledFor`. Admins see every model regardless.
+   */
+  proLocked: boolean().notNull().default(false),
   taxiExamBaseline: text().notNull().default("unmeasured"),
   /** Fallback-chain position. Every query also sorts by `value` as a tiebreaker. */
   sortOrder: integer().notNull().default(0),
@@ -785,6 +812,132 @@ export const jobs = pgTable(
     finishedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index("jobs_user_id_created_at_idx").on(t.userId, t.createdAt)],
+)
+
+/**
+ * How much of one activity a role may do in one window.
+ *
+ * One row per (role, activity): a cap is a number plus the window it is counted over, so
+ * two rows for the same pair would be two answers to one question. **No row means no
+ * limit** — nothing is capped until an admin says so, and `admin` is never limited at
+ * all, so a fresh database behaves exactly as it did before this table existed.
+ */
+export const roleLimits = pgTable(
+  "role_limits",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    /** "user" | "pro". An `admin` row is refused: an admin is never limited. */
+    role: text().notNull(),
+    /** "lecture" | "test" | "taxi-exam" — see core/limits/activities.ts. */
+    activity: text().notNull(),
+    /** How many are allowed in one window. 0 means the activity is switched off. */
+    maxCount: integer().notNull(),
+    /**
+     * "hour" | "day" | "week" | "month" — how long one allowance lasts.
+     *
+     * It **tumbles**: the counter in `user_usage` goes back to zero once this long has
+     * passed since its window opened. Not a calendar window either — nothing resets
+     * everybody at midnight.
+     */
+    window: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp({ withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex("role_limits_role_activity_idx").on(t.role, t.activity)],
+)
+
+/**
+ * One row per non-admin user: what they have used of each allowance, and since when.
+ *
+ * **A counter, not a log.** The row is updated in place rather than appended to, so a
+ * person who has generated two hundred lessons still has exactly one row here. It
+ * replaced `generation_usage`, which wrote a row per generation and counted them over a
+ * trailing window — correct, but a table that grows for ever to answer a question a
+ * single integer answers, and nothing ever deleted a row from it.
+ *
+ * **The window tumbles; it does not roll.** Each activity carries the instant its current
+ * window opened, and the counter is reset to zero the first time anything reads or writes
+ * it after `WINDOW_MS` has passed. So a daily allowance is whole again a day after it
+ * opened, which is what a learner expects of "5 a day" — not the gradual drip a trailing
+ * window gives. It is **not** a calendar window: nothing resets everybody at midnight.
+ * The reset is **lazy**, so nothing sweeps this table on a timer, which is what keeps an
+ * idle app costing nothing.
+ *
+ * Three windows rather than one, because `role_limits` keeps a window per activity and
+ * an admin may set them apart — a single shared instant would reset a weekly cap on the
+ * day a daily one rolled over.
+ *
+ * **No row means nothing used yet**, which is the same as a row of zeroes, so a user who
+ * has never generated anything is not a special case. `ensureUsageRow` creates it on
+ * first sight — reading their own limits is enough, and that happens when they sign in —
+ * and `0005_backfill_user_usage.sql` gave every account that already existed one. It
+ * cascades away with the account, so deleting a user takes their usage too.
+ *
+ * An admin has no row and is never given one: nothing caps them, so a counter nothing
+ * reads would be noise.
+ */
+export const userUsage = pgTable("user_usage", {
+  id: uuid().defaultRandom().primaryKey(),
+  userId: text()
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: "cascade" }),
+  lectureCount: integer().notNull().default(0),
+  testCount: integer().notNull().default(0),
+  taxiExamCount: integer().notNull().default(0),
+  /** When each activity's current window opened. Its counter resets once it has elapsed. */
+  lectureWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  testWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  taxiExamWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp({ withTimezone: true })
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+})
+
+/**
+ * One user's own cap, which overrides whatever their role allows.
+ *
+ * A table of its own rather than a nullable `userId` on `role_limits`, so nothing that
+ * already works is touched: the role rows keep their unique (role, activity) index and
+ * the panel that writes them is unchanged.
+ *
+ * **Three states, and all three are needed**, which is why this cannot reuse the role
+ * table's "null deletes the row" convention:
+ *
+ * - **No row** — inherit the role's cap. The default for everybody.
+ * - **A row with null `maxCount`** — unlimited, *even though* the role is capped. There is
+ *   no way to say that by deleting a row.
+ * - **A row with a number** — this user's own cap, in place of the role's.
+ *
+ * `window` is nullable because not every cap is a rate: `upload-mb` is a size in
+ * megabytes and has no window, while the three counted activities always carry one.
+ * `validation.ts` is what refuses the wrong pairing.
+ */
+export const userLimits = pgTable(
+  "user_limits",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** "lecture" | "test" | "taxi-exam" | "upload-mb" — core/limits/activities.ts. */
+    activity: text().notNull(),
+    /** The cap. Null means unlimited; a missing row means inherit. 0 switches it off. */
+    maxCount: integer(),
+    /** "hour" | "day" | "week" | "month", or null for a size rather than a rate. */
+    window: text(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp({ withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex("user_limits_user_activity_idx").on(t.userId, t.activity)],
 )
 
 /**

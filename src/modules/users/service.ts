@@ -18,6 +18,7 @@ import {
   lectures,
   notes,
   progressSummary,
+  session,
   taxiExamAttempts,
   taxiExamQuestionBank,
   taxiExamSets,
@@ -25,7 +26,9 @@ import {
   user,
   vocabulary,
 } from "../../core/database/schema.js"
-import type { UpdateUserInput } from "./validation.js"
+import { isBlocked } from "../../core/auth/blocks.js"
+import type { BlockUserInput, UpdateUserInput } from "./validation.js"
+import type { UserRole } from "../../core/auth/roles.js"
 
 export class UserAdminError extends Error {
   constructor(
@@ -42,9 +45,19 @@ export type UserRow = {
   id: string
   name: string
   email: string
-  role: "user" | "admin" | string
+  role: UserRole | string
   emailVerified: boolean
   image: string | null
+  /** When the block was applied, or null when the account is not blocked. */
+  blockedAt: string | null
+  /** When it lifts; null while `blockedAt` is set means indefinitely. */
+  blockedUntil: string | null
+  /**
+   * Whether the block is in force *now*, derived here so the view never repeats the
+   * expiry comparison. An expired block reads as false and the row is left alone — it is
+   * cleared the next time that account signs in.
+   */
+  blocked: boolean
   createdAt: string
   updatedAt: string
 }
@@ -69,6 +82,9 @@ function toUserRow(row: typeof user.$inferSelect): UserRow {
     role: row.role,
     emailVerified: row.emailVerified,
     image: row.image ?? null,
+    blockedAt: row.blockedAt?.toISOString() ?? null,
+    blockedUntil: row.blockedUntil?.toISOString() ?? null,
+    blocked: isBlocked(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -269,6 +285,85 @@ export async function updateUser(
   const [updated] = await db
     .update(user)
     .set({ ...(input.role !== undefined ? { role: input.role } : {}) })
+    .where(eq(user.id, targetId))
+    .returning()
+  return toUserRow(updated)
+}
+
+/** How long each named duration runs for; `unlimited` has no end. */
+const BLOCK_MS: Record<BlockUserInput["duration"], number | null> = {
+  "1h": 60 * 60 * 1000,
+  "1d": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+  unlimited: null,
+}
+
+/** Can't block yourself, and can't block the last admin — the same two guards as delete. */
+async function assertBlockable(actorId: string, targetId: string): Promise<UserRow> {
+  if (actorId === targetId) {
+    throw new UserAdminError("You cannot block your own account.", "SELF_BLOCK", 400)
+  }
+  const target = await findUser(targetId)
+  if (!target) throw new UserAdminError("User not found.", "NOT_FOUND", 404)
+
+  if (target.role === "admin") {
+    const [{ c }] = await db
+      .select({ c: count() })
+      .from(user)
+      .where(and(eq(user.role, "admin"), ne(user.id, targetId)))
+    if (Number(c) === 0) {
+      throw new UserAdminError(
+        "This is the last admin. Promote another user first.",
+        "LAST_ADMIN",
+        400,
+      )
+    }
+  }
+  return target
+}
+
+/**
+ * Block an account for a named duration, or indefinitely.
+ *
+ * **Their sessions are deleted in the same transaction, and that is the only thing that
+ * takes effect at once.** Writing the columns alone would stop the next *sign-in* while
+ * leaving anyone already signed in working normally — the view's `getServerSession` reads
+ * Better Auth's session endpoint directly, so its shell would keep rendering. Nothing of
+ * the person's own work is touched: the rows deleted are login sessions, which they
+ * create again by signing in once the block lifts. Bearer tokens are session rows too, so
+ * an agent login goes with them.
+ */
+export async function blockUser(
+  actorId: string,
+  targetId: string,
+  input: BlockUserInput,
+): Promise<UserRow> {
+  await assertBlockable(actorId, targetId)
+
+  const span = BLOCK_MS[input.duration]
+  const now = new Date()
+  const until = span === null ? null : new Date(now.getTime() + span)
+
+  const [updated] = await db.transaction(async (tx) => {
+    await tx.delete(session).where(eq(session.userId, targetId))
+    return await tx
+      .update(user)
+      .set({ blockedAt: now, blockedUntil: until })
+      .where(eq(user.id, targetId))
+      .returning()
+  })
+  return toUserRow(updated)
+}
+
+/** Lift a block. Clears both columns, so the account signs in as it did before. */
+export async function unblockUser(targetId: string): Promise<UserRow> {
+  const target = await findUser(targetId)
+  if (!target) throw new UserAdminError("User not found.", "NOT_FOUND", 404)
+
+  const [updated] = await db
+    .update(user)
+    .set({ blockedAt: null, blockedUntil: null })
     .where(eq(user.id, targetId))
     .returning()
   return toUserRow(updated)

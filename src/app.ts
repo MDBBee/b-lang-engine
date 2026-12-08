@@ -21,6 +21,7 @@ import sharedContentRoutes from "./modules/shared-content/routes.js"
 import historyRoutes from "./modules/history/routes.js"
 import userRoutes from "./modules/users/routes.js"
 import jobRoutes from "./modules/jobs/routes.js"
+import limitRoutes from "./modules/limits/routes.js"
 import shareRoutes from "./modules/shares/routes.js"
 import authMethodRoutes from "./modules/auth-methods/routes.js"
 
@@ -109,6 +110,7 @@ export function createApp() {
   app.use("/api/users", userRoutes)
   app.use("/api/shared-content", sharedContentRoutes)
   app.use("/api/jobs", jobRoutes)
+  app.use("/api/role-limits", limitRoutes)
   app.use("/api/shares", shareRoutes)
 
   app.use(errorHandler())

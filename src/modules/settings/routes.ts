@@ -3,6 +3,7 @@ import type { Response } from "express"
 import {
   requireAuth,
   requireAdmin,
+  requireProOrAdmin,
   requireSessionAuth,
   type AuthRequest,
 } from "../../core/auth/middleware.js"
@@ -24,7 +25,7 @@ import {
 } from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
-import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"
+import { getModelsForTask, getModelsForApplication, offeredTo } from "../../core/llm/catalogue.js"
 
 const router = Router()
 
@@ -38,8 +39,9 @@ const router = Router()
  * consulted and filtered to Finnish. A model that declares nothing and is not Fish gets
  * an empty list, which the picker shows as "provider default" only.
  */
-async function voicesByModel(): Promise<Record<string, TtsVoiceOption[]>> {
-  const models = await getModelsForApplication("audio-tts")
+async function voicesByModel(
+  models: Awaited<ReturnType<typeof getModelsForApplication>>,
+): Promise<Record<string, TtsVoiceOption[]>> {
   const entries = await Promise.all(
     models.map(async (model) => {
       const declared = (model.declaredTtsParams as { voices?: string[] } | null)?.voices ?? []
@@ -65,20 +67,28 @@ const toOption = (model: Awaited<ReturnType<typeof getModelsForTask>>[number]) =
   contextWindow: model.contextWindow,
 })
 
-router.get("/chatbot-options", requireAuth, async (_req: AuthRequest, res: Response) => {
+router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Response) => {
+  // Every list is filtered by role: a locked model is still used by the app's own
+  // fallback chains, so it must be removed where a person chooses, not in the catalogue.
+  const role = req.user?.role
+  const offered = <T extends { proLocked: boolean }>(models: T[]) =>
+    models.filter((model) => offeredTo(model, role))
+
+  const ttsModels = offered(await getModelsForApplication("audio-tts"))
+
   res.json({
     providers: LLM_PROVIDERS,
-    models: (await getModelsForTask(CHAT_TASK)).map(toOption),
+    models: offered(await getModelsForTask(CHAT_TASK)).map(toOption),
     // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
-    generateModels: (await getModelsForTask(GENERATE_TASK)).map(toOption),
+    generateModels: offered(await getModelsForTask(GENERATE_TASK)).map(toOption),
     // Speech has its own provider list, and the server provider its own single voice.
     ttsProviders: TTS_PROVIDERS,
     serverTtsModels: SERVER_TTS_MODELS,
     // TTS models (audio-tts application) for the TTS model setting.
-    ttsModels: (await getModelsForApplication("audio-tts")).map(toOption),
+    ttsModels: ttsModels.map(toOption),
     // Voices per TTS model, keyed by model id: each model has its own set and an id
     // from one is invalid on another, so a single shared list would save a wrong value.
-    ttsVoicesByModel: await voicesByModel(),
+    ttsVoicesByModel: await voicesByModel(ttsModels),
   })
 })
 
@@ -89,8 +99,14 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json(settings)
 })
 
-// PATCH /api/settings - Update user settings
-router.patch("/", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+/**
+ * PATCH /api/settings - save the caller's own model choices.
+ *
+ * Pro as well as admin: choosing a model is what the Pro tier is for. An admin's save
+ * still writes the admin tier row; a pro's writes a row of their own. A plain user is
+ * refused, because their models are the public tier an admin set.
+ */
+router.patch("/", requireAuth, requireProOrAdmin, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
   const input = updateSettingsSchema.parse(req.body)
 
@@ -99,9 +115,16 @@ router.patch("/", requireAuth, requireAdmin, async (req: AuthRequest, res: Respo
   res.json(settings)
 })
 
-// GET /api/settings/placement - both tiers (read for all, write admin only)
-router.get("/placement", requireAuth, async (_req: AuthRequest, res: Response) => {
-  res.json(await getModelPlacement())
+/**
+ * GET /api/settings/placement - the tiers (write is admin only, below).
+ *
+ * Scoped by role rather than refused outright: a plain user is shown the public tier
+ * they are on, while a **pro** gets `admin: null` — they have their own models now, so
+ * the admin tier is not theirs to read. The view does not even ask for this as a pro,
+ * and this is what makes that a rule rather than a convention.
+ */
+router.get("/placement", requireAuth, async (req: AuthRequest, res: Response) => {
+  res.json(await getModelPlacement(req.user?.role ?? undefined))
 })
 
 // PATCH /api/settings/placement - admin only
