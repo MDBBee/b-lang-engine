@@ -73,7 +73,7 @@ flowchart LR
     end
 
     subgraph DATA["state"]
-        D["Postgres · 31 tables<br/>Drizzle + Neon serverless driver"]
+        D["Postgres · 27 tables<br/>Drizzle + Neon serverless driver"]
         S["S3<br/>uploads · cached audio"]
     end
 
@@ -407,20 +407,36 @@ worth it for a bound this soft.
 
 ## Data
 
-One Drizzle schema file, **31 tables**: Better Auth's identity set, then lectures, files,
-chunks and images, tutorials, notes, test sessions and questions, chatbot, vocabulary,
+One Drizzle schema file, **27 tables**: Better Auth's identity set, then lectures, files
+and images, tutorials and their translations, test sessions and questions, vocabulary,
 progress, app settings, the model catalogue, jobs, content shares, role limits, per-user limit
 overrides and per-user usage, and the taxi-exam tables.
+
+**Four dead tables were dropped in `0008` on 2026-12-08**, taking the count from 31 to 27:
+`lecture_chunks` (only the seed ever wrote one, nothing read one), `chatbot_messages` (no
+reference anywhere in `src`), `chatbot_conversations` and `notes` (both only *counted* and
+*deleted* by the admin user panel, so nothing ever created a row — today's chatbot is
+stateless streaming chat and there is no notes feature). Their 10 rows were dumped to
+`dead-tables-backup-2026-12-08.json` at the project root first. Measured after migrating:
+the ledger holds 9 rows, the database 27 public base tables, and
+`scripts/tmp-live-vs-schema.ts` reports `SAFE: push would only create 0 table(s) and drop
+nothing`.
+
+A table the admin panel counts still looks alive to a grep. Three of those four had
+references *only* in `modules/users/service.ts`, which counts every user-scoped table for
+the activity list and deletes from each when an account goes. When auditing for a dead
+table, look for an `insert`, not for the identifier.
 
 The driver is `drizzle-orm/neon-serverless` — a **WebSocket** pool driver. This matters for
 hosting; see [Database portability](#database-portability).
 
-Migrations were squashed to a single baseline on 2026-12-06, and **three ordinary
+Migrations were squashed to a single baseline on 2026-12-06, and **eight ordinary
 migrations have been generated on top of it since**: `0001` adds `llm_models.proLocked`,
 `0002` adds `role_limits` and `generation_usage`, `0003` adds `user_limits` and
 `app_settings.maxUploadMb`, `0004` adds `user_usage`, `0005` backfills a usage row for
-every existing non-admin account, and `0006` drops the superseded `generation_usage`.
-`0001`-`0005` are purely additive — `CREATE TABLE`, `ADD COLUMN`,
+every existing non-admin account, `0006` drops the superseded `generation_usage`, `0007`
+adds `user.blocked_at` and `blocked_until`, and `0008` drops the four dead tables above.
+`0001`-`0005` and `0007` are purely additive — `CREATE TABLE`, `ADD COLUMN`,
 a foreign key and an index, with no drop and no rename — so an older engine keeps running
 against a migrated database, Drizzle selecting columns by name.
 
@@ -433,6 +449,13 @@ from empty.
 > manual step that must happen **before** the new engine serves: code selecting
 > `maxUploadMb` from a database without the column fails every `app_settings` read, which
 > is every model call.
+>
+> **A migration that drops something reverses that order: code first, migration second.**
+> `0008` is the first such migration, and applying it ahead of the code broke the deployed
+> engine's admin Users list and user deletion — the old `users/service.ts` counted `notes`
+> and `chatbot_conversations`, and its user-delete transaction ran `tx.delete(notes)`, so
+> the whole delete rolled back. Additive and destructive migrations have opposite safe
+> orders; check which kind the generated SQL is before applying it.
 
 > [!CAUTION]
 > Never hand-edit the baseline SQL or its snapshot. Drizzle keys its ledger on the file's

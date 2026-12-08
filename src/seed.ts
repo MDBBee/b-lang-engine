@@ -2,7 +2,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { and, eq } from "drizzle-orm"
 import { db } from "./core/database/index.js"
-import { user, lectures, lectureFiles, lectureChunks, tutorials } from "./core/database/schema.js"
+import { user, lectures, lectureFiles, tutorials } from "./core/database/schema.js"
 import { uploadBuffer, buildKey, objectExists } from "./core/storage/s3.js"
 
 const SEED_USER_EMAIL = process.env.SEED_USER_EMAIL?.trim()
@@ -25,13 +25,6 @@ const FILES = [
     filename: "ch2-4.png",
     extractedText: `Kappale 2: Jäätelökioskilla\n\nMyyjä: Hei.\nPedro: Hei. Mitä jäätelö maksaa?\nMyyjä: Yksi pallo maksaa 3 euroa ja kaksi palloa 5 euroa.\nPedro: Okei. No minä otan sitten kaksi palloa suklaata.\nMyyjä: Okei. Entä sulle?\nAlex: Minä otan kaksi palloa: vaniljaa ja mansikkaa.\nMyyjä: Selvä. Tuleeks muuta?\nPedro: Ei kiitos.\nMyyjä: Tässä. 10 euroa yhteensä. Tuleeks nää samasta?\nAlex: Joo tulee. Mä maksan nää. Kortilla, kiitos.\nMyyjä: Kiitos. Tarviitko kuittia?\nAlex: Ei kiitti.\nMyyjä: Selvä.\nAlex: Kiitti, moi!\nMyyjä: Kiitos, moi moi!\n\nPuhekieltä: mä = minä; sä = sinä; sulle = sinulle; nää = nämä; tuleeks = tuleeko; tarviitko = tarvitsetko; kiitti = kiitos.`,
   },
-]
-
-const CHUNK_TEXTS = [
-  "Kappale 2: Minkämaalainen sinä olet? Mistä sinä olet kotoisin? Olga kysyy Pedrolta: ‘Minkämaalainen sinä olet?’ Pedro vastaa: ‘Minä olen brasilialainen.’ Alex on kotoisin Johannesburgista, Etelä-Afrikasta. Hänen äidinkielensä on englanti, ja hän puhuu myös vähän espanjaa. Brasiliassa puhutaan portugalia. Alex asuu Espoossa ja menee kotiin ensin bussilla ja sitten metrolla.",
-  "Sanasto: minkämaalainen = of what nationality; kotoisin = originally from; äidinkieli = native language; puhua = to speak; vähän = a little; myös = also; säästää rahaa = to save money; bussipysäkki = bus stop; ensin = first; sitten = then. Examples: ‘Mitä kieltä sinä puhut?’ — ‘Puhun suomea.’ ‘Minä en asu Helsingissä vaan Espoossa.’",
-  "Maat, kansalaisuudet ja kielet: Suomi — suomalainen — suomi; Ranska — ranskalainen — ranska; Kreikka — kreikkalainen — kreikka; Islanti — islantilainen — islanti; Egypti — egyptiläinen — arabia; Venäjä — venäläinen — venäjä; Pakistan — pakistanilainen — urdu. Ask ‘Mistä sinä olet kotoisin?’ and answer ‘Olen kotoisin Suomesta.’ Ask ‘Minkämaalainen sinä olet?’ and answer ‘Olen suomalainen.’",
-  "Jäätelökioskilla: ‘Mitä jäätelö maksaa?’ — ‘Yksi pallo maksaa 3 euroa ja kaksi palloa 5 euroa.’ ‘Minä otan sitten kaksi palloa suklaata.’ ‘Tuleeko muuta?’ — ‘Ei kiitos.’ ‘Kymmenen euroa yhteensä. Tuleeko nämä samasta?’ — ‘Joo tulee. Minä maksan nämä. Kortilla, kiitos.’ Puhekieltä: mä = minä, sä = sinä, nää = nämä, tuleeks = tuleeko, kiitti = kiitos.",
 ]
 
 const TUTORIAL_CONTENT = [
@@ -148,21 +141,9 @@ async function seed() {
   }
 
   if (existingLecture) {
-    console.log(
-      `Refreshed ${FILES.length} lecture files; existing chunks and tutorial were preserved`,
-    )
+    console.log(`Refreshed ${FILES.length} lecture files; the existing tutorial was preserved`)
     return
   }
-
-  for (let i = 0; i < CHUNK_TEXTS.length; i++) {
-    await db.insert(lectureChunks).values({
-      lectureId: lecture.id,
-      chunkIndex: i,
-      text: CHUNK_TEXTS[i],
-      tokenCount: CHUNK_TEXTS[i].split(/\s+/).length,
-    })
-  }
-  console.log(`Inserted ${CHUNK_TEXTS.length} lecture chunks`)
 
   await db.insert(tutorials).values({
     lectureId: lecture.id,

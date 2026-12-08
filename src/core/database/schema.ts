@@ -176,21 +176,6 @@ export const lectureFiles = pgTable(
   (t) => [index("lecture_files_lecture_id_idx").on(t.lectureId)],
 )
 
-export const lectureChunks = pgTable(
-  "lecture_chunks",
-  {
-    id: uuid().defaultRandom().primaryKey(),
-    lectureId: uuid()
-      .notNull()
-      .references(() => lectures.id, { onDelete: "cascade" }),
-    chunkIndex: integer().notNull(),
-    text: text().notNull(),
-    tokenCount: integer().notNull(),
-    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [index("lecture_chunks_lecture_id_idx").on(t.lectureId)],
-)
-
 export const lectureImages = pgTable(
   "lecture_images",
   {
@@ -240,17 +225,6 @@ export const tutorialTranslations = pgTable("tutorial_translations", {
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
-export const notes = pgTable("notes", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull(),
-  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
-  title: text().notNull(),
-  content: text().notNull(),
-  type: text().notNull().default("custom"),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-})
-
 export const testSessions = pgTable(
   "test_sessions",
   {
@@ -260,9 +234,8 @@ export const testSessions = pgTable(
      * The lecture this test was generated from, or null once that lecture is gone.
      *
      * Nullable with "set null" rather than cascading, because a finished test is the
-     * student's own record and must outlive the material it came from — the same reason
-     * notes.lectureId and chatbotMessages.lectureId are set-null. `name` already embeds
-     * the lecture's name, so an orphaned test stays recognisable in a list.
+     * student's own record and must outlive the material it came from. `name` already
+     * embeds the lecture's name, so an orphaned test stays recognisable in a list.
      */
     lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
     /**
@@ -352,28 +325,6 @@ export const testQuestions = pgTable(
     situation: text(),
   },
   (t) => [index("test_questions_session_id_idx").on(t.sessionId)],
-)
-
-export const chatbotConversations = pgTable("chatbot_conversations", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-})
-
-export const chatbotMessages = pgTable(
-  "chatbot_messages",
-  {
-    id: uuid().defaultRandom().primaryKey(),
-    conversationId: uuid()
-      .notNull()
-      .references(() => chatbotConversations.id, { onDelete: "cascade" }),
-    role: text().notNull(),
-    content: text().notNull(),
-    lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
-    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [index("chatbot_messages_conversation_id_idx").on(t.conversationId)],
 )
 
 export const vocabularyCollections = pgTable(
@@ -703,16 +654,7 @@ export const appSettingsRelations = relations(appSettings, ({ one }) => ({
 
 export const lecturesRelations = relations(lectures, ({ many, one }) => ({
   files: many(lectureFiles),
-  chunks: many(lectureChunks),
   tutorial: one(tutorials),
-  notes: many(notes),
-}))
-
-export const notesRelations = relations(notes, ({ one }) => ({
-  lecture: one(lectures, {
-    fields: [notes.lectureId],
-    references: [lectures.id],
-  }),
 }))
 
 export const lectureFilesRelations = relations(lectureFiles, ({ one, many }) => ({
@@ -721,13 +663,6 @@ export const lectureFilesRelations = relations(lectureFiles, ({ one, many }) => 
     references: [lectures.id],
   }),
   images: many(lectureImages),
-}))
-
-export const lectureChunksRelations = relations(lectureChunks, ({ one }) => ({
-  lecture: one(lectures, {
-    fields: [lectureChunks.lectureId],
-    references: [lectures.id],
-  }),
 }))
 
 export const lectureImagesRelations = relations(lectureImages, ({ one }) => ({
@@ -759,17 +694,6 @@ export const testQuestionsRelations = relations(testQuestions, ({ one }) => ({
   session: one(testSessions, {
     fields: [testQuestions.sessionId],
     references: [testSessions.id],
-  }),
-}))
-
-export const chatbotConversationsRelations = relations(chatbotConversations, ({ many }) => ({
-  messages: many(chatbotMessages),
-}))
-
-export const chatbotMessagesRelations = relations(chatbotMessages, ({ one }) => ({
-  conversation: one(chatbotConversations, {
-    fields: [chatbotMessages.conversationId],
-    references: [chatbotConversations.id],
   }),
 }))
 

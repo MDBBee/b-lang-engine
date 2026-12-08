@@ -14,9 +14,7 @@ import { and, count, eq, ilike, inArray, isNotNull, ne, or, sql } from "drizzle-
 import { db } from "../../core/database/index.js"
 import {
   appSettings,
-  chatbotConversations,
   lectures,
-  notes,
   progressSummary,
   session,
   taxiExamAttempts,
@@ -64,9 +62,7 @@ export type UserRow = {
 
 export type UserActivity = {
   lectures: number
-  notes: number
   testSessions: { total: number; completed: number }
-  chatbotConversations: number
   vocabulary: number
   taxiExamSets: { total: number; completed: number }
   taxiExamAttempts: { total: number; completed: number }
@@ -109,10 +105,8 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
   const userIds = rows.map((row) => row.id)
   const [
     lectureCounts,
-    noteCounts,
     testCounts,
     completedTestCounts,
-    conversationCounts,
     vocabularyCounts,
     taxiSetCounts,
     completedTaxiSetCounts,
@@ -125,11 +119,6 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
       .where(inArray(lectures.userId, userIds))
       .groupBy(lectures.userId),
     db
-      .select({ userId: notes.userId, c: count() })
-      .from(notes)
-      .where(inArray(notes.userId, userIds))
-      .groupBy(notes.userId),
-    db
       .select({ userId: testSessions.userId, c: count() })
       .from(testSessions)
       .where(inArray(testSessions.userId, userIds))
@@ -139,11 +128,6 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
       .from(testSessions)
       .where(and(inArray(testSessions.userId, userIds), isNotNull(testSessions.completedAt)))
       .groupBy(testSessions.userId),
-    db
-      .select({ userId: chatbotConversations.userId, c: count() })
-      .from(chatbotConversations)
-      .where(inArray(chatbotConversations.userId, userIds))
-      .groupBy(chatbotConversations.userId),
     db
       .select({ userId: vocabulary.userId, c: count() })
       .from(vocabulary)
@@ -177,9 +161,7 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
   for (const id of userIds) {
     activityByUser.set(id, {
       lectures: 0,
-      notes: 0,
       testSessions: { total: 0, completed: 0 },
-      chatbotConversations: 0,
       vocabulary: 0,
       taxiExamSets: { total: 0, completed: 0 },
       taxiExamAttempts: { total: 0, completed: 0 },
@@ -187,12 +169,9 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
   }
 
   for (const row of lectureCounts) activityByUser.get(row.userId)!.lectures = Number(row.c)
-  for (const row of noteCounts) activityByUser.get(row.userId)!.notes = Number(row.c)
   for (const row of testCounts) activityByUser.get(row.userId)!.testSessions.total = Number(row.c)
   for (const row of completedTestCounts)
     activityByUser.get(row.userId)!.testSessions.completed = Number(row.c)
-  for (const row of conversationCounts)
-    activityByUser.get(row.userId)!.chatbotConversations = Number(row.c)
   for (const row of vocabularyCounts) activityByUser.get(row.userId)!.vocabulary = Number(row.c)
   for (const row of taxiSetCounts)
     activityByUser.get(row.userId)!.taxiExamSets.total = Number(row.c)
@@ -217,37 +196,29 @@ export async function findUser(id: string): Promise<UserRow | null> {
 
 /** Per-user activity variant used by the admin activity endpoint. */
 export async function getUserActivity(userId: string): Promise<UserActivity> {
-  const [[lec], [n], [ts], [tsDone], [cc], [voc], [tes], [tesDone], [tea], [teaDone]] =
-    await Promise.all([
-      db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
-      db.select({ c: count() }).from(notes).where(eq(notes.userId, userId)),
-      db.select({ c: count() }).from(testSessions).where(eq(testSessions.userId, userId)),
-      db
-        .select({ c: count() })
-        .from(testSessions)
-        .where(and(eq(testSessions.userId, userId), isNotNull(testSessions.completedAt))),
-      db
-        .select({ c: count() })
-        .from(chatbotConversations)
-        .where(eq(chatbotConversations.userId, userId)),
-      db.select({ c: count() }).from(vocabulary).where(eq(vocabulary.userId, userId)),
-      db.select({ c: count() }).from(taxiExamSets).where(eq(taxiExamSets.userId, userId)),
-      db
-        .select({ c: count() })
-        .from(taxiExamSets)
-        .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.status, "completed"))),
-      db.select({ c: count() }).from(taxiExamAttempts).where(eq(taxiExamAttempts.userId, userId)),
-      db
-        .select({ c: count() })
-        .from(taxiExamAttempts)
-        .where(and(eq(taxiExamAttempts.userId, userId), eq(taxiExamAttempts.status, "completed"))),
-    ])
+  const [[lec], [ts], [tsDone], [voc], [tes], [tesDone], [tea], [teaDone]] = await Promise.all([
+    db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
+    db.select({ c: count() }).from(testSessions).where(eq(testSessions.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(testSessions)
+      .where(and(eq(testSessions.userId, userId), isNotNull(testSessions.completedAt))),
+    db.select({ c: count() }).from(vocabulary).where(eq(vocabulary.userId, userId)),
+    db.select({ c: count() }).from(taxiExamSets).where(eq(taxiExamSets.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(taxiExamSets)
+      .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.status, "completed"))),
+    db.select({ c: count() }).from(taxiExamAttempts).where(eq(taxiExamAttempts.userId, userId)),
+    db
+      .select({ c: count() })
+      .from(taxiExamAttempts)
+      .where(and(eq(taxiExamAttempts.userId, userId), eq(taxiExamAttempts.status, "completed"))),
+  ])
 
   return {
     lectures: Number(lec.c),
-    notes: Number(n.c),
     testSessions: { total: Number(ts.c), completed: Number(tsDone.c) },
-    chatbotConversations: Number(cc.c),
     vocabulary: Number(voc.c),
     taxiExamSets: { total: Number(tes.c), completed: Number(tesDone.c) },
     taxiExamAttempts: { total: Number(tea.c), completed: Number(teaDone.c) },
@@ -416,9 +387,7 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
     await tx.delete(appSettings).where(eq(appSettings.userId, targetId))
     await tx.delete(progressSummary).where(eq(progressSummary.userId, targetId))
     await tx.delete(vocabulary).where(eq(vocabulary.userId, targetId))
-    await tx.delete(chatbotConversations).where(eq(chatbotConversations.userId, targetId))
     await tx.delete(testSessions).where(eq(testSessions.userId, targetId))
-    await tx.delete(notes).where(eq(notes.userId, targetId))
     await tx.delete(lectures).where(eq(lectures.userId, targetId))
     // CASCADE handles session, account, device_code, taxi_exam_*, vocabulary_collections.
     await tx.delete(user).where(eq(user.id, targetId))
