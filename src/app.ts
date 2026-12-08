@@ -42,6 +42,22 @@ export function createApp() {
       origin: allowedOrigins,
       methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
       credentials: true,
+      /**
+       * How long a browser may reuse one preflight, in seconds.
+       *
+       * Without it the browser's own default applies — about 5 seconds in Chrome — so a
+       * phone working through the app re-sent an OPTIONS before almost every write. The
+       * browser talks to the engine directly (there are no Next rewrites), so each of
+       * those was a full round trip from the device, paid before the request it was
+       * checking. Two hours is the ceiling Chrome honours; Firefox caps it at 24 hours, and a
+       * value above a browser's own limit is clamped rather than refused.
+       *
+       * Safe to cache because the answer does not vary per request: `allowedOrigins` is
+       * fixed at boot from the environment, and the method list is a constant. A deploy
+       * that changes either gives the engine a new process, and the stale window is two
+       * hours on a surface no cookie or token flows through.
+       */
+      maxAge: 7200,
     }),
   )
 
