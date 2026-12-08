@@ -4,7 +4,7 @@
  *  - the external MCP server (`src/mcp/bank-server.ts`), which calls the engine over
  *    HTTP with an admin's bearer token;
  *  - the in-app chatbot (increment 7), which runs inside a logged-in request and calls
- *    `TaxiExamBankService` directly.
+ *    the bank service directly.
  *
  * Both share the *interface* here — name, description, input schema, access level — so a
  * tool cannot exist for one door and not the other. Execution differs by door: this file
@@ -20,6 +20,7 @@ import {
 } from "../../modules/taxi-exam/validators/index.js"
 import { ADMIN_READ_ONLY, ADMIN_TOOLS } from "./admin-tools.js"
 import { STUDENT_READ_ONLY, STUDENT_TOOLS } from "./student-tools.js"
+import { field, q, query } from "./helpers.js"
 
 /** The access ladder: auth < owner < admin. Matches the engine's own route guards. */
 export type ToolAccess = "auth" | "owner" | "admin"
@@ -124,9 +125,6 @@ const optionSchema = z.object({
   rationale: z.string().min(1).max(1000),
 })
 
-const field = (payload: unknown, key: string): unknown =>
-  payload && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined
-
 /**
  * The listing projection: who a question is and what state it is in, without the answers,
  * rationales or sources. A section's full text runs to six figures of characters, which no
@@ -146,16 +144,6 @@ function summariseBankQuestion(row: unknown): unknown {
     finnish: question.finnish,
   }
 }
-
-/** Build `?a=1&b=2`, skipping undefined values, with a leading `?` when non-empty. */
-function query(params: Record<string, string | undefined>): string {
-  const search = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value)
-  const text = search.toString()
-  return text ? `?${text}` : ""
-}
-
-const q = (id: string) => encodeURIComponent(id)
 
 export const TAXI_BANK_TOOLS: ToolDefinition[] = [
   {

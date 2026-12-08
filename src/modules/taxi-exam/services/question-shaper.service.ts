@@ -3,10 +3,8 @@ import { logDevelopmentEvent } from "../../../core/logging.js"
 import type { TaxiExamQuestion, TaxiExamQuestionSource, TaxiExamSectionId } from "../questions.js"
 import type { generatedTaxiExamQuestionSchema } from "../validators/index.js"
 import type { z } from "zod"
-import type {
-  TaxiExamCorpusSource,
-  TaxiExamKnowledgeBaseService,
-} from "./knowledge-base.service.js"
+import type { TaxiExamCorpusSource } from "./knowledge-base.service.js"
+import { resolveSources, verifyEvidence } from "./knowledge-base.service.js"
 
 /** Compare question text ignoring case, accents of spacing and punctuation. */
 export function normalizeStem(text: string): string {
@@ -29,17 +27,16 @@ export async function shapeQuestion(options: {
   sectionId: TaxiExamSectionId
   question: z.infer<typeof generatedTaxiExamQuestionSchema>
   sources: TaxiExamCorpusSource[]
-  knowledgeBase: TaxiExamKnowledgeBaseService
 }): Promise<TaxiExamQuestion> {
-  const { sectionId, question, sources, knowledgeBase } = options
-  const resolved = await knowledgeBase.resolveSources(question.sourceReferences, sources, sectionId)
+  const { sectionId, question, sources } = options
+  const resolved = await resolveSources(question.sourceReferences, sources, sectionId)
 
   // Strict grounding: every corpus citation must be carried by its own file. A
   // faithful paraphrase passes; an unsupported claim fails the whole question.
   const verified = await Promise.all(
     resolved.sources.map(async (source): Promise<TaxiExamQuestionSource> => {
       if (source.type !== "corpus" || !source.path) return source
-      const match = await knowledgeBase.verifyEvidence(source.path, source.quote)
+      const match = await verifyEvidence(source.path, source.quote)
       logDevelopmentEvent("taxi_exam.evidence_verified", {
         sectionId,
         path: source.path,

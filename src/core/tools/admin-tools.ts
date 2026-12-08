@@ -17,11 +17,7 @@
  */
 import { z } from "zod"
 import type { ToolDefinition } from "./registry.js"
-
-const field = (payload: unknown, key: string): unknown =>
-  payload && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined
-
-const q = (id: string) => encodeURIComponent(id)
+import { field, q } from "./helpers.js"
 
 /**
  * Trim a user row to what the task needs.

@@ -135,7 +135,7 @@ function helpRow(
 /**
  * One LLM call for a question's English learning help.
  *
- * Shared by the set path above and the bank path (`TaxiExamBankService.questionHelp`),
+ * Shared by the set path above and the bank path (`bank.service.ts#questionHelp`),
  * so both ask for the same shape and run the same completeness check.
  */
 export async function generateQuestionHelp(

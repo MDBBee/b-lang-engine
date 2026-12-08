@@ -35,3 +35,7 @@ opencode.json
 .opencode/
 .mcp.json
 .playwright-mcp/
+
+# Python bytecode from kb-builder
+__pycache__/
+*.pyc

@@ -11,7 +11,9 @@ import {
   type TaxiExamTaskStatus,
 } from "./services/progress.service.js"
 import {
-  TaxiExamKnowledgeBaseService,
+  resolveSources,
+  searchPassages,
+  verifyEvidence,
   normalizeForEvidence,
   passagesOf,
   type TaxiExamCorpusSource,
@@ -21,7 +23,7 @@ import { mergeQuestionEdit } from "./services/bank.service.js"
 import { stemKey } from "./services/question-uniqueness.service.js"
 import { questionTail, tailKey } from "./services/question-tail.service.js"
 
-const kb = new TaxiExamKnowledgeBaseService()
+const kb = { searchPassages, resolveSources, verifyEvidence }
 
 function corpusSource(overrides: Partial<TaxiExamCorpusSource> = {}): TaxiExamCorpusSource {
   return {

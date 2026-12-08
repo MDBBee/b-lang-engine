@@ -4,6 +4,16 @@ allowBuilds:
 
 # esbuild <=0.24.2 (GHSA-67mh-4wv8-2f99) arrives through drizzle-kit's deprecated
 # @esbuild-kit/* packages, which have no newer release, so pinning it here is the only fix.
+minimumReleaseAgeExclude:
+  - '@better-auth/core@1.7.30'
+  - '@better-auth/drizzle-adapter@1.7.30'
+  - '@better-auth/kysely-adapter@1.7.30'
+  - '@better-auth/memory-adapter@1.7.30'
+  - '@better-auth/mongo-adapter@1.7.30'
+  - '@better-auth/prisma-adapter@1.7.30'
+  - '@better-auth/telemetry@1.7.30'
+  - better-auth@1.7.30
+
 overrides:
   esbuild: ">=0.25.0"
   # cross-spawn <7.1.1 (GHSA-ghv9-86vm-4v8m command injection, plus two

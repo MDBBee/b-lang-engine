@@ -157,25 +157,6 @@ export const taxiExamSavedQuestionSchema = z
     }
   })
 
-export const saveTaxiExamQuestionsSchema = z
-  .object({
-    difficulty: z.enum(["normal", "hard"]),
-    questions: z.array(taxiExamSavedQuestionSchema).min(1).max(60),
-  })
-  .superRefine(({ questions }, context) => {
-    const seenIds = new Set<string>()
-    questions.forEach((question, index) => {
-      if (seenIds.has(question.id)) {
-        context.addIssue({
-          code: "custom",
-          path: ["questions", index, "id"],
-          message: "Question IDs must be unique in a save batch.",
-        })
-      }
-      seenIds.add(question.id)
-    })
-  })
-
 export const taxiExamGenerationSelectionSchema = z.union([
   z.literal("all"),
   taxiExamSectionIdSchema,

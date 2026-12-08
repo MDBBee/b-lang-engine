@@ -7,7 +7,7 @@ import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "..
 import { TAXI_EXAM_SECTIONS } from "../questions.js"
 import { resolveSectionCounts } from "./allocation.service.js"
 import { TaxiExamError } from "../errors.js"
-import { latestAttemptForSet, shuffle } from "./attempt-rows.js"
+import { shuffle } from "./attempt-rows.js"
 import { startTaxiExamAttempt } from "./attempt.service.js"
 
 export async function saveGeneratedQuestionsToBank(
@@ -162,74 +162,6 @@ export async function getTaxiExamBankAvailability() {
       hasQuestions: entry.total > 0,
     }
   })
-}
-
-export async function createBankSectionAttempt(
-  sectionId: TaxiExamSectionId,
-  userId: string,
-  timeLimitMinutes: number,
-) {
-  const section = TAXI_EXAM_SECTIONS.find((item) => item.id === sectionId)
-  if (!section) throw new TaxiExamError("Taxi exam section not found.", 404, "SECTION_NOT_FOUND")
-
-  const previousSets = await db
-    .select()
-    .from(taxiExamSets)
-    .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.bankSectionId, sectionId)))
-    .orderBy(desc(taxiExamSets.createdAt))
-  for (const previous of previousSets) {
-    const attempt = await latestAttemptForSet(previous.id, userId)
-    if (attempt?.status === "in_progress") {
-      return {
-        set: previous,
-        attempt: await startTaxiExamAttempt(previous.id, userId, timeLimitMinutes),
-      }
-    }
-  }
-
-  const bankRows = await db
-    .select({ question: taxiExamQuestionBank.question })
-    .from(taxiExamQuestionBank)
-    .where(
-      and(
-        eq(taxiExamQuestionBank.sectionId, sectionId),
-        eq(taxiExamQuestionBank.status, "published"),
-      ),
-    )
-    .orderBy(desc(taxiExamQuestionBank.acceptedAt))
-    .limit(section.examQuestions * 3)
-  if (!bankRows.length) {
-    throw new TaxiExamError(
-      "There are no approved questions in this section yet.",
-      409,
-      "QUESTION_BANK_EMPTY",
-    )
-  }
-
-  const available = bankRows.map((row) => row.question as TaxiExamQuestion)
-  shuffle(available)
-  const questions = available.slice(0, section.examQuestions)
-  const [set] = await db
-    .insert(taxiExamSets)
-    .values({
-      userId,
-      title: `Taxi practice · ${section.title}`,
-      difficulty: "normal",
-      provider: "question_bank",
-      model: "question-bank",
-      questionCount: questions.length,
-      customPrompt: null,
-      status: "ready",
-      questions,
-      duplicateWarnings: [],
-      semanticDuplicateCheck: true,
-      generationStatus: "complete",
-      bankSectionId: sectionId,
-    })
-    .returning()
-
-  const attempt = await startTaxiExamAttempt(set.id, userId, timeLimitMinutes)
-  return { set, attempt }
 }
 
 /**

@@ -16,19 +16,7 @@
 import { z } from "zod"
 import type { ToolDefinition } from "./registry.js"
 import { updateTestQuestionSchema } from "../../modules/tests/validation.js"
-
-const field = (payload: unknown, key: string): unknown =>
-  payload && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined
-
-/** Build `?a=1&b=2`, skipping undefined values, with a leading `?` when non-empty. */
-function query(params: Record<string, string | undefined>): string {
-  const search = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value)
-  const text = search.toString()
-  return text ? `?${text}` : ""
-}
-
-const q = (id: string) => encodeURIComponent(id)
+import { field, q, query } from "./helpers.js"
 
 const uuid = z.uuid()
 
