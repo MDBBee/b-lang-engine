@@ -342,4 +342,4 @@ export const DEVICE_PAGE_HTML = /* html */ `<!doctype html>
     })();
   </script>
 </body>
-</html>`;
+</html>`

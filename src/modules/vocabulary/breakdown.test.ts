@@ -3,7 +3,9 @@ import { parseTranslation } from "./breakdown.js"
 
 describe("parseTranslation", () => {
   it("reads the gloss under the Translation heading", () => {
-    const markdown = ["## Translation", "city, town", "", "## Meaning", "A large settlement."].join("\n")
+    const markdown = ["## Translation", "city, town", "", "## Meaning", "A large settlement."].join(
+      "\n",
+    )
     expect(parseTranslation(markdown)).toBe("city, town")
   })
 
@@ -18,7 +20,9 @@ describe("parseTranslation", () => {
   })
 
   it("takes only the first line of a multi-line section", () => {
-    expect(parseTranslation("## Translation\ncity, town\nalso: municipality\n## Meaning\nx")).toBe("city, town")
+    expect(parseTranslation("## Translation\ncity, town\nalso: municipality\n## Meaning\nx")).toBe(
+      "city, town",
+    )
   })
 
   it("reads a section that ends the document", () => {

@@ -8,7 +8,8 @@
  */
 import type { Response } from "express"
 import * as runs from "./generation-runs.js"
-import { TestError, generateTest } from "./service.js"
+import { TestError } from "./errors.js"
+import { generateTest } from "./generation.service.js"
 import type { TestSkill } from "./validation.js"
 import type { TestDifficulty } from "../../core/llm/prompts.js"
 

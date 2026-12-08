@@ -32,7 +32,7 @@ router.post(
       input,
       res,
     )
-  }
+  },
 )
 
 /**

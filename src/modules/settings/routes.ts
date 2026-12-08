@@ -1,11 +1,27 @@
 import { Router } from "express"
 import type { Response } from "express"
-import { requireAuth, requireAdmin, requireSessionAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { updateSettingsSchema, updatePlacementSchema, updateRuntimeFlagsSchema } from "./validation.js"
+import {
+  requireAuth,
+  requireAdmin,
+  requireSessionAuth,
+  type AuthRequest,
+} from "../../core/auth/middleware.js"
+import {
+  updateSettingsSchema,
+  updatePlacementSchema,
+  updateRuntimeFlagsSchema,
+} from "./validation.js"
 import { runtimeFlagsView, setRuntimeFlags } from "../../core/runtime-flags.js"
 import { resetRateLimits } from "../../core/http/rate-limit.js"
 import { testingControlsAvailable } from "../../core/config.js"
-import { getUserSettings, updateUserSettings, getModelPlacement, updateModelPlacement, CHAT_TASK, GENERATE_TASK } from "./service.js"
+import {
+  getUserSettings,
+  updateUserSettings,
+  getModelPlacement,
+  updateModelPlacement,
+  CHAT_TASK,
+  GENERATE_TASK,
+} from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
 import { getModelsForTask, getModelsForApplication } from "../../core/llm/catalogue.js"

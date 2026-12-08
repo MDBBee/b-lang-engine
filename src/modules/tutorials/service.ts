@@ -1,11 +1,6 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import {
-  lectures,
-  lectureFiles,
-  lectureImages,
-  tutorials,
-} from "../../core/database/schema.js"
+import { lectures, lectureFiles, lectureImages, tutorials } from "../../core/database/schema.js"
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
@@ -46,7 +41,7 @@ export class TutorialError extends Error {
   constructor(
     message: string,
     public code: string,
-    public status: number = 400
+    public status: number = 400,
   ) {
     super(message)
     this.name = "TutorialError"
@@ -74,11 +69,7 @@ export async function updateTutorialContent(
   content: string,
   isAdmin = false,
 ) {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
   if (!lecture || !canManageTutorial(lecture, userId, isAdmin)) {
     throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
@@ -105,18 +96,11 @@ export async function collectLectureContent(lectureId: string): Promise<{
   extractedText: string[]
   imageDescriptions: Array<{ ocrText: string | null; visionDescription: string | null }>
 }> {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   if (!lecture) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
 
-  const files = await db
-    .select()
-    .from(lectureFiles)
-    .where(eq(lectureFiles.lectureId, lectureId))
+  const files = await db.select().from(lectureFiles).where(eq(lectureFiles.lectureId, lectureId))
 
   if (files.length === 0) {
     throw new TutorialError("No files in lecture", "TUTORIAL_NO_FILES", 400)
@@ -124,10 +108,7 @@ export async function collectLectureContent(lectureId: string): Promise<{
 
   const incomplete = files.filter((f) => f.extractionStatus !== "completed")
   if (incomplete.length > 0) {
-    throw new TutorialError(
-      "Some files are still being extracted",
-      "TUTORIAL_EXTRACTION_PENDING"
-    )
+    throw new TutorialError("Some files are still being extracted", "TUTORIAL_EXTRACTION_PENDING")
   }
 
   const extractedText = files
@@ -180,12 +161,12 @@ export function buildTutorialPrompt(content: {
 
 const uploadSystemPrompt = (levelGuidance: string) =>
   [
-    "You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format "
-    + "based on the provided lecture content. Structure it for learning with clear sections, "
-    + "examples, and explanations. Preserve any tables from the source material. Write the "
-    + "Finnish material without inline English translations — the student adds English with "
-    + "the lesson's Translation control — but keep headings, explanations and any vocabulary "
-    + "glossary in English.",
+    "You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format " +
+      "based on the provided lecture content. Structure it for learning with clear sections, " +
+      "examples, and explanations. Preserve any tables from the source material. Write the " +
+      "Finnish material without inline English translations — the student adds English with " +
+      "the lesson's Translation control — but keep headings, explanations and any vocabulary " +
+      "glossary in English.",
     "",
     // The source material fixes the topic; this fixes how demanding the Finnish around
     // it is, so one upload can serve a beginner and an advanced student.
@@ -207,7 +188,10 @@ type LectureRow = typeof lectures.$inferSelect
  * chain, saving to `tutorials.content` — is shared, which is what keeps tests and
  * vocabulary working for both without knowing the difference.
  */
-async function buildTutorialRequest(lecture: LectureRow, guidance?: string): Promise<{
+async function buildTutorialRequest(
+  lecture: LectureRow,
+  guidance?: string,
+): Promise<{
   systemPrompt: string
   userContent: string
   maxTokens: number
@@ -339,16 +323,17 @@ async function driveTutorialRun(
   const lectureId = run.lectureId
 
   try {
-    const { systemPrompt, userContent: fullContent, maxTokens } = await buildTutorialRequest(
-      lecture,
-      options.guidance,
-    )
+    const {
+      systemPrompt,
+      userContent: fullContent,
+      maxTokens,
+    } = await buildTutorialRequest(lecture, options.guidance)
 
     const estimatedTokens = Math.ceil(fullContent.length / 4)
     if (estimatedTokens > MAX_INPUT_TOKENS) {
       throw new TutorialError(
         `Content too large (${estimatedTokens} tokens). Reduce file count.`,
-        "TUTORIAL_CONTENT_TOO_LARGE"
+        "TUTORIAL_CONTENT_TOO_LARGE",
       )
     }
 
@@ -438,8 +423,8 @@ async function applyRegenerationOptions(
       changes.scenarioPages = options.pages
     }
     if (
-      options.scenarioDescription !== undefined
-      && options.scenarioDescription !== (lecture.scenarioDescription ?? "")
+      options.scenarioDescription !== undefined &&
+      options.scenarioDescription !== (lecture.scenarioDescription ?? "")
     ) {
       changes.scenarioDescription = options.scenarioDescription || null
     }
@@ -557,7 +542,7 @@ async function streamTutorialGeneration(
   systemPrompt: string,
   userContent: string,
   maxTokens: number,
-  run: runs.TutorialRun
+  run: runs.TutorialRun,
 ): Promise<{ fullContent: string }> {
   const stream = await client.chat.completions.create(
     {

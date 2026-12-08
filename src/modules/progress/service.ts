@@ -6,7 +6,7 @@ import type { Subtest } from "../tests/validation.js"
 export class ProgressError extends Error {
   constructor(
     message: string,
-    public code: string
+    public code: string,
   ) {
     super(message)
     this.name = "ProgressError"
@@ -62,9 +62,7 @@ export async function recordActivity(userId: string): Promise<void> {
     return
   }
 
-  const newStreak = existing
-    ? existing.lastActiveDate === yesterday ? existing.streak + 1 : 1
-    : 1
+  const newStreak = existing ? (existing.lastActiveDate === yesterday ? existing.streak + 1 : 1) : 1
 
   await db
     .insert(progressSummary)
@@ -89,9 +87,9 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
         eq(testSessions.status, "completed"),
         or(
           eq(testQuestions.subtest, subtest),
-          and(isNull(testQuestions.subtest), eq(testSessions.subtest, subtest))
-        )
-      )
+          and(isNull(testQuestions.subtest), eq(testSessions.subtest, subtest)),
+        ),
+      ),
     )
 
   // Every question of a completed test now carries a mark: the auto-scored kinds from
@@ -125,4 +123,3 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
     .set({ [levelColumn]: newLevel })
     .where(eq(progressSummary.userId, userId))
 }
-

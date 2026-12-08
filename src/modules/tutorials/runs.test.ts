@@ -121,7 +121,11 @@ describe("tutorial runs", () => {
     const watcher = fakeResponse()
     runs.attach(run, watcher.res)
 
-    runs.failRun(run, { code: "TUTORIAL_RATE_LIMITED", message: "All models failed", retryable: true })
+    runs.failRun(run, {
+      code: "TUTORIAL_RATE_LIMITED",
+      message: "All models failed",
+      retryable: true,
+    })
 
     expect(watcher.frames[1]).toMatchObject({
       event: "error",

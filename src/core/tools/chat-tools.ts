@@ -46,7 +46,11 @@ export type AccumulatedToolCall = { id: string; name: string; arguments: string 
 export class ToolCallAccumulator {
   private byIndex = new Map<number, AccumulatedToolCall>()
 
-  add(deltas: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] | undefined) {
+  add(
+    deltas:
+      | { index: number; id?: string; function?: { name?: string; arguments?: string } }[]
+      | undefined,
+  ) {
     for (const delta of deltas ?? []) {
       const current = this.byIndex.get(delta.index) ?? { id: "", name: "", arguments: "" }
       this.byIndex.set(delta.index, {

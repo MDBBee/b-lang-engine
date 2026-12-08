@@ -4,7 +4,7 @@ import { env } from "../config.js"
 export class LLMError extends Error {
   constructor(
     message: string,
-    public code: string
+    public code: string,
   ) {
     super(message)
     this.name = "LLMError"

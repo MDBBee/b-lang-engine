@@ -1,22 +1,13 @@
-import { betterAuth } from 'better-auth';
-import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import {
-  APIError,
-  createAuthMiddleware,
-  getSessionFromCtx,
-} from 'better-auth/api';
-import { bearer, deviceAuthorization, emailOTP } from 'better-auth/plugins';
-import { db } from '../database/index.js';
-import { sendEmail } from '../email/resend.js';
-import {
-  allowedOrigins,
-  engineOrigin,
-  env,
-  frontendOrigin,
-} from '../config.js';
+import { betterAuth } from "better-auth"
+import { drizzleAdapter } from "better-auth/adapters/drizzle"
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
+import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins"
+import { db } from "../database/index.js"
+import { sendEmail } from "../email/resend.js"
+import { allowedOrigins, engineOrigin, env, frontendOrigin } from "../config.js"
 
 /** The only client allowed to start a device login. */
-export const MCP_CLIENT_ID = 'b-lang-mcp';
+export const MCP_CLIENT_ID = "b-lang-mcp"
 
 const socialProviders = {
   ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -24,10 +15,7 @@ const socialProviders = {
         google: {
           clientId: env.GOOGLE_CLIENT_ID,
           clientSecret: env.GOOGLE_CLIENT_SECRET,
-          redirectURI: new URL(
-            '/api/auth/callback/google',
-            engineOrigin,
-          ).toString(),
+          redirectURI: new URL("/api/auth/callback/google", engineOrigin).toString(),
         },
       }
     : {}),
@@ -36,32 +24,27 @@ const socialProviders = {
         github: {
           clientId: env.GITHUB_CLIENT_ID,
           clientSecret: env.GITHUB_CLIENT_SECRET,
-          redirectURI: new URL(
-            '/api/auth/callback/github',
-            engineOrigin,
-          ).toString(),
+          redirectURI: new URL("/api/auth/callback/github", engineOrigin).toString(),
         },
       }
     : {}),
-};
+}
 
-export const enabledSocialProviders = Object.keys(socialProviders) as Array<
-  'google' | 'github'
->;
+export const enabledSocialProviders = Object.keys(socialProviders) as Array<"google" | "github">
 
 export const auth = betterAuth({
   baseURL: frontendOrigin,
 
   trustedOrigins: allowedOrigins,
   database: drizzleAdapter(db, {
-    provider: 'pg',
+    provider: "pg",
   }),
   user: {
     additionalFields: {
       role: {
-        type: ['user', 'admin'],
+        type: ["user", "admin"],
         required: false,
-        defaultValue: 'user',
+        defaultValue: "user",
         input: false,
       },
     },
@@ -71,15 +54,15 @@ export const auth = betterAuth({
     requireEmailVerification: true,
 
     async sendResetPassword({ user, token }) {
-      const link = new URL('/reset-password', frontendOrigin);
-      link.searchParams.set('token', token);
+      const link = new URL("/reset-password", frontendOrigin)
+      link.searchParams.set("token", token)
       await sendEmail(
         user.email,
-        'Set your b-lang password',
+        "Set your b-lang password",
         `<p>Use this link to set a password for your b-lang account:</p>` +
           `<p><a href="${link.toString()}">Set my password</a></p>` +
           `<p>The link expires in an hour. If you did not ask for it, you can ignore this email — nothing changes until a password is set.</p>`,
-      );
+      )
     },
   },
   emailVerification: {
@@ -88,9 +71,9 @@ export const auth = betterAuth({
   },
   plugins: [
     deviceAuthorization({
-      verificationUri: new URL('/device', engineOrigin).toString(),
-      expiresIn: '10m',
-      interval: '5s',
+      verificationUri: new URL("/device", engineOrigin).toString(),
+      expiresIn: "10m",
+      interval: "5s",
       validateClient: (clientId) => clientId === MCP_CLIENT_ID,
     }),
     bearer(),
@@ -102,9 +85,9 @@ export const auth = betterAuth({
       async sendVerificationOTP({ email, otp }) {
         await sendEmail(
           email,
-          'Your b-lang verification code',
+          "Your b-lang verification code",
           `<p>Your b-lang verification code is <strong>${otp}</strong>.</p><p>It expires in five minutes.</p>`,
-        );
+        )
       },
     }),
   ],
@@ -112,49 +95,44 @@ export const auth = betterAuth({
   rateLimit: {
     enabled: true,
     customRules: {
-      '/email-otp/send-verification-otp': { window: 60, max: 3 },
-      '/email-otp/verify-email': { window: 60, max: 10 },
-      '/device/code': { window: 60, max: 5 },
-      '/device/approve': { window: 60, max: 10 },
-      '/request-password-reset': { window: 60, max: 3 },
-      '/reset-password': { window: 60, max: 10 },
+      "/email-otp/send-verification-otp": { window: 60, max: 3 },
+      "/email-otp/verify-email": { window: 60, max: 10 },
+      "/device/code": { window: 60, max: 5 },
+      "/device/approve": { window: 60, max: 10 },
+      "/request-password-reset": { window: 60, max: 3 },
+      "/reset-password": { window: 60, max: 10 },
     },
   },
   hooks: {
     before: createAuthMiddleware(async (context) => {
-      if (context.path === '/device/approve') {
-        const session = await getSessionFromCtx(context);
-        if (
-          (session?.user as { role?: string } | undefined)?.role !== 'admin'
-        ) {
-          throw new APIError('FORBIDDEN', {
-            message: 'Only an admin can approve an agent sign-in.',
-          });
+      if (context.path === "/device/approve") {
+        const session = await getSessionFromCtx(context)
+        if ((session?.user as { role?: string } | undefined)?.role !== "admin") {
+          throw new APIError("FORBIDDEN", {
+            message: "Only an admin can approve an agent sign-in.",
+          })
         }
-        return;
+        return
       }
 
       if (
-        context.path === '/email-otp/verify-email' ||
-        (context.path === '/email-otp/send-verification-otp' &&
-          context.body?.type === 'email-verification')
+        context.path === "/email-otp/verify-email" ||
+        (context.path === "/email-otp/send-verification-otp" &&
+          context.body?.type === "email-verification")
       ) {
-        return;
+        return
       }
 
-      if (
-        context.path.startsWith('/email-otp/') ||
-        context.path === '/sign-in/email-otp'
-      ) {
-        throw new APIError('FORBIDDEN', {
-          message: 'Email codes are only enabled for new account verification.',
-        });
+      if (context.path.startsWith("/email-otp/") || context.path === "/sign-in/email-otp") {
+        throw new APIError("FORBIDDEN", {
+          message: "Email codes are only enabled for new account verification.",
+        })
       }
     }),
   },
   advanced: {
     ipAddress: {
-      ipAddressHeaders: ['x-forwarded-for'],
+      ipAddressHeaders: ["x-forwarded-for"],
     },
 
     ...(env.COOKIE_DOMAIN
@@ -165,12 +143,12 @@ export const auth = betterAuth({
           },
         }
       : {}),
-    useSecureCookies: env.NODE_ENV === 'production',
+    useSecureCookies: env.NODE_ENV === "production",
     defaultCookieAttributes: {
       httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
+      secure: env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
     },
   },
-});
+})

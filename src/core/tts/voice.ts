@@ -58,8 +58,3 @@ export function voiceFormat(voice: Voice): { extension: string; contentType: str
   }
   return { extension: "mp3", contentType: "audio/mpeg" }
 }
-
-/** What to call this voice in a message to the person who has to act on it. */
-export function voiceLabel(voice: Voice): string {
-  return voice.provider === "server" ? "Piper (local)" : voice.label
-}

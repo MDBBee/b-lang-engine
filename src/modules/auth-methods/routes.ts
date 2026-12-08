@@ -30,7 +30,11 @@ const router = Router()
 const LOOKUPS_PER_MINUTE = 20
 
 class AuthMethodsError extends Error {
-  constructor(message: string, public code: string, public status: number) {
+  constructor(
+    message: string,
+    public code: string,
+    public status: number,
+  ) {
     super(message)
     this.name = "AuthMethodsError"
   }

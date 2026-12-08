@@ -366,16 +366,6 @@ export function progressSnapshot(jobIds: string[]): Record<string, number> {
   return out
 }
 
-/** How many jobs are running or waiting, per lane — for a health check or the tray. */
-export function laneDepths(): Record<string, { running: number; waiting: number }> {
-  return Object.fromEntries(
-    Object.entries(lanes).map(([name, queue]) => [
-      name,
-      { running: queue.pending, waiting: queue.size },
-    ]),
-  )
-}
-
 /**
  * Marks every unfinished job as interrupted, once, at boot.
  *

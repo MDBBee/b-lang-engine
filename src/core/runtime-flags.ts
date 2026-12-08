@@ -72,8 +72,7 @@ export async function runtimeFlags(): Promise<RuntimeFlags> {
     // line decides whether it counts.
     cached = {
       rateLimitEnabled:
-        !testingControlsAvailable ||
-        (row?.rateLimitEnabled ?? SAFE_DEFAULTS.rateLimitEnabled),
+        !testingControlsAvailable || (row?.rateLimitEnabled ?? SAFE_DEFAULTS.rateLimitEnabled),
       authBypassEnabled: testingControlsAvailable && (row?.authBypassEnabled ?? false),
     }
     readAt = Date.now()
@@ -84,15 +83,6 @@ export async function runtimeFlags(): Promise<RuntimeFlags> {
     console.error("[runtime-flags] could not read the flags, keeping the current values:", error)
   }
 
-  return cached
-}
-
-/**
- * The synchronous view, for code that cannot await.
- *
- * Only ever the cached value, which `runtimeFlags()` keeps fresh from the request path.
- */
-export function runtimeFlagsNow(): RuntimeFlags {
   return cached
 }
 

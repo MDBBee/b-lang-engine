@@ -53,5 +53,3 @@ export const updateRuntimeFlagsSchema = z
   )
 
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>
-export type UpdatePlacementInput = z.infer<typeof updatePlacementSchema>
-export type UpdateRuntimeFlagsInput = z.infer<typeof updateRuntimeFlagsSchema>

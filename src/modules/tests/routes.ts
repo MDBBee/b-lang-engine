@@ -11,30 +11,32 @@ import {
   historyQuerySchema,
   updateTestQuestionSchema,
 } from "./validation.js"
+import { generateTest } from "./generation.service.js"
 import {
-  generateTest,
   getTestWithQuestions,
   saveAnswers,
   retakeTest,
   retryTestQuestion,
   updateTestQuestion,
-  reviewQuestion,
-  translateFeedback,
   getUserTests,
-  startSharedTest,
-  setTestShared,
-  completeTest,
-  evaluateTestStream,
   questionAudio,
-} from "./service.js"
+} from "./sessions.service.js"
+import { reviewQuestion, translateFeedback } from "./review.service.js"
+import { startSharedTest, setTestShared } from "./sharing.service.js"
+import { completeTest, evaluateTestStream } from "./completion.service.js"
 
 const router = Router()
 
 // POST /api/tests/stream - Generate a test, reporting progress over SSE
-router.post("/stream", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
-  const input = createTestSchema.parse(req.body)
-  await streamTestGeneration(req.user!.id, input, res)
-})
+router.post(
+  "/stream",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const input = createTestSchema.parse(req.body)
+    await streamTestGeneration(req.user!.id, input, res)
+  },
+)
 
 // DELETE /api/tests/stream - Stop the run this student has in flight
 router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
@@ -105,27 +107,28 @@ router.post("/:id/complete", requireAuth, async (req: AuthRequest, res: Response
 })
 
 // POST /api/tests/:id/evaluate-stream - SSE streaming evaluation for open_ended questions
-router.post("/:id/evaluate-stream", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
-  const testId = req.params.id as string
-  const userId = req.user!.id
-
-  await evaluateTestStream(testId, userId, res)
-})
-
-// PATCH /api/tests/:id/questions/:questionId - Correct a question in your own test
-router.patch(
-  "/:id/questions/:questionId",
+router.post(
+  "/:id/evaluate-stream",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response) => {
     const testId = req.params.id as string
-    const questionId = req.params.questionId as string
     const userId = req.user!.id
-    const changes = updateTestQuestionSchema.parse(req.body)
 
-    const result = await updateTestQuestion(testId, questionId, userId, changes)
-    res.json(result)
-  }
+    await evaluateTestStream(testId, userId, res)
+  },
 )
+
+// PATCH /api/tests/:id/questions/:questionId - Correct a question in your own test
+router.patch("/:id/questions/:questionId", requireAuth, async (req: AuthRequest, res: Response) => {
+  const testId = req.params.id as string
+  const questionId = req.params.questionId as string
+  const userId = req.user!.id
+  const changes = updateTestQuestionSchema.parse(req.body)
+
+  const result = await updateTestQuestion(testId, questionId, userId, changes)
+  res.json(result)
+})
 
 // POST /api/tests/:id/questions/:questionId/retry - Clear one answer and its review
 router.post(

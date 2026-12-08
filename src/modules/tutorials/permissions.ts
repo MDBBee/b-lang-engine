@@ -3,5 +3,5 @@ export function canManageTutorial(
   userId: string,
   isAdmin: boolean,
 ) {
-  return lecture.userId === userId || (isAdmin && lecture.isDefault);
+  return lecture.userId === userId || (isAdmin && lecture.isDefault)
 }

@@ -61,7 +61,6 @@ const BATCH_CHARACTERS = 1500
 const MAX_BLOCKS_PER_BATCH = 12
 const MAX_BATCH_TOKENS = 4000
 
-
 /**
  * Does this block already show its own English?
  *
@@ -79,7 +78,9 @@ function isBilingualBlock(source: string): boolean {
 }
 
 /** Group blocks into requests, keeping each block's position for the alignment check. */
-function batchBlocks(blocks: { index: number; text: string }[]): { index: number; text: string }[][] {
+function batchBlocks(
+  blocks: { index: number; text: string }[],
+): { index: number; text: string }[][] {
   const batches: { index: number; text: string }[][] = []
   let batch: { index: number; text: string }[] = []
   let size = 0
@@ -153,7 +154,8 @@ async function loadTarget(lectureId: string, userId: string): Promise<Translatio
     hash,
     // A row whose hash has moved on describes the lesson as it used to be, so it counts
     // as nothing stored and the lesson is translated again.
-    stored: existing && existing.contentHash === hash ? (existing.blocks as TranslatedBlock[]) : null,
+    stored:
+      existing && existing.contentHash === hash ? (existing.blocks as TranslatedBlock[]) : null,
   }
 }
 
@@ -280,8 +282,7 @@ data: ${JSON.stringify(payload)}
       }
     }
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Could not translate this lesson."
+    const message = error instanceof Error ? error.message : "Could not translate this lesson."
     const code = error instanceof TutorialError ? error.code : "TRANSLATION_FAILED"
     send("error", { message, code })
     res.end()

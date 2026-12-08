@@ -21,14 +21,13 @@ export const createLlmModelSchema = z.object({
 })
 
 /** Only operational choices are editable; everything descriptive is Verify's. */
-export const updateLlmModelSchema = z.object({
-  disabledFor: z.array(z.enum(LLM_TASKS)).max(LLM_TASKS.length).optional(),
-  apiKeyEnv: apiKeyEnvSchema.optional(),
-  sortOrder: z.number().int().min(0).max(1000).optional(),
-}).refine(
-  (input) => Object.keys(input).length > 0,
-  "Provide at least one field to change",
-)
+export const updateLlmModelSchema = z
+  .object({
+    disabledFor: z.array(z.enum(LLM_TASKS)).max(LLM_TASKS.length).optional(),
+    apiKeyEnv: apiKeyEnvSchema.optional(),
+    sortOrder: z.number().int().min(0).max(1000).optional(),
+  })
+  .refine((input) => Object.keys(input).length > 0, "Provide at least one field to change")
 
 export type CreateLlmModelInput = z.infer<typeof createLlmModelSchema>
 export type UpdateLlmModelInput = z.infer<typeof updateLlmModelSchema>

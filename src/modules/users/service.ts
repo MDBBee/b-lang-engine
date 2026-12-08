@@ -28,7 +28,11 @@ import {
 import type { UpdateUserInput } from "./validation.js"
 
 export class UserAdminError extends Error {
-  constructor(message: string, public code: string, public status: number = 400) {
+  constructor(
+    message: string,
+    public code: string,
+    public status: number = 400,
+  ) {
     super(message)
     this.name = "UserAdminError"
   }
@@ -99,27 +103,57 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
     taxiAttemptCounts,
     completedTaxiAttemptCounts,
   ] = await Promise.all([
-    db.select({ userId: lectures.userId, c: count() }).from(lectures).where(inArray(lectures.userId, userIds)).groupBy(lectures.userId),
-    db.select({ userId: notes.userId, c: count() }).from(notes).where(inArray(notes.userId, userIds)).groupBy(notes.userId),
-    db.select({ userId: testSessions.userId, c: count() }).from(testSessions).where(inArray(testSessions.userId, userIds)).groupBy(testSessions.userId),
+    db
+      .select({ userId: lectures.userId, c: count() })
+      .from(lectures)
+      .where(inArray(lectures.userId, userIds))
+      .groupBy(lectures.userId),
+    db
+      .select({ userId: notes.userId, c: count() })
+      .from(notes)
+      .where(inArray(notes.userId, userIds))
+      .groupBy(notes.userId),
+    db
+      .select({ userId: testSessions.userId, c: count() })
+      .from(testSessions)
+      .where(inArray(testSessions.userId, userIds))
+      .groupBy(testSessions.userId),
     db
       .select({ userId: testSessions.userId, c: count() })
       .from(testSessions)
       .where(and(inArray(testSessions.userId, userIds), isNotNull(testSessions.completedAt)))
       .groupBy(testSessions.userId),
-    db.select({ userId: chatbotConversations.userId, c: count() }).from(chatbotConversations).where(inArray(chatbotConversations.userId, userIds)).groupBy(chatbotConversations.userId),
-    db.select({ userId: vocabulary.userId, c: count() }).from(vocabulary).where(inArray(vocabulary.userId, userIds)).groupBy(vocabulary.userId),
-    db.select({ userId: taxiExamSets.userId, c: count() }).from(taxiExamSets).where(inArray(taxiExamSets.userId, userIds)).groupBy(taxiExamSets.userId),
+    db
+      .select({ userId: chatbotConversations.userId, c: count() })
+      .from(chatbotConversations)
+      .where(inArray(chatbotConversations.userId, userIds))
+      .groupBy(chatbotConversations.userId),
+    db
+      .select({ userId: vocabulary.userId, c: count() })
+      .from(vocabulary)
+      .where(inArray(vocabulary.userId, userIds))
+      .groupBy(vocabulary.userId),
+    db
+      .select({ userId: taxiExamSets.userId, c: count() })
+      .from(taxiExamSets)
+      .where(inArray(taxiExamSets.userId, userIds))
+      .groupBy(taxiExamSets.userId),
     db
       .select({ userId: taxiExamSets.userId, c: count() })
       .from(taxiExamSets)
       .where(and(inArray(taxiExamSets.userId, userIds), eq(taxiExamSets.status, "completed")))
       .groupBy(taxiExamSets.userId),
-    db.select({ userId: taxiExamAttempts.userId, c: count() }).from(taxiExamAttempts).where(inArray(taxiExamAttempts.userId, userIds)).groupBy(taxiExamAttempts.userId),
     db
       .select({ userId: taxiExamAttempts.userId, c: count() })
       .from(taxiExamAttempts)
-      .where(and(inArray(taxiExamAttempts.userId, userIds), eq(taxiExamAttempts.status, "completed")))
+      .where(inArray(taxiExamAttempts.userId, userIds))
+      .groupBy(taxiExamAttempts.userId),
+    db
+      .select({ userId: taxiExamAttempts.userId, c: count() })
+      .from(taxiExamAttempts)
+      .where(
+        and(inArray(taxiExamAttempts.userId, userIds), eq(taxiExamAttempts.status, "completed")),
+      )
       .groupBy(taxiExamAttempts.userId),
   ])
 
@@ -139,13 +173,19 @@ export async function listUsers(search?: string): Promise<UserListRow[]> {
   for (const row of lectureCounts) activityByUser.get(row.userId)!.lectures = Number(row.c)
   for (const row of noteCounts) activityByUser.get(row.userId)!.notes = Number(row.c)
   for (const row of testCounts) activityByUser.get(row.userId)!.testSessions.total = Number(row.c)
-  for (const row of completedTestCounts) activityByUser.get(row.userId)!.testSessions.completed = Number(row.c)
-  for (const row of conversationCounts) activityByUser.get(row.userId)!.chatbotConversations = Number(row.c)
+  for (const row of completedTestCounts)
+    activityByUser.get(row.userId)!.testSessions.completed = Number(row.c)
+  for (const row of conversationCounts)
+    activityByUser.get(row.userId)!.chatbotConversations = Number(row.c)
   for (const row of vocabularyCounts) activityByUser.get(row.userId)!.vocabulary = Number(row.c)
-  for (const row of taxiSetCounts) activityByUser.get(row.userId)!.taxiExamSets.total = Number(row.c)
-  for (const row of completedTaxiSetCounts) activityByUser.get(row.userId)!.taxiExamSets.completed = Number(row.c)
-  for (const row of taxiAttemptCounts) activityByUser.get(row.userId)!.taxiExamAttempts.total = Number(row.c)
-  for (const row of completedTaxiAttemptCounts) activityByUser.get(row.userId)!.taxiExamAttempts.completed = Number(row.c)
+  for (const row of taxiSetCounts)
+    activityByUser.get(row.userId)!.taxiExamSets.total = Number(row.c)
+  for (const row of completedTaxiSetCounts)
+    activityByUser.get(row.userId)!.taxiExamSets.completed = Number(row.c)
+  for (const row of taxiAttemptCounts)
+    activityByUser.get(row.userId)!.taxiExamAttempts.total = Number(row.c)
+  for (const row of completedTaxiAttemptCounts)
+    activityByUser.get(row.userId)!.taxiExamAttempts.completed = Number(row.c)
 
   return rows.map((row) => ({
     ...toUserRow(row),
@@ -161,27 +201,31 @@ export async function findUser(id: string): Promise<UserRow | null> {
 
 /** Per-user activity variant used by the admin activity endpoint. */
 export async function getUserActivity(userId: string): Promise<UserActivity> {
-  const [[lec], [n], [ts], [tsDone], [cc], [voc], [tes], [tesDone], [tea], [teaDone]] = await Promise.all([
-    db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
-    db.select({ c: count() }).from(notes).where(eq(notes.userId, userId)),
-    db.select({ c: count() }).from(testSessions).where(eq(testSessions.userId, userId)),
-    db
-      .select({ c: count() })
-      .from(testSessions)
-      .where(and(eq(testSessions.userId, userId), isNotNull(testSessions.completedAt))),
-    db.select({ c: count() }).from(chatbotConversations).where(eq(chatbotConversations.userId, userId)),
-    db.select({ c: count() }).from(vocabulary).where(eq(vocabulary.userId, userId)),
-    db.select({ c: count() }).from(taxiExamSets).where(eq(taxiExamSets.userId, userId)),
-    db
-      .select({ c: count() })
-      .from(taxiExamSets)
-      .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.status, "completed"))),
-    db.select({ c: count() }).from(taxiExamAttempts).where(eq(taxiExamAttempts.userId, userId)),
-    db
-      .select({ c: count() })
-      .from(taxiExamAttempts)
-      .where(and(eq(taxiExamAttempts.userId, userId), eq(taxiExamAttempts.status, "completed"))),
-  ])
+  const [[lec], [n], [ts], [tsDone], [cc], [voc], [tes], [tesDone], [tea], [teaDone]] =
+    await Promise.all([
+      db.select({ c: count() }).from(lectures).where(eq(lectures.userId, userId)),
+      db.select({ c: count() }).from(notes).where(eq(notes.userId, userId)),
+      db.select({ c: count() }).from(testSessions).where(eq(testSessions.userId, userId)),
+      db
+        .select({ c: count() })
+        .from(testSessions)
+        .where(and(eq(testSessions.userId, userId), isNotNull(testSessions.completedAt))),
+      db
+        .select({ c: count() })
+        .from(chatbotConversations)
+        .where(eq(chatbotConversations.userId, userId)),
+      db.select({ c: count() }).from(vocabulary).where(eq(vocabulary.userId, userId)),
+      db.select({ c: count() }).from(taxiExamSets).where(eq(taxiExamSets.userId, userId)),
+      db
+        .select({ c: count() })
+        .from(taxiExamSets)
+        .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.status, "completed"))),
+      db.select({ c: count() }).from(taxiExamAttempts).where(eq(taxiExamAttempts.userId, userId)),
+      db
+        .select({ c: count() })
+        .from(taxiExamAttempts)
+        .where(and(eq(taxiExamAttempts.userId, userId), eq(taxiExamAttempts.status, "completed"))),
+    ])
 
   return {
     lectures: Number(lec.c),

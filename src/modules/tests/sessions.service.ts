@@ -1,0 +1,304 @@
+import { eq, and, desc, getTableColumns, or, sql } from "drizzle-orm"
+import { db } from "../../core/database/index.js"
+import { contentShares, lectures, testSessions, testQuestions } from "../../core/database/schema.js"
+import { playbackUrl } from "../../core/tts/cache.js"
+import { ensureAudioKey } from "./audio-warm.js"
+import { verifyLectureAccess } from "../lectures/service.js"
+import { ttsVoiceFor } from "../settings/service.js"
+import {
+  sharedByUser,
+  sharedWithUser,
+  testSessionRevoked,
+  testSessionUsable,
+} from "../shares/access.js"
+import type { UpdateTestQuestionInput } from "./validation.js"
+import { TestError } from "./errors.js"
+
+export async function getTestWithQuestions(testId: string, userId: string) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  // Null once the source lecture is deleted; the test itself survives that.
+  const [lecture] = test.lectureId
+    ? await db
+        .select({ name: lectures.name })
+        .from(lectures)
+        .where(eq(lectures.id, test.lectureId))
+        .limit(1)
+    : []
+
+  const questions = await db.select().from(testQuestions).where(eq(testQuestions.sessionId, testId))
+
+  // A copy of a privately shared test keeps its lectureId, and that lecture is not the
+  // recipient's to open — so the "Parent lecture" link has to be told not to offer it.
+  const canOpenLecture = test.lectureId ? await verifyLectureAccess(userId, test.lectureId) : false
+
+  const [flags] = await db
+    .select({
+      sharedWithMe: sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId),
+      sharedByMe: sharedByUser(userId, contentShares.testSessionId, testSessions.id),
+    })
+    .from(testSessions)
+    .where(eq(testSessions.id, testId))
+    .limit(1)
+
+  return {
+    test: { ...test, ...flags },
+    lectureName: lecture?.name ?? null,
+    canOpenLecture,
+    questions,
+  }
+}
+
+export async function saveAnswers(
+  testId: string,
+  userId: string,
+  answers: Array<{ questionId: string; answer: string } | { questionId: string; skipped: boolean }>,
+) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
+  }
+
+  for (const entry of answers) {
+    const questionId = entry.questionId
+    const changes =
+      "answer" in entry
+        ? { userAnswer: entry.answer, isSkipped: false }
+        : entry.skipped
+          ? {
+              userAnswer: null,
+              isSkipped: true,
+              score: null,
+              feedback: null,
+              feedbackTranslation: null,
+            }
+          : { isSkipped: false }
+
+    await db
+      .update(testQuestions)
+      .set(changes)
+      .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+  }
+
+  return { success: true }
+}
+
+export async function retakeTest(testId: string, userId: string) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(testSessions)
+      .set({
+        status: "in_progress",
+        startedAt: new Date(),
+        completedAt: null,
+        score: null,
+      })
+      .where(eq(testSessions.id, testId))
+
+    await tx
+      .update(testQuestions)
+      .set({
+        userAnswer: null,
+        isSkipped: false,
+        score: null,
+        feedback: null,
+        feedbackTranslation: null,
+      })
+      .where(eq(testQuestions.sessionId, testId))
+  })
+
+  return { success: true }
+}
+
+export async function retryTestQuestion(testId: string, questionId: string, userId: string) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  const [question] = await db
+    .select({ id: testQuestions.id })
+    .from(testQuestions)
+    .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+    .limit(1)
+
+  if (!question) {
+    throw new TestError("Question not found", "QUESTION_NOT_FOUND", 404)
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(testQuestions)
+      .set({
+        userAnswer: null,
+        isSkipped: false,
+        score: null,
+        feedback: null,
+        feedbackTranslation: null,
+      })
+      .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+
+    await tx
+      .update(testSessions)
+      .set({ status: "in_progress", completedAt: null, score: null })
+      .where(eq(testSessions.id, testId))
+  })
+
+  return { success: true }
+}
+
+/**
+ * The user's own tests, plus any admin template they have not taken yet.
+ *
+ * A template they have already started is left out, because their own copy of it is
+ * already in the list and is the one holding their answers.
+ */
+export async function getUserTests(userId: string, lectureId?: string) {
+  // A session answered under a share that has since been revoked is left out: the row
+  // and its answers stay, but it is not theirs to open while the sharer has taken the
+  // test back. A copy of a *public* template has no share row and is never affected.
+  const own = await db
+    .select({
+      ...getTableColumns(testSessions),
+      // A session the viewer answers under somebody's share, and one they have shared
+      // out. "With me" matches on templateId, because the share names the original.
+      sharedWithMe: sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId),
+      sharedByMe: sharedByUser(userId, contentShares.testSessionId, testSessions.id),
+    })
+    .from(testSessions)
+    .where(
+      and(
+        lectureId
+          ? and(eq(testSessions.userId, userId), eq(testSessions.lectureId, lectureId))
+          : eq(testSessions.userId, userId),
+        testSessionUsable(userId),
+      ),
+    )
+    .orderBy(desc(testSessions.startedAt))
+
+  // Public templates carry the same shape so the two lists stay one type; a template is
+  // public, which is the opposite of privately shared.
+  const templates = await db
+    .select({
+      ...getTableColumns(testSessions),
+      sharedWithMe: sql<boolean>`false`,
+      sharedByMe: sql<boolean>`false`,
+    })
+    .from(testSessions)
+    .where(
+      lectureId
+        ? and(eq(testSessions.isDefault, true), eq(testSessions.lectureId, lectureId))
+        : eq(testSessions.isDefault, true),
+    )
+    .orderBy(desc(testSessions.startedAt))
+
+  const taken = new Set(own.map((test) => test.templateId).filter(Boolean))
+  return [...own, ...templates.filter((t) => t.userId !== userId && !taken.has(t.id))]
+}
+
+/**
+ * Admin only: start or stop sharing this test with every user.
+ *
+ * Turning sharing off leaves the copies people already took alone — those are their own
+ * records. It only stops the test being offered to anyone new.
+ */
+export async function updateTestQuestion(
+  testId: string,
+  questionId: string,
+  userId: string,
+  changes: UpdateTestQuestionInput,
+) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  if (test.status === "completed") {
+    throw new TestError(
+      "This test is already scored, so its questions can no longer be changed.",
+      "TEST_COMPLETED",
+      409,
+    )
+  }
+
+  const [question] = await db
+    .update(testQuestions)
+    .set(changes)
+    .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+    .returning()
+
+  if (!question) {
+    throw new TestError("Question not found", "QUESTION_NOT_FOUND", 404)
+  }
+
+  return { question }
+}
+
+/**
+ * A playable URL for a listening question's script.
+ *
+ * The engine reads the passage from the database rather than taking text from the
+ * browser: synthesis costs CPU, so letting a client post arbitrary text would hand it a
+ * way to spend the engine's time at will. Only a listening question has audio — the
+ * other skills either show their passage or have none.
+ */
+export async function questionAudio(testId: string, questionId: string, userId: string) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  const [question] = await db
+    .select()
+    .from(testQuestions)
+    .where(and(eq(testQuestions.id, questionId), eq(testQuestions.sessionId, testId)))
+    .limit(1)
+
+  if (!question) {
+    throw new TestError("Question not found", "QUESTION_NOT_FOUND", 404)
+  }
+
+  const skill = (question.subtest as string | null) ?? test.subtest
+  if (skill !== "listening") {
+    throw new TestError("This question has no audio", "QUESTION_NOT_LISTENING", 400)
+  }
+
+  if (!question.passage?.trim()) {
+    throw new TestError("This question has no script to play", "QUESTION_NO_PASSAGE", 404)
+  }
+
+  // The passage goes in with its speaker labels: `core/tts/` reads them to give each
+  // speaker its own voice, and strips them so they are never spoken. The stored passage
+  // and the transcript the student can reveal keep them, so a dialogue still reads as
+  // two speakers on screen.
+  //
+  // Normally this is already recorded — generation warms a test's listening questions —
+  // and then it is only a key comparison and a signature. Synthesis here is the fallback
+  // for a question whose warm failed, or whose voice has since changed in Settings.
+  const voice = await ttsVoiceFor(userId)
+  const { key, cached } = await ensureAudioKey(question, voice)
+
+  return { url: await playbackUrl(key), cached }
+}

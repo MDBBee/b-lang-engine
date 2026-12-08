@@ -19,8 +19,6 @@ export const LLM_PROVIDERS = [
   },
 ] as const
 
-export type LLMProvider = (typeof LLM_PROVIDERS)[number]["value"]
-
 /**
  * Speech has its own provider list: "server" is this engine's bundled Piper voice, which
  * no chat or generation call can use. Keeping it out of LLM_PROVIDERS keeps it out of the
@@ -42,7 +40,12 @@ export const TTS_PROVIDERS = [
  */
 export const SERVER_TTS_MODEL = "piper"
 export const SERVER_TTS_MODELS = [
-  { value: SERVER_TTS_MODEL, label: "Piper (Finnish, offline)", provider: "Local", contextWindow: 0 },
+  {
+    value: SERVER_TTS_MODEL,
+    label: "Piper (Finnish, offline)",
+    provider: "Local",
+    contextWindow: 0,
+  },
 ] as const
 
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */

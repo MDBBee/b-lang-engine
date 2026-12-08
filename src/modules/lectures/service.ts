@@ -1,10 +1,25 @@
 import { and, desc, eq, exists, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { lectures, lectureFiles, lectureImages, tutorials,
+import {
+  lectures,
+  lectureFiles,
+  lectureImages,
+  tutorials,
   contentShares,
 } from "../../core/database/schema.js"
-import { hasAcceptedLectureShare, lectureSharedWith, sharedByUser, sharedWithUser } from "../shares/access.js"
-import { buildKey, deleteFile as s3Delete, downloadBuffer, uploadBuffer, getFileUrl } from "../../core/storage/s3.js"
+import {
+  hasAcceptedLectureShare,
+  lectureSharedWith,
+  sharedByUser,
+  sharedWithUser,
+} from "../shares/access.js"
+import {
+  buildKey,
+  deleteFile as s3Delete,
+  downloadBuffer,
+  uploadBuffer,
+  getFileUrl,
+} from "../../core/storage/s3.js"
 import { parsePdf } from "../../core/pdf/parser.js"
 import { recognizeText } from "../../core/ocr/tesseract.js"
 import { describeImage } from "../../core/vision/llm.js"
@@ -32,7 +47,11 @@ function safeFilename(name: string): string {
  * refuse a request before now.
  */
 export class LectureError extends Error {
-  constructor(message: string, readonly code: string, readonly status = 400) {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly status = 400,
+  ) {
     super(message)
     this.name = "LectureError"
   }
@@ -93,63 +112,69 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
  *   student would leak how the app is configured and whose key ran out.
  */
 export async function getUserLectures(userId: string) {
-  return db
-    .select({
-      id: lectures.id,
-      userId: lectures.userId,
-      name: lectures.name,
-      source: lectures.source,
-      scenario: lectures.scenario,
-      scenarioDescription: lectures.scenarioDescription,
-      scenarioPages: lectures.scenarioPages,
-      difficulty: lectures.difficulty,
-      isDefault: lectures.isDefault,
-      createdAt: lectures.createdAt,
-      generationError: sql<string | null>`case when ${lectures.userId} = ${userId} then ${lectures.generationError} else null end`,
-      hasTutorial: exists(
-        db.select({ one: sql`1` }).from(tutorials).where(eq(tutorials.lectureId, lectures.id)),
-      ),
-      // Private sharing, both directions. Each is an accepted share only, so a pending
-      // offer never labels the content — that lives in the Shared content dialog.
-      sharedWithMe: sharedWithUser(userId, contentShares.lectureId, lectures.id),
-      sharedByMe: sharedByUser(userId, contentShares.lectureId, lectures.id),
-      hasFailedFiles: exists(
-        db
-          .select({ one: sql`1` })
-          .from(lectureFiles)
-          .where(
-            and(eq(lectureFiles.lectureId, lectures.id), eq(lectureFiles.extractionStatus, "failed")),
-          ),
-      ),
-    })
-    .from(lectures)
-    // Three ways a lecture reaches this list: it is theirs, an admin published it to
-    // everybody, or somebody handed it to them privately and they accepted.
-    .where(or(
-      eq(lectures.userId, userId),
-      eq(lectures.isDefault, true),
-      lectureSharedWith(userId, lectures.id),
-    ))
-    .orderBy(desc(lectures.createdAt))
+  return (
+    db
+      .select({
+        id: lectures.id,
+        userId: lectures.userId,
+        name: lectures.name,
+        source: lectures.source,
+        scenario: lectures.scenario,
+        scenarioDescription: lectures.scenarioDescription,
+        scenarioPages: lectures.scenarioPages,
+        difficulty: lectures.difficulty,
+        isDefault: lectures.isDefault,
+        createdAt: lectures.createdAt,
+        generationError: sql<
+          string | null
+        >`case when ${lectures.userId} = ${userId} then ${lectures.generationError} else null end`,
+        hasTutorial: exists(
+          db
+            .select({ one: sql`1` })
+            .from(tutorials)
+            .where(eq(tutorials.lectureId, lectures.id)),
+        ),
+        // Private sharing, both directions. Each is an accepted share only, so a pending
+        // offer never labels the content — that lives in the Shared content dialog.
+        sharedWithMe: sharedWithUser(userId, contentShares.lectureId, lectures.id),
+        sharedByMe: sharedByUser(userId, contentShares.lectureId, lectures.id),
+        hasFailedFiles: exists(
+          db
+            .select({ one: sql`1` })
+            .from(lectureFiles)
+            .where(
+              and(
+                eq(lectureFiles.lectureId, lectures.id),
+                eq(lectureFiles.extractionStatus, "failed"),
+              ),
+            ),
+        ),
+      })
+      .from(lectures)
+      // Three ways a lecture reaches this list: it is theirs, an admin published it to
+      // everybody, or somebody handed it to them privately and they accepted.
+      .where(
+        or(
+          eq(lectures.userId, userId),
+          eq(lectures.isDefault, true),
+          lectureSharedWith(userId, lectures.id),
+        ),
+      )
+      .orderBy(desc(lectures.createdAt))
+  )
 }
 
 export async function getLectureWithFiles(userId: string, lectureId: string) {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   if (!lecture) return null
-  const mayRead = lecture.userId === userId
-    || lecture.isDefault
-    || await hasAcceptedLectureShare(userId, lectureId)
+  const mayRead =
+    lecture.userId === userId ||
+    lecture.isDefault ||
+    (await hasAcceptedLectureShare(userId, lectureId))
   if (!mayRead) return null
 
-  const files = await db
-    .select()
-    .from(lectureFiles)
-    .where(eq(lectureFiles.lectureId, lectureId))
+  const files = await db.select().from(lectureFiles).where(eq(lectureFiles.lectureId, lectureId))
 
   const filesWithImages = await Promise.all(
     files.map(async (file) => {
@@ -162,7 +187,7 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
         images.map(async (img) => ({
           ...img,
           imageUrl: await getFileUrl(img.imageUrl),
-        }))
+        })),
       )
 
       // Signed fresh on every read, exactly as the extracted images above are. A URL
@@ -171,40 +196,34 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
       const viewUrl = file.status === "completed" ? await getFileUrl(file.storageKey) : null
 
       return { ...file, viewUrl, images: imagesWithUrls }
-    })
+    }),
   )
 
   return { ...lecture, files: filesWithImages }
 }
 
 export async function verifyLectureOwnership(userId: string, lectureId: string) {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   return lecture?.userId === userId
 }
 
 export async function verifyLectureAccess(userId: string, lectureId: string) {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   if (!lecture) return false
-  return lecture.userId === userId
-    || lecture.isDefault === true
-    || await hasAcceptedLectureShare(userId, lectureId)
+  return (
+    lecture.userId === userId ||
+    lecture.isDefault === true ||
+    (await hasAcceptedLectureShare(userId, lectureId))
+  )
 }
 
 export async function createFileRecord(
   lectureId: string,
   title: string,
   storageKey: string,
-  pageCount: number
+  pageCount: number,
 ) {
   const [file] = await db
     .insert(lectureFiles)
@@ -221,11 +240,7 @@ export async function createFileRecord(
 }
 
 export async function getFileRecord(lectureId: string, fileId: string) {
-  const [file] = await db
-    .select()
-    .from(lectureFiles)
-    .where(eq(lectureFiles.id, fileId))
-    .limit(1)
+  const [file] = await db.select().from(lectureFiles).where(eq(lectureFiles.id, fileId)).limit(1)
 
   if (!file || file.lectureId !== lectureId) return null
   return file
@@ -255,11 +270,7 @@ export async function setLectureShared(lectureId: string, isDefault: boolean) {
 }
 
 export async function deleteLecture(userId: string, lectureId: string) {
-  const [lecture] = await db
-    .select()
-    .from(lectures)
-    .where(eq(lectures.id, lectureId))
-    .limit(1)
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   if (!lecture || lecture.userId !== userId) return false
   // Shared content is locked while it is shared: un-share it first. Cheaper than a
@@ -296,10 +307,7 @@ async function forgetObject(key: string, context: string): Promise<void> {
 }
 
 export async function purgeLecture(lectureId: string) {
-  const files = await db
-    .select()
-    .from(lectureFiles)
-    .where(eq(lectureFiles.lectureId, lectureId))
+  const files = await db.select().from(lectureFiles).where(eq(lectureFiles.lectureId, lectureId))
 
   for (const file of files) {
     await forgetObject(file.storageKey, "lecture file")
@@ -318,11 +326,7 @@ export async function purgeLecture(lectureId: string) {
   await db.delete(lectures).where(eq(lectures.id, lectureId))
 }
 
-export async function deleteFile(
-  userId: string,
-  lectureId: string,
-  fileId: string
-) {
+export async function deleteFile(userId: string, lectureId: string, fileId: string) {
   const file = await getFileRecord(lectureId, fileId)
   if (!file) return false
 
@@ -347,18 +351,15 @@ export function generateStorageKey(userId: string, lectureId: string, originalNa
   return buildKey(userId, lectureId, safeFilename(originalName))
 }
 
-export async function updateExtractionStatus(fileId: string, status: "pending" | "processing" | "completed" | "failed") {
-  await db
-    .update(lectureFiles)
-    .set({ extractionStatus: status })
-    .where(eq(lectureFiles.id, fileId))
+export async function updateExtractionStatus(
+  fileId: string,
+  status: "pending" | "processing" | "completed" | "failed",
+) {
+  await db.update(lectureFiles).set({ extractionStatus: status }).where(eq(lectureFiles.id, fileId))
 }
 
 export async function updateExtractedText(fileId: string, extractedText: string) {
-  await db
-    .update(lectureFiles)
-    .set({ extractedText })
-    .where(eq(lectureFiles.id, fileId))
+  await db.update(lectureFiles).set({ extractedText }).where(eq(lectureFiles.id, fileId))
 }
 
 export async function storeImage(
@@ -366,7 +367,7 @@ export async function storeImage(
   imageUrl: string,
   ocrText: string,
   visionDescription: string,
-  pageNumber: number
+  pageNumber: number,
 ) {
   await db.insert(lectureImages).values({
     lectureFileId,

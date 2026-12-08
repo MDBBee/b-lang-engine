@@ -81,19 +81,28 @@ async function seed() {
     throw new Error("No Better Auth account matches SEED_USER_EMAIL in the configured database.")
   }
   if (!seedUser.emailVerified) {
-    throw new Error("The Better Auth account set by SEED_USER_EMAIL must verify its email before seeding.")
+    throw new Error(
+      "The Better Auth account set by SEED_USER_EMAIL must verify its email before seeding.",
+    )
   }
 
-  const [existingLecture] = await db.select().from(lectures).where(
-    and(eq(lectures.userId, seedUser.id), eq(lectures.name, SEED_LECTURE_NAME))
-  ).limit(1)
+  const [existingLecture] = await db
+    .select()
+    .from(lectures)
+    .where(and(eq(lectures.userId, seedUser.id), eq(lectures.name, SEED_LECTURE_NAME)))
+    .limit(1)
   const [lecture] = existingLecture
     ? [existingLecture]
-    : await db.insert(lectures).values({
-        userId: seedUser.id,
-        name: SEED_LECTURE_NAME,
-      }).returning()
-  console.log(`${existingLecture ? "Refreshing" : "Created"} lecture: ${lecture.name} (${lecture.id})`)
+    : await db
+        .insert(lectures)
+        .values({
+          userId: seedUser.id,
+          name: SEED_LECTURE_NAME,
+        })
+        .returning()
+  console.log(
+    `${existingLecture ? "Refreshing" : "Created"} lecture: ${lecture.name} (${lecture.id})`,
+  )
 
   for (const [index, file] of FILES.entries()) {
     const buffer = await fs.readFile(path.join(DATA_DIR, file.filename))
@@ -106,19 +115,24 @@ async function seed() {
     console.log(`Uploaded ${file.filename} -> ${storageKey}`)
 
     const title = `Chapter 2 — Page ${29 + index}`
-    const [existingFile] = await db.select().from(lectureFiles).where(
-      and(eq(lectureFiles.lectureId, lecture.id), eq(lectureFiles.title, title))
-    ).limit(1)
+    const [existingFile] = await db
+      .select()
+      .from(lectureFiles)
+      .where(and(eq(lectureFiles.lectureId, lecture.id), eq(lectureFiles.title, title)))
+      .limit(1)
 
     if (existingFile) {
-      await db.update(lectureFiles).set({
-        storageKey,
-        status: "completed",
-        extractionStatus: "completed",
-        fileUrls: [storageKey],
-        pageCount: 1,
-        extractedText: file.extractedText,
-      }).where(eq(lectureFiles.id, existingFile.id))
+      await db
+        .update(lectureFiles)
+        .set({
+          storageKey,
+          status: "completed",
+          extractionStatus: "completed",
+          fileUrls: [storageKey],
+          pageCount: 1,
+          extractedText: file.extractedText,
+        })
+        .where(eq(lectureFiles.id, existingFile.id))
     } else {
       await db.insert(lectureFiles).values({
         lectureId: lecture.id,
@@ -134,7 +148,9 @@ async function seed() {
   }
 
   if (existingLecture) {
-    console.log(`Refreshed ${FILES.length} lecture files; existing chunks and tutorial were preserved`)
+    console.log(
+      `Refreshed ${FILES.length} lecture files; existing chunks and tutorial were preserved`,
+    )
     return
   }
 

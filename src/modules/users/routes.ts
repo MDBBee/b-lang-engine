@@ -3,7 +3,7 @@ import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { updateUserSchema } from "./validation.js"
 import * as service from "./service.js"
-import { getUserTests } from "../tests/service.js"
+import { getUserTests } from "../tests/sessions.service.js"
 
 const router = Router()
 

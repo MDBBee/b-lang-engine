@@ -36,26 +36,31 @@ router.get("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   service.attachToRun(run, res)
 })
 
-router.post("/", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const lectureId = req.params.id as string
-    // An empty body is the plain "generate this lecture" call; a regenerate sends the
-    // options the student changed in the dialog.
-    const options = regenerateTutorialSchema.parse(req.body ?? {})
+router.post(
+  "/",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const lectureId = req.params.id as string
+      // An empty body is the plain "generate this lecture" call; a regenerate sends the
+      // options the student changed in the dialog.
+      const options = regenerateTutorialSchema.parse(req.body ?? {})
 
-    await service.generateTutorialWithFallback(
-      lectureId,
-      req.user!.id,
-      res,
-      options,
-      req.user!.role === "admin",
-    )
-  } catch (err) {
-    if (!res.headersSent) {
-      next(err)
+      await service.generateTutorialWithFallback(
+        lectureId,
+        req.user!.id,
+        res,
+        options,
+        req.user!.role === "admin",
+      )
+    } catch (err) {
+      if (!res.headersSent) {
+        next(err)
+      }
     }
-  }
-})
+  },
+)
 
 /**
  * Stops the generation running for this lecture. The model stream is aborted so a
@@ -81,16 +86,21 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
  * opens go to `next(err)` as ordinary JSON; anything after arrives as an SSE `error`
  * event, which is why the service draws that line itself.
  */
-router.post("/translation", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const lectureId = req.params.id as string
-    await streamTutorialTranslation(lectureId, req.user!.id, res)
-  } catch (err) {
-    if (!res.headersSent) {
-      next(err)
+router.post(
+  "/translation",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const lectureId = req.params.id as string
+      await streamTutorialTranslation(lectureId, req.user!.id, res)
+    } catch (err) {
+      if (!res.headersSent) {
+        next(err)
+      }
     }
-  }
-})
+  },
+)
 
 router.put("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string

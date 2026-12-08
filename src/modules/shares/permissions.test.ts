@@ -18,7 +18,11 @@ describe("shareKind", () => {
 
   it("round-trips through contentColumns", () => {
     expect(shareKind(contentColumns("test", "t1"))).toBe("test")
-    expect(contentColumns("lecture", "l1")).toEqual({ lectureId: "l1", testSessionId: null, taxiSetId: null })
+    expect(contentColumns("lecture", "l1")).toEqual({
+      lectureId: "l1",
+      testSessionId: null,
+      taxiSetId: null,
+    })
   })
 })
 

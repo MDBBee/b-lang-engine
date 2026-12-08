@@ -79,17 +79,21 @@ export async function executeTool(
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { error?: string; code?: string }
-    | Record<string, unknown>
-    | null
+    { error?: string; code?: string } | Record<string, unknown> | null
 
   if (!response.ok) {
     const message =
-      (payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+      (payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      typeof payload.error === "string"
         ? payload.error
         : null) ?? `The engine answered ${response.status}.`
     const code =
-      (payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string"
+      (payload &&
+      typeof payload === "object" &&
+      "code" in payload &&
+      typeof payload.code === "string"
         ? payload.code
         : null) ?? "TOOL_ERROR"
     throw new ToolError(message, code, response.status)

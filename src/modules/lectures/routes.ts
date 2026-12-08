@@ -1,11 +1,7 @@
 import { Router, Response } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import {
-  createLectureSchema,
-  signUploadSchema,
-  confirmUploadSchema,
-} from "./validation.js"
+import { createLectureSchema, signUploadSchema, confirmUploadSchema } from "./validation.js"
 import * as service from "./service.js"
 import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
@@ -111,7 +107,12 @@ router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Respon
 
   const input = signUploadSchema.parse(req.body)
   const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
-  const fileRecord = await service.createFileRecord(lectureId, input.originalName, storageKey, input.pageCount)
+  const fileRecord = await service.createFileRecord(
+    lectureId,
+    input.originalName,
+    storageKey,
+    input.pageCount,
+  )
 
   // The declared size is signed into the URL, so S3 refuses a body of any other
   // length. Validating it against MAX_FILE_SIZE and then not binding it left the
@@ -176,7 +177,11 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
 })
 
 router.delete("/:id/files/:fileId", requireAuth, async (req: AuthRequest, res: Response) => {
-  const deleted = await service.deleteFile(req.user!.id, req.params.id as string, req.params.fileId as string)
+  const deleted = await service.deleteFile(
+    req.user!.id,
+    req.params.id as string,
+    req.params.fileId as string,
+  )
   if (!deleted) {
     res.status(404).json({ error: "File not found", code: "FILE_NOT_FOUND" })
     return

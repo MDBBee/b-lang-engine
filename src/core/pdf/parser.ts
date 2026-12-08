@@ -2,7 +2,10 @@ import { extractTextItems, extractImages, getDocumentProxy } from "unpdf"
 import sharp from "sharp"
 
 export class ParserError extends Error {
-  constructor(message: string, public code: string) {
+  constructor(
+    message: string,
+    public code: string,
+  ) {
     super(message)
     this.name = "ParserError"
   }
@@ -76,7 +79,7 @@ export async function parsePdf(buffer: Buffer): Promise<ParsedDocument> {
   } catch (error) {
     throw new ParserError(
       `PDF parsing failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-      "PDF_PARSE_FAILED"
+      "PDF_PARSE_FAILED",
     )
   }
 }
@@ -196,7 +199,7 @@ function buildPageMarkdown(items: TextItem[], tableRegions: TableRegion[]): stri
 
   while (rowIdx < rows.length) {
     const tableRegion = tableRegions.find((t) =>
-      t.rows.some((tr) => Math.abs(tr.y - rows[rowIdx][0].y) <= Y_TOLERANCE)
+      t.rows.some((tr) => Math.abs(tr.y - rows[rowIdx][0].y) <= Y_TOLERANCE),
     )
 
     if (tableRegion) {
@@ -235,4 +238,3 @@ function buildMarkdownTable(region: TableRegion): string {
 
   return lines.join("\n")
 }
-

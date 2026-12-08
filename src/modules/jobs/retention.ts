@@ -48,7 +48,9 @@ export async function getJobRetentionDays(): Promise<number> {
  * would fail on a fresh database. A row that does not exist yet gets the same empty-string
  * placeholder the settings service resolves from the catalogue on read.
  */
-export async function setJobRetentionDays(days: number): Promise<{ days: number; removed: number }> {
+export async function setJobRetentionDays(
+  days: number,
+): Promise<{ days: number; removed: number }> {
   const updated = await db
     .update(appSettings)
     .set({ jobRetentionDays: days, updatedAt: new Date() })

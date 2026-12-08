@@ -1,11 +1,11 @@
-import { z } from 'zod';
-import dotenv from 'dotenv';
-import { parseOrigins, pickOrigin } from './origins.js';
+import { z } from "zod"
+import dotenv from "dotenv"
+import { parseOrigins, pickOrigin } from "./origins.js"
 
-dotenv.config();
+dotenv.config()
 
 const envSchema = z.object({
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   /**
    * `host:port/route` of Neon's wsproxy, with no protocol, so the serverless driver can
    * reach a local Postgres. Development only; `database/index.ts` ignores it in
@@ -13,14 +13,12 @@ const envSchema = z.object({
    */
   DATABASE_WS_PROXY: z.string().optional(),
   PORT: z.coerce.number().default(3001),
-  NODE_ENV: z
-    .enum(['development', 'production', 'test'])
-    .default('development'),
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   /** Comma-separated: every origin the view is served from. See `core/origins.ts`. */
-  FRONTEND_URL: z.string().default('http://localhost:3000'),
+  FRONTEND_URL: z.string().default("http://localhost:3000"),
   BETTER_AUTH_SECRET: z.string().optional(),
   TEST_USER_EMAIL: z.string().min(1).optional(),
-  EMAIL_FROM: z.string().default('noreply@yourdomain.com'),
+  EMAIL_FROM: z.string().default("noreply@yourdomain.com"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GITHUB_CLIENT_ID: z.string().optional(),
@@ -30,79 +28,72 @@ const envSchema = z.object({
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
   AWS_REGION: z.string().optional(),
   AWS_S3_BUCKET: z.string().optional(),
-  AWS_S3_PREFIX: z.string().default('my-private-apps'),
+  AWS_S3_PREFIX: z.string().default("my-private-apps"),
   OPENROUTER_API_KEY: z.string().optional(),
   TRUST_PROXY: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((v) => v === 'true'),
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   /** Comma-separated: every origin this engine is reachable at. */
   ENGINE_PUBLIC_URL: z.string().optional(),
   COOKIE_DOMAIN: z.string().optional(),
   /** Directory holding `fin.traineddata.gz`. Unset, tesseract.js fetches it from a CDN. */
   OCR_LANG_PATH: z.string().optional(),
-  TTS_MODEL_DIR: z
-    .string()
-    .default('models/vits-piper-fi_FI-harri-medium-int8'),
+  TTS_MODEL_DIR: z.string().default("models/vits-piper-fi_FI-harri-medium-int8"),
   TTS_THREADS: z.coerce.number().int().min(1).max(8).default(2),
   JOB_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(12),
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(20),
-});
+})
 
-export type Env = z.infer<typeof envSchema>;
+export type Env = z.infer<typeof envSchema>
 
-export const env: Env = envSchema.parse(process.env);
+export const env: Env = envSchema.parse(process.env)
 
 /** Every origin the view is served from, and every one this engine answers at. */
-export const frontendOrigins: string[] = parseOrigins(
-  env.FRONTEND_URL,
-  'http://localhost:3000',
-);
+export const frontendOrigins: string[] = parseOrigins(env.FRONTEND_URL, "http://localhost:3000")
 export const engineOrigins: string[] = parseOrigins(
   env.ENGINE_PUBLIC_URL,
   `http://localhost:${env.PORT}`,
-);
+)
 
 /**
  * The single origin for the two things that can only have one: Better Auth's `baseURL`
  * (which is also the host in a password-reset email) and the OAuth `redirect_uri` sent to
  * Google and GitHub. Public in production, localhost otherwise.
  */
-export const frontendOrigin: string = pickOrigin(frontendOrigins, env.NODE_ENV);
-export const engineOrigin: string = pickOrigin(engineOrigins, env.NODE_ENV);
+export const frontendOrigin: string = pickOrigin(frontendOrigins, env.NODE_ENV)
+export const engineOrigin: string = pickOrigin(engineOrigins, env.NODE_ENV)
 
 /**
  * Everything allowed to call this engine from a browser: the CORS list, Better Auth's
  * `trustedOrigins` and the cross-site write guard all read this one value, so they cannot
  * disagree.
  */
-export const allowedOrigins: string[] = [
-  ...new Set([...frontendOrigins, ...engineOrigins]),
-];
+export const allowedOrigins: string[] = [...new Set([...frontendOrigins, ...engineOrigins])]
 
 export const testingControlsAvailable: boolean =
-  env.NODE_ENV === 'test' && Boolean(env.TEST_USER_EMAIL);
+  env.NODE_ENV === "test" && Boolean(env.TEST_USER_EMAIL)
 
-if (env.NODE_ENV === 'production' && !env.BETTER_AUTH_SECRET) {
+if (env.NODE_ENV === "production" && !env.BETTER_AUTH_SECRET) {
   throw new Error(
-    'BETTER_AUTH_SECRET is required in production. Generate one with `openssl rand -base64 32`.',
-  );
+    "BETTER_AUTH_SECRET is required in production. Generate one with `openssl rand -base64 32`.",
+  )
 }
 
 if (env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length < 32) {
   console.warn(
     `[config] BETTER_AUTH_SECRET is ${env.BETTER_AUTH_SECRET.length} characters; 32 or more is advised. Generate one with \`openssl rand -base64 32\`.`,
-  );
+  )
 }
 
 if (!env.BETTER_AUTH_SECRET) {
   console.warn(
-    '[config] BETTER_AUTH_SECRET is not set. Better Auth will fall back to a secret published in its own source — fine for local work, and refused in production.',
-  );
+    "[config] BETTER_AUTH_SECRET is not set. Better Auth will fall back to a secret published in its own source — fine for local work, and refused in production.",
+  )
 }
 
-if (env.NODE_ENV === 'production' && env.TEST_USER_EMAIL) {
+if (env.NODE_ENV === "production" && env.TEST_USER_EMAIL) {
   throw new Error(
-    'TEST_USER_EMAIL is set in production. It disables authentication and must never be deployed; remove it.',
-  );
+    "TEST_USER_EMAIL is set in production. It disables authentication and must never be deployed; remove it.",
+  )
 }

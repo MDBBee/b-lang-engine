@@ -102,7 +102,10 @@ export async function finnishVoices(): Promise<FishVoice[]> {
       }
     })
     .filter((entry) => !entry.character && entry.voice.gender !== "unknown")
-    .sort((left, right) => right.likes - left.likes || left.voice.label.localeCompare(right.voice.label))
+    .sort(
+      (left, right) =>
+        right.likes - left.likes || left.voice.label.localeCompare(right.voice.label),
+    )
     .map((entry) => entry.voice)
 
   cached = { voices, at: Date.now() }

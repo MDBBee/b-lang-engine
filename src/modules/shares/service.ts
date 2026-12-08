@@ -28,7 +28,7 @@ import {
   testSessions,
   user,
 } from "../../core/database/schema.js"
-import { copyTestForUser } from "../tests/service.js"
+import { copyTestForUser } from "../tests/sharing.service.js"
 import {
   contentColumns,
   notShareable,
@@ -41,7 +41,11 @@ import {
 } from "./permissions.js"
 
 export class ShareError extends Error {
-  constructor(message: string, public code: string, public status: number = 400) {
+  constructor(
+    message: string,
+    public code: string,
+    public status: number = 400,
+  ) {
     super(message)
     this.name = "ShareError"
   }
@@ -52,10 +56,22 @@ const REFUSALS: Record<string, { message: string; code: string; status: number }
   // asking cannot confirm that someone else's lecture exists.
   NOT_OWNER: { message: "Not found.", code: "NOT_FOUND", status: 404 },
   SELF_SHARE: { message: "That is your own account.", code: "SELF_SHARE", status: 400 },
-  ALREADY_PUBLIC: { message: "This is already shared with everyone.", code: "ALREADY_PUBLIC", status: 409 },
-  NOT_ORIGINAL: { message: "This was shared with you, so it is not yours to pass on.", code: "NOT_ORIGINAL", status: 409 },
+  ALREADY_PUBLIC: {
+    message: "This is already shared with everyone.",
+    code: "ALREADY_PUBLIC",
+    status: 409,
+  },
+  NOT_ORIGINAL: {
+    message: "This was shared with you, so it is not yours to pass on.",
+    code: "NOT_ORIGINAL",
+    status: 409,
+  },
   NOT_RECIPIENT: { message: "Not found.", code: "NOT_FOUND", status: 404 },
-  ALREADY_ANSWERED: { message: "You have already answered this one.", code: "ALREADY_ANSWERED", status: 409 },
+  ALREADY_ANSWERED: {
+    message: "You have already answered this one.",
+    code: "ALREADY_ANSWERED",
+    status: 409,
+  },
 }
 
 function refuse(reason: string): never {
@@ -139,14 +155,16 @@ export async function shareContent(
   const [existing] = await db
     .select({ id: contentShares.id, status: contentShares.status })
     .from(contentShares)
-    .where(and(
-      eq(contentShares.toUserId, recipient.id),
-      columns.lectureId
-        ? eq(contentShares.lectureId, columns.lectureId)
-        : columns.testSessionId
-          ? eq(contentShares.testSessionId, columns.testSessionId)
-          : eq(contentShares.taxiSetId, columns.taxiSetId!),
-    ))
+    .where(
+      and(
+        eq(contentShares.toUserId, recipient.id),
+        columns.lectureId
+          ? eq(contentShares.lectureId, columns.lectureId)
+          : columns.testSessionId
+            ? eq(contentShares.testSessionId, columns.testSessionId)
+            : eq(contentShares.taxiSetId, columns.taxiSetId!),
+      ),
+    )
     .limit(1)
 
   if (existing?.status === "pending") {
@@ -169,10 +187,10 @@ export async function shareContent(
 
   const [share] = existing
     ? await db
-      .update(contentShares)
-      .set({ ...values, createdAt: new Date() })
-      .where(eq(contentShares.id, existing.id))
-      .returning()
+        .update(contentShares)
+        .set({ ...values, createdAt: new Date() })
+        .where(eq(contentShares.id, existing.id))
+        .returning()
     : await db.insert(contentShares).values(values).returning()
 
   return {
@@ -260,9 +278,8 @@ export async function listNotifications(userId: string) {
       // A lecture is opened where it lives; a copied test or set is opened as the copy.
       // Only a live, incoming share is openable, and only a test is opened as a row of
       // the recipient's own — the lecture and the set are opened where they live.
-      openId: !incoming || row.status !== "accepted"
-        ? null
-        : kind === "test" ? row.copyId : contentId,
+      openId:
+        !incoming || row.status !== "accepted" ? null : kind === "test" ? row.copyId : contentId,
       createdAt: row.createdAt.toISOString(),
       respondedAt: row.respondedAt?.toISOString() ?? null,
       seen: Boolean(row.sharerSeenAt),
@@ -316,9 +333,7 @@ export async function respondToShare(userId: string, shareId: string, accept: bo
   // Only a test needs a row of its own, for the recipient's answers. A lecture and a taxi
   // set are read in place — a taxi attempt is already its own per-user row, so the set
   // itself never has to be duplicated.
-  const copyId = kind === "test"
-    ? (await copyTestForUser(share.testSessionId!, userId)).id
-    : null
+  const copyId = kind === "test" ? (await copyTestForUser(share.testSessionId!, userId)).id : null
 
   const [accepted] = await db
     .update(contentShares)
@@ -506,9 +521,11 @@ export async function listPrivateShares(userId: string, isAdmin: boolean) {
     .leftJoin(taxiExamSets, eq(taxiExamSets.id, contentShares.taxiSetId))
     .leftJoin(fromUser, eq(fromUser.id, contentShares.fromUserId))
     .leftJoin(toUser, eq(toUser.id, contentShares.toUserId))
-    .where(isAdmin
-      ? undefined
-      : or(eq(contentShares.fromUserId, userId), eq(contentShares.toUserId, userId)))
+    .where(
+      isAdmin
+        ? undefined
+        : or(eq(contentShares.fromUserId, userId), eq(contentShares.toUserId, userId)),
+    )
     .orderBy(desc(contentShares.createdAt))
 
   return {

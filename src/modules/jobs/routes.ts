@@ -59,37 +59,22 @@ router.get("/history", requireAuth, async (req: AuthRequest, res: Response) => {
 
 // DELETE /api/jobs - remove finished jobs, whosever they are. Live jobs are reported back
 // as skipped rather than deleted; see the service for why.
-router.delete(
-  "/",
-  requireAuth,
-  requireAdmin,
-  async (req: AuthRequest, res: Response) => {
-    const { ids } = deleteJobsBodySchema.parse(req.body)
-    res.json(await deleteJobsAsAdmin(ids))
-  },
-)
+router.delete("/", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const { ids } = deleteJobsBodySchema.parse(req.body)
+  res.json(await deleteJobsAsAdmin(ids))
+})
 
 // GET /api/jobs/retention - how many days finished jobs are kept.
-router.get(
-  "/retention",
-  requireAuth,
-  requireAdmin,
-  async (_req: AuthRequest, res: Response) => {
-    res.json({ days: await getJobRetentionDays() })
-  },
-)
+router.get("/retention", requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  res.json({ days: await getJobRetentionDays() })
+})
 
 // PATCH /api/jobs/retention - change it, and sweep straight away so the number means
 // something on the list the admin is looking at.
-router.patch(
-  "/retention",
-  requireAuth,
-  requireAdmin,
-  async (req: AuthRequest, res: Response) => {
-    const { days } = retentionBodySchema.parse(req.body)
-    res.json(await setJobRetentionDays(days))
-  },
-)
+router.patch("/retention", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const { days } = retentionBodySchema.parse(req.body)
+  res.json(await setJobRetentionDays(days))
+})
 
 /**
  * GET /api/jobs/stream - live job updates for this user, on any page.

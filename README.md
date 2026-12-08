@@ -22,7 +22,7 @@ Express 5 · TypeScript · Drizzle · Postgres · an in-process job queue that o
 ![Unit tests](https://img.shields.io/badge/unit_tests-159-1B3A2F?style=flat-square&labelColor=0B1F16)
 ![Tables](https://img.shields.io/badge/schema-28_tables-0E3B4A?style=flat-square&labelColor=05212B)
 ![Modules](https://img.shields.io/badge/modules-16-3A2456?style=flat-square&labelColor=1C0F2B)
-![Surface](https://img.shields.io/badge/~21.7k-lines_TS-4A3410?style=flat-square&labelColor=241904)
+![Surface](https://img.shields.io/badge/~22.9k-lines_TS-4A3410?style=flat-square&labelColor=241904)
 ![Replicas](https://img.shields.io/badge/replicas-exactly_1-6B1D1D?style=flat-square&labelColor=2B0808)
 
 </div>
@@ -104,8 +104,11 @@ flowchart LR
 
 `src/core/` is shared infrastructure. `src/modules/<feature>/` is one feature each, and most
 are three files: `routes.ts` (router, guard, Zod parse), `service.ts` (Drizzle queries and
-business logic), `validation.ts` (schemas). `taxi-exam` is the exception and is layered
-further into controllers, services, validators and routes.
+business logic), `validation.ts` (schemas). **Two features are exceptions.** `taxi-exam` is
+layered further into controllers, services, validators and routes. `tests` was one 1320-line
+`service.ts` until 2026-12-07 and is now six files — `errors.ts` holding `TestError` as the
+leaf, then `generation`, `review`, `sessions`, `sharing` and `completion`, each `*.service.ts`.
+`routes.ts` imports from each directly; there is no barrel file, on purpose.
 
 `src/app.ts` builds the app; `src/server.ts` only listens. That split is deliberate — the app
 stays importable without binding a port.
@@ -323,6 +326,7 @@ pnpm dev                # tsx watch, port 3001
 | `pnpm build` / `pnpm start` | `tsc` → `dist/`, then run it |
 | `pnpm typecheck` | `tsc --noEmit` **and** the Drizzle project — both must pass |
 | `pnpm test` | vitest, 14 files / 159 tests, all pure units |
+| `pnpm format` / `format:check` | Prettier — `semi: false`, `printWidth: 100`, `endOfLine: "auto"`; `*.md` and `*.yaml` ignored |
 | `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle Kit |
 | `pnpm mcp` | the MCP server over stdio |
 

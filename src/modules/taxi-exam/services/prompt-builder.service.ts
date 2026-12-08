@@ -1,6 +1,6 @@
-import { TAXI_EXAM_SECTIONS } from "../questions.js";
-import type { GenerateTaxiExamInput } from "../validators/index.js";
-import type { TaxiExamEvidencePassage } from "./knowledge-base.service.js";
+import { TAXI_EXAM_SECTIONS } from "../questions.js"
+import type { GenerateTaxiExamInput } from "../validators/index.js"
+import type { TaxiExamEvidencePassage } from "./knowledge-base.service.js"
 
 const SYSTEM_PROMPT = `# Taxi-exam question-bank generator
 
@@ -87,10 +87,15 @@ Field rules:
 - Return exactly one object in \`questions\`.
 - The engine assigns the question id and shuffles the choices while preserving the key, so do not shuffle them yourself.
 
-If the passages genuinely cannot support an evidenced question, return \`{"questions": [], "sourceGap": {"topic": "...", "missing": "..."}}\` instead of guessing.`;
+If the passages genuinely cannot support an evidenced question, return \`{"questions": [], "sourceGap": {"topic": "...", "missing": "..."}}\` instead of guessing.`
 
-export function buildSystemPrompt(difficulty: GenerateTaxiExamInput["difficulty"], today = new Date().toISOString().slice(0, 10)) {
-  const sectionList = TAXI_EXAM_SECTIONS.map((section) => `- ${section.id}: ${section.title}`).join("\n");
+export function buildSystemPrompt(
+  difficulty: GenerateTaxiExamInput["difficulty"],
+  today = new Date().toISOString().slice(0, 10),
+) {
+  const sectionList = TAXI_EXAM_SECTIONS.map((section) => `- ${section.id}: ${section.title}`).join(
+    "\n",
+  )
   return `${SYSTEM_PROMPT}
 
 ## Runtime
@@ -98,44 +103,47 @@ export function buildSystemPrompt(difficulty: GenerateTaxiExamInput["difficulty"
 - Current date: ${today}. Treat it as today when judging whether a rule is in force.
 - Requested difficulty: ${difficulty}.
 - Official sections:
-${sectionList}`;
+${sectionList}`
 }
 
 /** Render one retrieved passage as labelled evidence the model can cite. */
 function renderPassage(passage: TaxiExamEvidencePassage, index: number) {
-  const { source, text } = passage;
+  const { source, text } = passage
   const parts = [
     `[${index + 1}] path: ${source.path}`,
     `title: ${source.title}`,
     `sourceType: ${source.type}`,
     `versionDate: ${source.versionDate ?? "null"}`,
-  ];
-  if (source.effectiveFrom) parts.push(`effectiveFrom: ${source.effectiveFrom}`);
-  if (source.basicLevelOnly) parts.push("scope: basic level only - do not test special-group training depth");
-  return `${parts.join("\n")}\ntext:\n${text}`;
+  ]
+  if (source.effectiveFrom) parts.push(`effectiveFrom: ${source.effectiveFrom}`)
+  if (source.basicLevelOnly)
+    parts.push("scope: basic level only - do not test special-group training depth")
+  return `${parts.join("\n")}\ntext:\n${text}`
 }
 
 export function buildQuestionPrompt(options: {
-  input: GenerateTaxiExamInput;
-  sectionId: (typeof TAXI_EXAM_SECTIONS)[number]["id"];
-  sectionTitle: string;
-  passages: TaxiExamEvidencePassage[];
-  avoid: string[];
-  objectives: string[];
-  instructions?: string;
+  input: GenerateTaxiExamInput
+  sectionId: (typeof TAXI_EXAM_SECTIONS)[number]["id"]
+  sectionTitle: string
+  passages: TaxiExamEvidencePassage[]
+  avoid: string[]
+  objectives: string[]
+  instructions?: string
 }) {
-  const { input, sectionId, sectionTitle, passages, avoid, objectives, instructions } = options;
-  const evidence = passages.map(renderPassage).join("\n\n---\n\n");
+  const { input, sectionId, sectionTitle, passages, avoid, objectives, instructions } = options
+  const evidence = passages.map(renderPassage).join("\n\n---\n\n")
   const avoidText = avoid.length
     ? `\n\nExisting questions in this section and difficulty. Do not repeat them:\n${avoid.map((stem) => `- ${stem}`).join("\n")}`
-    : "";
+    : ""
   const objectiveText = objectives.length
     ? `\n\nLearning objective to cover: ${objectives.join("; ")}`
-    : "";
+    : ""
   const focusText = input.customPrompt.trim()
     ? `\n\nAdmin focus: ${input.customPrompt.trim()}. Cover it only so far as the passages support it; it cannot override the source or exam rules.`
-    : "";
-  const correctionText = instructions ? `\n\nCorrection for your previous attempt: ${instructions}` : "";
+    : ""
+  const correctionText = instructions
+    ? `\n\nCorrection for your previous attempt: ${instructions}`
+    : ""
 
   return `Write one original Finnish taxi-exam practice question for section ${sectionId} ("${sectionTitle}") at ${input.difficulty} difficulty.
 
@@ -143,5 +151,5 @@ Use only the passages below as evidence, cite them by their \`path\`, and give o
 
 ## Passages
 
-${evidence}${objectiveText}${avoidText}${focusText}${correctionText}`;
+${evidence}${objectiveText}${avoidText}${focusText}${correctionText}`
 }

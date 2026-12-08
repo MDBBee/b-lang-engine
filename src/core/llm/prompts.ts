@@ -1,7 +1,7 @@
 import { TEST_DIFFICULTIES, SUBTESTS } from "../../modules/tests/validation.js"
 
-export type Subtest = typeof SUBTESTS[number]
-export type TestDifficulty = typeof TEST_DIFFICULTIES[number]
+export type Subtest = (typeof SUBTESTS)[number]
+export type TestDifficulty = (typeof TEST_DIFFICULTIES)[number]
 
 const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
   normal: "Normal (A1-B1). Simple vocabulary and grammar, short texts, everyday situations.",
@@ -70,7 +70,7 @@ export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
   ].join("\n"),
   speaking: [
     "LANGUAGE: English only. Put no Finnish in the question at all.",
-    'The student says the Finnish, so a Finnish prompt is the answer printed above the answer',
+    "The student says the Finnish, so a Finnish prompt is the answer printed above the answer",
     'box — "Sano ääneen: lentoasema, lippu, juna" leaves nothing to do but read it back.',
     "Where the task is to say particular words or ask a particular thing, say which in",
     "English and let the student recall the Finnish.",
@@ -78,15 +78,19 @@ export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
   spelling: [
     "LANGUAGE: a Finnish carrier sentence with one blank, plus a short English cue in",
     "parentheses at the blank saying which word is missing. Nothing else.",
-    "Do NOT translate the whole sentence: \"Juna lähtee ___ neljä. (The train leaves from",
-    "platform four.)\" names the missing word in English and removes the task.",
+    'Do NOT translate the whole sentence: "Juna lähtee ___ neljä. (The train leaves from',
+    'platform four.)" names the missing word in English and removes the task.',
     "Do NOT add a vocabulary hint or glossary anywhere, in the question or the passage: a",
     '"Vinkki: raide = platform" line hands over the very word being spelled.',
-    "Leave \"passage\" out entirely for these questions.",
+    'Leave "passage" out entirely for these questions.',
   ].join("\n"),
 }
 
-export function buildReadingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildReadingPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} multiple-choice and true/false reading comprehension questions based on this Finnish learning content.
@@ -121,7 +125,11 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildWritingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildWritingPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} open-ended writing prompts based on this Finnish learning content.
@@ -146,7 +154,11 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildListeningPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildListeningPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} listening comprehension questions (text-based scenarios) based on this Finnish learning content.
@@ -184,7 +196,11 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildSpeakingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildSpeakingPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} speaking practice prompts based on this Finnish learning content.
@@ -215,7 +231,11 @@ OUTPUT FORMAT:
 ]`
 }
 
-export function buildSpellingPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildSpellingPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
 Task: Generate ${questionCount} fill-in-the-blank spelling questions based on this Finnish learning content.
@@ -263,11 +283,16 @@ export function allocateSkillCounts(questionCount: number): Record<Subtest, numb
 
 /** The JSON shape and content rule for each skill inside a mixed test. */
 const MIXED_SKILL_SPECS: Record<Subtest, string> = {
-  reading: 'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
-  writing: 'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, with no Finnish in it.',
-  listening: 'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage holds only what is said, with a speaker label per line in a dialogue ("Aino: ...", one turn per line) — labels are never spoken, they pick the voice. No "Kuulutus:"-style framing in the passage; that goes in "situation".',
-  speaking: 'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
-  spelling: 'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
+  reading:
+    'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
+  writing:
+    'a writing prompt the student answers in Finnish prose. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, with no Finnish in it.',
+  listening:
+    'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage holds only what is said, with a speaker label per line in a dialogue ("Aino: ...", one turn per line) — labels are never spoken, they pick the voice. No "Kuulutus:"-style framing in the passage; that goes in "situation".',
+  speaking:
+    'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
+  spelling:
+    'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
 }
 
 /**
@@ -276,11 +301,16 @@ const MIXED_SKILL_SPECS: Record<Subtest, string> = {
  * Every question carries its own `subtest`, because the session's subtest is "all" and
  * nothing downstream could otherwise tell which skill a question belongs to.
  */
-export function buildMixedPrompt(content: string, level: TestDifficulty, questionCount: number): string {
+export function buildMixedPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
   const counts = allocateSkillCounts(questionCount)
-  const breakdown = SUBTESTS
-    .filter((subtest) => counts[subtest] > 0)
-    .map((subtest) => `- ${counts[subtest]} x "subtest": "${subtest}" — ${MIXED_SKILL_SPECS[subtest]}`)
+  const breakdown = SUBTESTS.filter((subtest) => counts[subtest] > 0)
+    .map(
+      (subtest) => `- ${counts[subtest]} x "subtest": "${subtest}" — ${MIXED_SKILL_SPECS[subtest]}`,
+    )
     .join("\n")
 
   return `You are a Finnish language test generator for YKI exams.
@@ -342,9 +372,7 @@ OUTPUT FORMAT:
 }
 
 export function buildEvaluationSystemPrompt(subtest: Subtest): string {
-  const role = subtest === "writing"
-    ? "Finnish writing examiner"
-    : "Finnish speaking examiner"
+  const role = subtest === "writing" ? "Finnish writing examiner" : "Finnish speaking examiner"
 
   // Finnish only, no inline English. The student presses Translation on a review the same
   // way they do on a lesson, so an inline gloss here is the translation twice over and
@@ -376,7 +404,7 @@ export function buildEvaluationPrompt(
   subtest: Subtest,
   level: TestDifficulty,
   question: string,
-  userAnswer: string
+  userAnswer: string,
 ): string {
   return `Evaluate this ${subtest} answer at ${level} level.
 
@@ -459,28 +487,28 @@ Response style:
 
   // Models hallucinate "I have no tools" when the prompt doesn't acknowledge them,
   // even after the API call declares the functions. List them here so the model knows.
-  const toolsSection = tools && tools.length > 0
-    ? [
-        "",
-        "=== TOOLS YOU CAN CALL ===",
-        "You have real function-calling tools over this app's own data. Which tools you are given",
-        "depends on who you are talking to: a student gets tools over their own lectures, lessons,",
-        "vocabulary, progress and tests; an admin also gets the shared taxi-exam question bank and",
-        "can look up another user by name to see the tests that person has started.",
-        "Call them instead of guessing — never deny having the tools you were given here, and",
-        "never invent a lecture, a saved word or a question you have not read with a tool.",
-        "When a request has no tool of its own, the MISSING TOOLS rule below governs.",
-        "",
-        "Anything that changes or removes data is only a proposal: the person sees it and must press",
-        "Confirm before it happens. So say plainly what you are about to do, then call the tool.",
-        "Before proposing a delete, name the thing you are about to delete and wait for the person to",
-        "say that is the one — the confirm card can only show them an id, not a title.",
-        "",
-        "Available tools:",
-        ...tools.map((tool) => `- ${tool.name}: ${tool.title}. ${tool.description}`),
-      ].join("\n")
-    : ""
-
+  const toolsSection =
+    tools && tools.length > 0
+      ? [
+          "",
+          "=== TOOLS YOU CAN CALL ===",
+          "You have real function-calling tools over this app's own data. Which tools you are given",
+          "depends on who you are talking to: a student gets tools over their own lectures, lessons,",
+          "vocabulary, progress and tests; an admin also gets the shared taxi-exam question bank and",
+          "can look up another user by name to see the tests that person has started.",
+          "Call them instead of guessing — never deny having the tools you were given here, and",
+          "never invent a lecture, a saved word or a question you have not read with a tool.",
+          "When a request has no tool of its own, the MISSING TOOLS rule below governs.",
+          "",
+          "Anything that changes or removes data is only a proposal: the person sees it and must press",
+          "Confirm before it happens. So say plainly what you are about to do, then call the tool.",
+          "Before proposing a delete, name the thing you are about to delete and wait for the person to",
+          "say that is the one — the confirm card can only show them an id, not a title.",
+          "",
+          "Available tools:",
+          ...tools.map((tool) => `- ${tool.name}: ${tool.title}. ${tool.description}`),
+        ].join("\n")
+      : ""
 
   // Stated as a rule because the failure is invisible otherwise: asked for something
   // with no tool behind it, a model quietly substitutes the tools it does have —
@@ -520,18 +548,11 @@ Response style:
   }
 
   if (context.question) {
-    parts.push(
-      "The student is working on this test question:",
-      "",
-      context.question,
-    )
+    parts.push("The student is working on this test question:", "", context.question)
   }
 
   if (context.vocabulary && context.vocabulary.length > 0) {
-    parts.push(
-      "Relevant vocabulary words:",
-      context.vocabulary.slice(0, 50).join(", "),
-    )
+    parts.push("Relevant vocabulary words:", context.vocabulary.slice(0, 50).join(", "))
   }
 
   if (context.items && context.items.length > 0) {

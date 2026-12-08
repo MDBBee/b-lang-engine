@@ -55,9 +55,9 @@ export const createLectureSchema = z
       })
     }
     if (
-      input.pages === undefined
-      || input.pages < MIN_SCENARIO_PAGES
-      || input.pages > MAX_SCENARIO_PAGES
+      input.pages === undefined ||
+      input.pages < MIN_SCENARIO_PAGES ||
+      input.pages > MAX_SCENARIO_PAGES
     ) {
       ctx.addIssue({
         code: "custom",

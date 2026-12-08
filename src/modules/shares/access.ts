@@ -30,7 +30,9 @@ export function lectureSharedWith(userId: string, lectureIdRef: SQLWrapper) {
     db
       .select({ one: sql`1` })
       .from(contentShares)
-      .where(and(eq(contentShares.lectureId, lectureIdRef), eq(contentShares.toUserId, userId), LIVE)),
+      .where(
+        and(eq(contentShares.lectureId, lectureIdRef), eq(contentShares.toUserId, userId), LIVE),
+      ),
   )
 }
 
@@ -83,15 +85,6 @@ export function taxiSetSharedWith(userId: string, setIdRef: SQLWrapper) {
   )
 }
 
-export async function hasAcceptedTaxiSetShare(userId: string, setId: string) {
-  const [row] = await db
-    .select({ id: contentShares.id })
-    .from(contentShares)
-    .where(and(eq(contentShares.taxiSetId, setId), eq(contentShares.toUserId, userId), LIVE))
-    .limit(1)
-  return Boolean(row)
-}
-
 /**
  * Whether this session is one the recipient may no longer use.
  *
@@ -113,10 +106,9 @@ export async function testSessionRevoked(
   const [share] = await db
     .select({ status: contentShares.status })
     .from(contentShares)
-    .where(and(
-      eq(contentShares.testSessionId, session.templateId),
-      eq(contentShares.toUserId, userId),
-    ))
+    .where(
+      and(eq(contentShares.testSessionId, session.templateId), eq(contentShares.toUserId, userId)),
+    )
     .limit(1)
   return share ? share.status !== "accepted" : false
 }
@@ -132,14 +124,16 @@ export function testSessionUsable(userId: string) {
     db
       .select({ one: sql`1` })
       .from(contentShares)
-      .where(and(
-        eq(contentShares.testSessionId, testSessions.templateId),
-        eq(contentShares.toUserId, userId),
-        or(
-          eq(contentShares.status, "pending"),
-          eq(contentShares.status, "declined"),
-          eq(contentShares.status, "revoked"),
+      .where(
+        and(
+          eq(contentShares.testSessionId, testSessions.templateId),
+          eq(contentShares.toUserId, userId),
+          or(
+            eq(contentShares.status, "pending"),
+            eq(contentShares.status, "declined"),
+            eq(contentShares.status, "revoked"),
+          ),
         ),
-      )),
+      ),
   )
 }

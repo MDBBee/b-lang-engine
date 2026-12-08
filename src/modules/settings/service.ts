@@ -1,7 +1,12 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings, user } from "../../core/database/schema.js"
-import { getModelList, isModelEnabledFor, getModelsForApplication, findModel } from "../../core/llm/catalogue.js"
+import {
+  getModelList,
+  isModelEnabledFor,
+  getModelsForApplication,
+  findModel,
+} from "../../core/llm/catalogue.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { LOCAL_TTS_PROVIDER, SERVER_TTS_MODEL, type LlmTask } from "../../core/llm/models.js"
 import type { UpdateSettingsInput } from "./validation.js"
@@ -10,7 +15,7 @@ export class SettingsError extends Error {
   constructor(
     message: string,
     public code: string,
-    public status: number = 400
+    public status: number = 400,
   ) {
     super(message)
     this.name = "SettingsError"
@@ -149,8 +154,16 @@ export async function getUserSettings(userId: string) {
 }
 
 export async function getModelPlacement() {
-  const [adminRow] = await db.select().from(appSettings).where(eq(appSettings.userId, ADMIN_TIER_ID)).limit(1)
-  const [publicRow] = await db.select().from(appSettings).where(eq(appSettings.userId, PUBLIC_TIER_ID)).limit(1)
+  const [adminRow] = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.userId, ADMIN_TIER_ID))
+    .limit(1)
+  const [publicRow] = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.userId, PUBLIC_TIER_ID))
+    .limit(1)
 
   async function toProfile(row: typeof adminRow) {
     if (!row) {
@@ -193,13 +206,23 @@ export async function updateModelPlacement(input: {
   public: UpdateSettingsInput
 }) {
   async function write(tierId: string, data: UpdateSettingsInput) {
-    if (data.defaultProvider === "openrouter" && !(await isModelEnabledFor(data.defaultModel, CHAT_TASK))) {
+    if (
+      data.defaultProvider === "openrouter" &&
+      !(await isModelEnabledFor(data.defaultModel, CHAT_TASK))
+    ) {
       throw new SettingsError("Choose a supported chat model", "UNSUPPORTED_MODEL")
     }
-    if (data.generateProvider === "openrouter" && data.generateModel && !(await isModelEnabledFor(data.generateModel, GENERATE_TASK))) {
+    if (
+      data.generateProvider === "openrouter" &&
+      data.generateModel &&
+      !(await isModelEnabledFor(data.generateModel, GENERATE_TASK))
+    ) {
       throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
     }
-    if (data.ttsModel && !(await usableTts(data.ttsProvider ?? LOCAL_TTS_PROVIDER, data.ttsModel))) {
+    if (
+      data.ttsModel &&
+      !(await usableTts(data.ttsProvider ?? LOCAL_TTS_PROVIDER, data.ttsModel))
+    ) {
       throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
     }
     const generatePair = {
@@ -241,13 +264,23 @@ export async function updateModelPlacement(input: {
 
 export async function updateUserSettings(userId: string, input: UpdateSettingsInput) {
   const tierId = tierIdForRole(await userRole(userId))
-  if (input.defaultProvider === "openrouter" && !(await isModelEnabledFor(input.defaultModel, CHAT_TASK))) {
+  if (
+    input.defaultProvider === "openrouter" &&
+    !(await isModelEnabledFor(input.defaultModel, CHAT_TASK))
+  ) {
     throw new SettingsError("Choose a supported chat model", "UNSUPPORTED_MODEL")
   }
-  if (input.generateProvider === "openrouter" && input.generateModel && !(await isModelEnabledFor(input.generateModel, GENERATE_TASK))) {
+  if (
+    input.generateProvider === "openrouter" &&
+    input.generateModel &&
+    !(await isModelEnabledFor(input.generateModel, GENERATE_TASK))
+  ) {
     throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
   }
-  if (input.ttsModel && !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel))) {
+  if (
+    input.ttsModel &&
+    !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel))
+  ) {
     throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
   }
   const generatePair = {

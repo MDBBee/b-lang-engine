@@ -13,15 +13,15 @@
 
 /** Splits a comma-separated list, falling back to one origin when it is empty. */
 export function parseOrigins(value: string | undefined, fallback: string): string[] {
-  const entries = (value ?? '')
-    .split(',')
-    .map((entry) => entry.trim().replace(/\/$/, ''))
-    .filter(Boolean);
-  return entries.length > 0 ? entries : [fallback];
+  const entries = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim().replace(/\/$/, ""))
+    .filter(Boolean)
+  return entries.length > 0 ? entries : [fallback]
 }
 
 function isLocal(origin: string): boolean {
-  return origin.includes('localhost') || origin.includes('127.0.0.1');
+  return origin.includes("localhost") || origin.includes("127.0.0.1")
 }
 
 /**
@@ -35,8 +35,6 @@ function isLocal(origin: string): boolean {
  */
 export function pickOrigin(origins: string[], nodeEnv: string): string {
   const wanted =
-    nodeEnv === 'production'
-      ? origins.find((origin) => !isLocal(origin))
-      : origins.find(isLocal);
-  return wanted ?? origins[0];
+    nodeEnv === "production" ? origins.find((origin) => !isLocal(origin)) : origins.find(isLocal)
+  return wanted ?? origins[0]
 }

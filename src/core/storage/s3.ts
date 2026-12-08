@@ -10,7 +10,11 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import { env } from "../config.js"
 
 export class StorageError extends Error {
-  constructor(message: string, public code: string, public statusCode?: number) {
+  constructor(
+    message: string,
+    public code: string,
+    public statusCode?: number,
+  ) {
     super(message)
     this.name = "StorageError"
   }
@@ -38,7 +42,7 @@ export function buildKey(userId: string, lectureId: string, filename: string): s
 export async function uploadBuffer(
   key: string,
   buffer: Buffer | Uint8Array,
-  contentType: string
+  contentType: string,
 ): Promise<string> {
   try {
     await s3Client.send(
@@ -47,7 +51,7 @@ export async function uploadBuffer(
         Key: key,
         Body: buffer,
         ContentType: contentType,
-      })
+      }),
     )
     return `s3://${env.AWS_S3_BUCKET}/${key}`
   } catch (error) {
@@ -55,7 +59,7 @@ export async function uploadBuffer(
       throw new StorageError(
         `S3 upload failed: ${error.message}`,
         "STORAGE_UPLOAD_FAILED",
-        error.$metadata.httpStatusCode
+        error.$metadata.httpStatusCode,
       )
     }
     throw error
@@ -84,7 +88,7 @@ export async function getUploadUrl(
   key: string,
   contentType: string,
   contentLength: number,
-  expiresIn = 600
+  expiresIn = 600,
 ): Promise<string> {
   return getSignedUrl(
     s3Client,
@@ -97,7 +101,7 @@ export async function getUploadUrl(
     {
       expiresIn,
       signableHeaders: new Set(["content-type", "content-length"]),
-    }
+    },
   )
 }
 
@@ -108,7 +112,7 @@ export async function getFileUrl(key: string, expiresIn = 3600): Promise<string>
       Bucket: env.AWS_S3_BUCKET!,
       Key: key,
     }),
-    { expiresIn }
+    { expiresIn },
   )
 }
 
@@ -122,7 +126,7 @@ export async function objectExists(key: string): Promise<{
       new HeadObjectCommand({
         Bucket: env.AWS_S3_BUCKET!,
         Key: key,
-      })
+      }),
     )
     return {
       exists: true,
@@ -137,7 +141,7 @@ export async function objectExists(key: string): Promise<{
       throw new StorageError(
         `S3 HEAD failed: ${error.message}`,
         "STORAGE_HEAD_FAILED",
-        error.$metadata.httpStatusCode
+        error.$metadata.httpStatusCode,
       )
     }
     throw error
@@ -150,7 +154,7 @@ export async function downloadBuffer(key: string): Promise<Buffer> {
       new GetObjectCommand({
         Bucket: env.AWS_S3_BUCKET!,
         Key: key,
-      })
+      }),
     )
     const body = await response.Body?.transformToByteArray()
     if (!body) {
@@ -162,7 +166,7 @@ export async function downloadBuffer(key: string): Promise<Buffer> {
       throw new StorageError(
         `S3 download failed: ${error.message}`,
         "STORAGE_DOWNLOAD_FAILED",
-        error.$metadata.httpStatusCode
+        error.$metadata.httpStatusCode,
       )
     }
     throw error
@@ -175,14 +179,14 @@ export async function deleteFile(key: string): Promise<void> {
       new DeleteObjectCommand({
         Bucket: env.AWS_S3_BUCKET!,
         Key: key,
-      })
+      }),
     )
   } catch (error) {
     if (error instanceof S3ServiceException) {
       throw new StorageError(
         `S3 delete failed: ${error.message}`,
         "STORAGE_DELETE_FAILED",
-        error.$metadata.httpStatusCode
+        error.$metadata.httpStatusCode,
       )
     }
     throw error

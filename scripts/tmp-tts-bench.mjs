@@ -89,5 +89,7 @@ await watchLoop("generate (SYNC)  short dialogue", async () => {
   return a.samples.length
 })
 
-console.log("\nIf the sync row stalls the loop and the async rows do not, generateAsync offloads.\n")
+console.log(
+  "\nIf the sync row stalls the loop and the async rows do not, generateAsync offloads.\n",
+)
 process.exit(0)

@@ -13,44 +13,44 @@ export const LECTURE_SCENARIOS = {
   "taxi-driver-passenger": {
     label: "Taxi driver and passenger",
     brief:
-      "A taxi driver and a passenger in Finland. Cover hailing or booking a ride, giving "
-      + "an address and directions, asking the fare and how to pay, small talk about traffic "
-      + "and weather, and arriving and thanking the driver.",
+      "A taxi driver and a passenger in Finland. Cover hailing or booking a ride, giving " +
+      "an address and directions, asking the fare and how to pay, small talk about traffic " +
+      "and weather, and arriving and thanking the driver.",
   },
   "shopping-mall": {
     label: "Shopping mall",
     brief:
-      "A customer in a Finnish shopping centre. Cover finding a shop or department, asking "
-      + "about sizes, colours and prices, trying something on, discounts and offers, paying "
-      + "at the till, and asking about returns or receipts.",
+      "A customer in a Finnish shopping centre. Cover finding a shop or department, asking " +
+      "about sizes, colours and prices, trying something on, discounts and offers, paying " +
+      "at the till, and asking about returns or receipts.",
   },
   neighbour: {
     label: "Conversation with neighbour",
     brief:
-      "Two neighbours in a Finnish apartment building or street. Cover greetings and small "
-      + "talk, introducing yourself, talking about the building, shared laundry or rubbish "
-      + "sorting, asking a small favour, noise, and arranging to meet.",
+      "Two neighbours in a Finnish apartment building or street. Cover greetings and small " +
+      "talk, introducing yourself, talking about the building, shared laundry or rubbish " +
+      "sorting, asking a small favour, noise, and arranging to meet.",
   },
   cafe: {
     label: "At a café or restaurant",
     brief:
-      "A customer and staff in a Finnish café or restaurant. Cover being seated, reading a "
-      + "menu, ordering food and drink, dietary needs and allergies, asking for the bill, "
-      + "paying and tipping norms, and complimenting or complaining politely.",
+      "A customer and staff in a Finnish café or restaurant. Cover being seated, reading a " +
+      "menu, ordering food and drink, dietary needs and allergies, asking for the bill, " +
+      "paying and tipping norms, and complimenting or complaining politely.",
   },
   "public-transport": {
     label: "On public transport",
     brief:
-      "A traveller using Finnish buses, trams or trains. Cover buying and validating a "
-      + "ticket, asking which line goes where, stops and changes, timetables and delays, "
-      + "asking a fellow passenger for help, and announcements you will hear.",
+      "A traveller using Finnish buses, trams or trains. Cover buying and validating a " +
+      "ticket, asking which line goes where, stops and changes, timetables and delays, " +
+      "asking a fellow passenger for help, and announcements you will hear.",
   },
   pharmacy: {
     label: "At the pharmacy",
     brief:
-      "A customer at a Finnish apteekki. Cover describing a symptom, asking for something "
-      + "over the counter, collecting a prescription, asking about dosage and side effects, "
-      + "asking what is covered, and being referred to a doctor.",
+      "A customer at a Finnish apteekki. Cover describing a symptom, asking for something " +
+      "over the counter, collecting a prescription, asking about dosage and side effects, " +
+      "asking what is covered, and being referred to a doctor.",
   },
 } as const
 
@@ -80,20 +80,20 @@ export const LECTURE_DIFFICULTIES = {
     label: "Normal",
     hint: "Everyday Finnish, A2-B1",
     guidance:
-      "Pitch the Finnish at A2-B1 (YKI 2-3). Keep sentences short and readable aloud. "
-      + "Prefer the most common everyday words, the present tense, and the simple past "
-      + "where it is natural. Translate every Finnish sentence into English.",
+      "Pitch the Finnish at A2-B1 (YKI 2-3). Keep sentences short and readable aloud. " +
+      "Prefer the most common everyday words, the present tense, and the simple past " +
+      "where it is natural. Translate every Finnish sentence into English.",
   },
   hard: {
     label: "Hard",
     hint: "Demanding Finnish, B2-C1",
     guidance:
-      "Pitch the Finnish at B2-C1 (YKI 4-5). Use longer sentences with subordinate "
-      + "clauses, participles and the passive. Include idiomatic expressions and, where "
-      + "a native speaker would really use it, spoken Finnish (puhekieli) — and say so "
-      + "in the notes when you do. Where the situation involves officials or paperwork, "
-      + "use the real institutional wording rather than a simplified version. Keep the "
-      + "English translations, but explain the difficulty rather than avoiding it.",
+      "Pitch the Finnish at B2-C1 (YKI 4-5). Use longer sentences with subordinate " +
+      "clauses, participles and the passive. Include idiomatic expressions and, where " +
+      "a native speaker would really use it, spoken Finnish (puhekieli) — and say so " +
+      "in the notes when you do. Where the situation involves officials or paperwork, " +
+      "use the real institutional wording rather than a simplified version. Keep the " +
+      "English translations, but explain the difficulty rather than avoiding it.",
   },
 } as const
 

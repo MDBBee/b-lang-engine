@@ -12,7 +12,12 @@ import {
   parseToolArguments,
   toolDeclarations,
 } from "../../core/tools/chat-tools.js"
-import { findTool, isDestructiveTool, isReadOnlyTool, toolsForRole } from "../../core/tools/registry.js"
+import {
+  findTool,
+  isDestructiveTool,
+  isReadOnlyTool,
+  toolsForRole,
+} from "../../core/tools/registry.js"
 import { executeTool } from "../../core/tools/runners.js"
 import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/prompts.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
@@ -32,7 +37,7 @@ export class ChatbotError extends Error {
   constructor(
     message: string,
     public code: string,
-    public status: number = 400
+    public status: number = 400,
   ) {
     super(message)
     this.name = "ChatbotError"
@@ -41,7 +46,7 @@ export class ChatbotError extends Error {
 
 async function buildContext(
   input: SendMessageInput,
-  userId: string
+  userId: string,
 ): Promise<ChatbotContext | undefined> {
   const context: ChatbotContext = {}
 
@@ -49,16 +54,18 @@ async function buildContext(
     const [lecture] = await db
       .select()
       .from(lectures)
-      .where(and(
-        eq(lectures.id, input.lectureId),
-        // Read gate, so it matches getUserLectures: own, public, or privately accepted.
-        // A recipient who can read the lesson can ask about the lesson.
-        or(
-          eq(lectures.userId, userId),
-          eq(lectures.isDefault, true),
-          lectureSharedWith(userId, lectures.id),
+      .where(
+        and(
+          eq(lectures.id, input.lectureId),
+          // Read gate, so it matches getUserLectures: own, public, or privately accepted.
+          // A recipient who can read the lesson can ask about the lesson.
+          or(
+            eq(lectures.userId, userId),
+            eq(lectures.isDefault, true),
+            lectureSharedWith(userId, lectures.id),
+          ),
         ),
-      ))
+      )
       .limit(1)
 
     if (!lecture) {
@@ -78,17 +85,22 @@ async function buildContext(
           : await db
               .select({ id: lectureFiles.id, extractedText: lectureFiles.extractedText })
               .from(lectureFiles)
-              .where(and(
-                eq(lectureFiles.lectureId, input.lectureId),
-                inArray(lectureFiles.id, input.contextFileIds),
-              ))
+              .where(
+                and(
+                  eq(lectureFiles.lectureId, input.lectureId),
+                  inArray(lectureFiles.id, input.contextFileIds),
+                ),
+              )
         : await db
             .select({ id: lectureFiles.id, extractedText: lectureFiles.extractedText })
             .from(lectureFiles)
             .where(eq(lectureFiles.lectureId, input.lectureId))
 
       if (input.contextFileIds && files.length !== input.contextFileIds.length) {
-        throw new ChatbotError("One or more context files do not belong to this lecture", "INVALID_CONTEXT_FILES")
+        throw new ChatbotError(
+          "One or more context files do not belong to this lecture",
+          "INVALID_CONTEXT_FILES",
+        )
       }
 
       const extractedText = files
@@ -141,13 +153,10 @@ export type ChatUser = {
 export async function streamChatMessage(
   user: ChatUser,
   input: SendMessageInput,
-  res: Response
+  res: Response,
 ): Promise<void> {
   let messageHistory = input.history.slice(-100)
-  let estimatedTokens = messageHistory.reduce(
-    (sum, m) => sum + m.content.length / 4,
-    0
-  )
+  let estimatedTokens = messageHistory.reduce((sum, m) => sum + m.content.length / 4, 0)
 
   while (estimatedTokens > 100000 && messageHistory.length > 0) {
     estimatedTokens -= messageHistory[0].content.length / 4
@@ -431,10 +440,7 @@ function describeModelFailure(model: string, error: Error): { code: string; mess
   }
 }
 
-export async function prepareLocalChat(
-  userId: string,
-  input: SendMessageInput,
-) {
+export async function prepareLocalChat(userId: string, input: SendMessageInput) {
   const settings = await getUserSettings(userId)
   if (settings.defaultProvider !== "ollama") {
     throw new ChatbotError("Ollama is not the selected provider", "PROVIDER_NOT_OLLAMA", 409)

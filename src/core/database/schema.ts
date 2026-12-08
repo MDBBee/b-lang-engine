@@ -1,4 +1,16 @@
-import { pgTable, uuid, text, integer, timestamp, jsonb, numeric, index, uniqueIndex, boolean, date } from "drizzle-orm/pg-core"
+import {
+  pgTable,
+  uuid,
+  text,
+  integer,
+  timestamp,
+  jsonb,
+  numeric,
+  index,
+  uniqueIndex,
+  boolean,
+  date,
+} from "drizzle-orm/pg-core"
 import { relations, sql } from "drizzle-orm"
 
 export const user = pgTable("user", {
@@ -9,7 +21,10 @@ export const user = pgTable("user", {
   image: text("image"),
   role: text("role").default("user").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+  updatedAt: timestamp("updated_at")
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
 })
 
 export const session = pgTable("session", {
@@ -17,17 +32,23 @@ export const session = pgTable("session", {
   expiresAt: timestamp("expires_at").notNull(),
   token: text("token").notNull().unique(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").$onUpdate(() => new Date()).notNull(),
+  updatedAt: timestamp("updated_at")
+    .$onUpdate(() => new Date())
+    .notNull(),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
-  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
 })
 
 export const account = pgTable("account", {
   id: text("id").primaryKey(),
   accountId: text("account_id").notNull(),
   providerId: text("provider_id").notNull(),
-  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
   accessToken: text("access_token"),
   refreshToken: text("refresh_token"),
   idToken: text("id_token"),
@@ -36,7 +57,9 @@ export const account = pgTable("account", {
   scope: text("scope"),
   password: text("password"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").$onUpdate(() => new Date()).notNull(),
+  updatedAt: timestamp("updated_at")
+    .$onUpdate(() => new Date())
+    .notNull(),
 })
 
 export const verification = pgTable("verification", {
@@ -45,7 +68,10 @@ export const verification = pgTable("verification", {
   value: text("value").notNull(),
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+  updatedAt: timestamp("updated_at")
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
 })
 
 /** Better Auth device-authorization: pairs an agent (MCP) with an admin's browser approval. */
@@ -75,95 +101,112 @@ export const accountRelations = relations(account, ({ one }) => ({
   user: one(user, { fields: [account.userId], references: [user.id] }),
 }))
 
-export const lectures = pgTable("lectures", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull(),
-  name: text().notNull(),
-  /**
-   * Where this lecture's material comes from.
-   *
-   * "upload": the original path — the student's PDFs and images, extracted into
-   * lecture_files.extractedText. "scenario": no files at all; the lesson is written by
-   * the model from the situation below. The tutorial pipeline branches on this, which
-   * is why it is on the lecture and not inferred from `files.length === 0` — an upload
-   * lecture whose files were all deleted is not a scenario lecture.
-   */
-  source: text().notNull().default("upload"),
-  /** A key from LECTURE_SCENARIOS, or "custom". Null for uploads. */
-  scenario: text(),
-  /** The student's own situation, required when `scenario` is "custom". */
-  scenarioDescription: text(),
-  /** How long the generated lesson should be, 1-3. Null for uploads. */
-  scenarioPages: integer(),
-  /**
-   * How demanding the generated lesson should be: "normal" or "hard".
-   *
-   * Not scenario-only. An upload lecture's tutorial is generated too, so the same
-   * choice steers how densely its source material is explained. Defaults to "normal",
-   * which is what every existing lecture was written at.
-   */
-  difficulty: text().notNull().default("normal"),
-  /**
-   * Why the last tutorial generation failed, or null.
-   *
-   * The lecture row is committed by its own earlier request, so a failed generation used
-   * to leave an entry that simply looked empty with nothing to say why. Kept here rather
-   * than read back from the `jobs` row, which is not a durable answer: retention sweeps
-   * finished rows after a few days, an admin can delete them, and nothing on the row
-   * names the lecture anyway.
-   *
-   * Cleared when a run starts, so a success or a cancel leaves it null. A generation
-   * killed by a restart also leaves it null — that outcome is recorded on the job, which
-   * is the right place for "the process died".
-   */
-  generationError: text(),
-  isDefault: boolean("is_default").notNull().default(false),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  uniqueIndex("lectures_user_id_name_key").on(t.userId, t.name),
-])
+export const lectures = pgTable(
+  "lectures",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text().notNull(),
+    name: text().notNull(),
+    /**
+     * Where this lecture's material comes from.
+     *
+     * "upload": the original path — the student's PDFs and images, extracted into
+     * lecture_files.extractedText. "scenario": no files at all; the lesson is written by
+     * the model from the situation below. The tutorial pipeline branches on this, which
+     * is why it is on the lecture and not inferred from `files.length === 0` — an upload
+     * lecture whose files were all deleted is not a scenario lecture.
+     */
+    source: text().notNull().default("upload"),
+    /** A key from LECTURE_SCENARIOS, or "custom". Null for uploads. */
+    scenario: text(),
+    /** The student's own situation, required when `scenario` is "custom". */
+    scenarioDescription: text(),
+    /** How long the generated lesson should be, 1-3. Null for uploads. */
+    scenarioPages: integer(),
+    /**
+     * How demanding the generated lesson should be: "normal" or "hard".
+     *
+     * Not scenario-only. An upload lecture's tutorial is generated too, so the same
+     * choice steers how densely its source material is explained. Defaults to "normal",
+     * which is what every existing lecture was written at.
+     */
+    difficulty: text().notNull().default("normal"),
+    /**
+     * Why the last tutorial generation failed, or null.
+     *
+     * The lecture row is committed by its own earlier request, so a failed generation used
+     * to leave an entry that simply looked empty with nothing to say why. Kept here rather
+     * than read back from the `jobs` row, which is not a durable answer: retention sweeps
+     * finished rows after a few days, an admin can delete them, and nothing on the row
+     * names the lecture anyway.
+     *
+     * Cleared when a run starts, so a success or a cancel leaves it null. A generation
+     * killed by a restart also leaves it null — that outcome is recorded on the job, which
+     * is the right place for "the process died".
+     */
+    generationError: text(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("lectures_user_id_name_key").on(t.userId, t.name)],
+)
 
-export const lectureFiles = pgTable("lecture_files", {
-  id: uuid().defaultRandom().primaryKey(),
-  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
-  title: text().notNull(),
-  storageKey: text().notNull(),
-  status: text().notNull().default("uploading"),
-  extractionStatus: text().notNull().default("pending"),
-  fileUrls: text().array().notNull().default([]),
-  pageCount: integer().notNull(),
-  extractedText: text(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("lecture_files_lecture_id_idx").on(t.lectureId)
-])
+export const lectureFiles = pgTable(
+  "lecture_files",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    lectureId: uuid()
+      .notNull()
+      .references(() => lectures.id, { onDelete: "cascade" }),
+    title: text().notNull(),
+    storageKey: text().notNull(),
+    status: text().notNull().default("uploading"),
+    extractionStatus: text().notNull().default("pending"),
+    fileUrls: text().array().notNull().default([]),
+    pageCount: integer().notNull(),
+    extractedText: text(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("lecture_files_lecture_id_idx").on(t.lectureId)],
+)
 
-export const lectureChunks = pgTable("lecture_chunks", {
-  id: uuid().defaultRandom().primaryKey(),
-  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }),
-  chunkIndex: integer().notNull(),
-  text: text().notNull(),
-  tokenCount: integer().notNull(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("lecture_chunks_lecture_id_idx").on(t.lectureId)
-])
+export const lectureChunks = pgTable(
+  "lecture_chunks",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    lectureId: uuid()
+      .notNull()
+      .references(() => lectures.id, { onDelete: "cascade" }),
+    chunkIndex: integer().notNull(),
+    text: text().notNull(),
+    tokenCount: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("lecture_chunks_lecture_id_idx").on(t.lectureId)],
+)
 
-export const lectureImages = pgTable("lecture_images", {
-  id: uuid().defaultRandom().primaryKey(),
-  lectureFileId: uuid().notNull().references(() => lectureFiles.id, { onDelete: "cascade" }),
-  imageUrl: text().notNull(),
-  ocrText: text(),
-  visionDescription: text(),
-  pageNumber: integer().notNull(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("lecture_images_lecture_file_id_idx").on(t.lectureFileId)
-])
+export const lectureImages = pgTable(
+  "lecture_images",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    lectureFileId: uuid()
+      .notNull()
+      .references(() => lectureFiles.id, { onDelete: "cascade" }),
+    imageUrl: text().notNull(),
+    ocrText: text(),
+    visionDescription: text(),
+    pageNumber: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("lecture_images_lecture_file_id_idx").on(t.lectureFileId)],
+)
 
 export const tutorials = pgTable("tutorials", {
   id: uuid().defaultRandom().primaryKey(),
-  lectureId: uuid().notNull().references(() => lectures.id, { onDelete: "cascade" }).unique(),
+  lectureId: uuid()
+    .notNull()
+    .references(() => lectures.id, { onDelete: "cascade" })
+    .unique(),
   content: text().notNull(),
   previousContent: text(),
   generatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
@@ -179,7 +222,10 @@ export const tutorials = pgTable("tutorials", {
  */
 export const tutorialTranslations = pgTable("tutorial_translations", {
   id: uuid().defaultRandom().primaryKey(),
-  tutorialId: uuid("tutorial_id").notNull().references(() => tutorials.id, { onDelete: "cascade" }).unique(),
+  tutorialId: uuid("tutorial_id")
+    .notNull()
+    .references(() => tutorials.id, { onDelete: "cascade" })
+    .unique(),
   /** SHA-256 of the lesson this was translated from. A mismatch means it is stale. */
   contentHash: text("content_hash").notNull(),
   /** `[{ source, logical, literal }]`, one entry per markdown block, in reading order. */
@@ -199,98 +245,108 @@ export const notes = pgTable("notes", {
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
-export const testSessions = pgTable("test_sessions", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull(),
-  /**
-   * The lecture this test was generated from, or null once that lecture is gone.
-   *
-   * Nullable with "set null" rather than cascading, because a finished test is the
-   * student's own record and must outlive the material it came from — the same reason
-   * notes.lectureId and chatbotMessages.lectureId are set-null. `name` already embeds
-   * the lecture's name, so an orphaned test stays recognisable in a list.
-   */
-  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
-  /**
-   * What the student calls this test.
-   *
-   * Always begins with its lecture's name, with the student's own words appended, so a
-   * test is recognisable in a list that spans lectures. Composed on the engine rather
-   * than accepted whole, so the prefix cannot drift from the lecture it belongs to.
-   */
-  name: text().notNull(),
-  difficulty: text().notNull().default("normal"),
-  subtest: text().notNull(),
-  status: text().notNull().default("pending"),
-  /**
-   * Admin-flagged: this test is a template every user may take.
-   *
-   * A template is never answered in place. `startSharedTest` copies it into a session of
-   * the taker's own, because userAnswer/score/feedback live on these rows and are the
-   * taker's private record — see templateId.
-   */
-  isDefault: boolean("is_default").notNull().default(false),
-  /** The template this session was copied from. Null for a test the user generated. */
-  templateId: uuid("template_id").references((): any => testSessions.id, { onDelete: "set null" }),
-  startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  completedAt: timestamp({ withTimezone: true }),
-  score: integer(),
-}, (t) => [
-  uniqueIndex("test_sessions_user_id_name_key").on(t.userId, t.name),
-  // One copy of a given template per user: the taker reopens their own, never a second.
-  uniqueIndex("test_sessions_user_template_uq").on(t.userId, t.templateId),
-])
+export const testSessions = pgTable(
+  "test_sessions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text().notNull(),
+    /**
+     * The lecture this test was generated from, or null once that lecture is gone.
+     *
+     * Nullable with "set null" rather than cascading, because a finished test is the
+     * student's own record and must outlive the material it came from — the same reason
+     * notes.lectureId and chatbotMessages.lectureId are set-null. `name` already embeds
+     * the lecture's name, so an orphaned test stays recognisable in a list.
+     */
+    lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
+    /**
+     * What the student calls this test.
+     *
+     * Always begins with its lecture's name, with the student's own words appended, so a
+     * test is recognisable in a list that spans lectures. Composed on the engine rather
+     * than accepted whole, so the prefix cannot drift from the lecture it belongs to.
+     */
+    name: text().notNull(),
+    difficulty: text().notNull().default("normal"),
+    subtest: text().notNull(),
+    status: text().notNull().default("pending"),
+    /**
+     * Admin-flagged: this test is a template every user may take.
+     *
+     * A template is never answered in place. `startSharedTest` copies it into a session of
+     * the taker's own, because userAnswer/score/feedback live on these rows and are the
+     * taker's private record — see templateId.
+     */
+    isDefault: boolean("is_default").notNull().default(false),
+    /** The template this session was copied from. Null for a test the user generated. */
+    templateId: uuid("template_id").references((): any => testSessions.id, {
+      onDelete: "set null",
+    }),
+    startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp({ withTimezone: true }),
+    score: integer(),
+  },
+  (t) => [
+    uniqueIndex("test_sessions_user_id_name_key").on(t.userId, t.name),
+    // One copy of a given template per user: the taker reopens their own, never a second.
+    uniqueIndex("test_sessions_user_template_uq").on(t.userId, t.templateId),
+  ],
+)
 
-export const testQuestions = pgTable("test_questions", {
-  id: uuid().defaultRandom().primaryKey(),
-  sessionId: uuid().notNull().references(() => testSessions.id, { onDelete: "cascade" }),
-  /**
-   * Which YKI skill this one question tests.
-   *
-   * Null on a single-skill test, where `testSessions.subtest` already says it. Only an
-   * "all" test needs it, because there the session's own subtest is "all" and nothing
-   * else would tell a writing prompt from a speaking one at evaluation time.
-   */
-  subtest: text(),
-  questionType: text().notNull(),
-  question: text().notNull(),
-  passage: text(),
-  options: jsonb(),
-  correctAnswer: text().notNull(),
-  userAnswer: text(),
-  isSkipped: boolean("is_skipped").notNull().default(false),
-  score: integer(),
-  feedback: text(),
-  /**
-   * The English readings of `feedback`, as `{ logical, literal }`.
-   *
-   * Cached so reopening a finished test does not pay for a translation already made. Null
-   * until the student presses Translate on that review.
-   */
-  feedbackTranslation: jsonb(),
-  /**
-   * S3 key of the synthesised Finnish audio for a listening question's `passage`.
-   *
-   * Cached here rather than probed in S3 because this bucket's credentials have no
-   * `s3:ListBucket`, so a HEAD or GET on a missing key answers 403 rather than 404 and
-   * cannot distinguish "absent" from "forbidden". Null until the script is first played;
-   * only listening questions ever have one.
-   */
-  audioKey: text(),
-  /**
-   * One Finnish line framing a listening question: what kind of recording it is and who
-   * is speaking, read before pressing Play.
-   *
-   * Separate from `passage` because `passage` is what the voice says, verbatim. A
-   * "Kuulutus:" header or an "Aino:" speaker label written into the passage gets spoken
-   * aloud, which is why the framing needs a column of its own. Never contains the
-   * answer — `withoutAnswerLeak` clears it if it does. Null on every question generated
-   * before this existed, and on every skill but listening.
-   */
-  situation: text(),
-}, (t) => [
-  index("test_questions_session_id_idx").on(t.sessionId)
-])
+export const testQuestions = pgTable(
+  "test_questions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    sessionId: uuid()
+      .notNull()
+      .references(() => testSessions.id, { onDelete: "cascade" }),
+    /**
+     * Which YKI skill this one question tests.
+     *
+     * Null on a single-skill test, where `testSessions.subtest` already says it. Only an
+     * "all" test needs it, because there the session's own subtest is "all" and nothing
+     * else would tell a writing prompt from a speaking one at evaluation time.
+     */
+    subtest: text(),
+    questionType: text().notNull(),
+    question: text().notNull(),
+    passage: text(),
+    options: jsonb(),
+    correctAnswer: text().notNull(),
+    userAnswer: text(),
+    isSkipped: boolean("is_skipped").notNull().default(false),
+    score: integer(),
+    feedback: text(),
+    /**
+     * The English readings of `feedback`, as `{ logical, literal }`.
+     *
+     * Cached so reopening a finished test does not pay for a translation already made. Null
+     * until the student presses Translate on that review.
+     */
+    feedbackTranslation: jsonb(),
+    /**
+     * S3 key of the synthesised Finnish audio for a listening question's `passage`.
+     *
+     * Cached here rather than probed in S3 because this bucket's credentials have no
+     * `s3:ListBucket`, so a HEAD or GET on a missing key answers 403 rather than 404 and
+     * cannot distinguish "absent" from "forbidden". Null until the script is first played;
+     * only listening questions ever have one.
+     */
+    audioKey: text(),
+    /**
+     * One Finnish line framing a listening question: what kind of recording it is and who
+     * is speaking, read before pressing Play.
+     *
+     * Separate from `passage` because `passage` is what the voice says, verbatim. A
+     * "Kuulutus:" header or an "Aino:" speaker label written into the passage gets spoken
+     * aloud, which is why the framing needs a column of its own. Never contains the
+     * answer — `withoutAnswerLeak` clears it if it does. Null on every question generated
+     * before this existed, and on every skill but listening.
+     */
+    situation: text(),
+  },
+  (t) => [index("test_questions_session_id_idx").on(t.sessionId)],
+)
 
 export const chatbotConversations = pgTable("chatbot_conversations", {
   id: uuid().defaultRandom().primaryKey(),
@@ -299,45 +355,59 @@ export const chatbotConversations = pgTable("chatbot_conversations", {
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
-export const chatbotMessages = pgTable("chatbot_messages", {
-  id: uuid().defaultRandom().primaryKey(),
-  conversationId: uuid().notNull().references(() => chatbotConversations.id, { onDelete: "cascade" }),
-  role: text().notNull(),
-  content: text().notNull(),
-  lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("chatbot_messages_conversation_id_idx").on(t.conversationId)
-])
+export const chatbotMessages = pgTable(
+  "chatbot_messages",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    conversationId: uuid()
+      .notNull()
+      .references(() => chatbotConversations.id, { onDelete: "cascade" }),
+    role: text().notNull(),
+    content: text().notNull(),
+    lectureId: uuid().references(() => lectures.id, { onDelete: "set null" }),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("chatbot_messages_conversation_id_idx").on(t.conversationId)],
+)
 
-export const vocabularyCollections = pgTable("vocabulary_collections", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-  name: text().notNull(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("vocabulary_collections_user_id_idx").on(t.userId),
-])
+export const vocabularyCollections = pgTable(
+  "vocabulary_collections",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("vocabulary_collections_user_id_idx").on(t.userId)],
+)
 
-export const vocabulary = pgTable("vocabulary", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull(),
-  collectionId: uuid("collection_id").references(() => vocabularyCollections.id, { onDelete: "set null" }),
-  word: text().notNull(),
-  context: text().notNull(),
-  translation: text().notNull(),
-  breakdown: text(),
-  breakdownDepth: text("breakdown_depth"),
-  repetitions: integer().default(0).notNull(),
-  easeFactor: numeric().default("2.5").notNull(),
-  interval: integer().default(0).notNull(),
-  nextReview: timestamp({ withTimezone: true }).notNull(),
-  lastReviewed: timestamp({ withTimezone: true }),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("vocabulary_user_id_idx").on(t.userId),
-  index("vocabulary_next_review_idx").on(t.nextReview)
-])
+export const vocabulary = pgTable(
+  "vocabulary",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text().notNull(),
+    collectionId: uuid("collection_id").references(() => vocabularyCollections.id, {
+      onDelete: "set null",
+    }),
+    word: text().notNull(),
+    context: text().notNull(),
+    translation: text().notNull(),
+    breakdown: text(),
+    breakdownDepth: text("breakdown_depth"),
+    repetitions: integer().default(0).notNull(),
+    easeFactor: numeric().default("2.5").notNull(),
+    interval: integer().default(0).notNull(),
+    nextReview: timestamp({ withTimezone: true }).notNull(),
+    lastReviewed: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("vocabulary_user_id_idx").on(t.userId),
+    index("vocabulary_next_review_idx").on(t.nextReview),
+  ],
+)
 
 export const progressSummary = pgTable("progress_summary", {
   id: uuid().defaultRandom().primaryKey(),
@@ -452,58 +522,83 @@ export const llmModels = pgTable("llm_models", {
   /** Fallback-chain position. Every query also sorts by `value` as a tiebreaker. */
   sortOrder: integer().notNull().default(0),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp({ withTimezone: true }).defaultNow().$onUpdate(() => new Date()).notNull(),
+  updatedAt: timestamp({ withTimezone: true })
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
 })
 
-export const taxiExamSets = pgTable("taxi_exam_sets", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-  title: text().notNull(),
-  difficulty: text().notNull(),
-  provider: text().notNull().default("openrouter"),
-  model: text().notNull(),
-  questionCount: integer("question_count").notNull(),
-  customPrompt: text("custom_prompt"),
-  status: text().notNull().default("ready"),
-  sourceSetId: uuid("source_set_id"),
-  questions: jsonb().notNull(),
-  duplicateWarnings: jsonb("duplicate_warnings"),
-  semanticDuplicateCheck: boolean("semantic_duplicate_check").notNull().default(false),
-  generationStatus: text("generation_status").notNull().default("generating"), // generating, complete, partial, failed
-  bankSectionId: text("bank_section_id"),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  acceptedAt: timestamp({ withTimezone: true }),
-}, (t) => [
-  index("taxi_exam_sets_user_created_idx").on(t.userId, t.createdAt),
-  index("taxi_exam_sets_user_status_idx").on(t.userId, t.status),
-  index("taxi_exam_sets_user_bank_section_idx").on(t.userId, t.bankSectionId, t.createdAt),
-])
+export const taxiExamSets = pgTable(
+  "taxi_exam_sets",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    title: text().notNull(),
+    difficulty: text().notNull(),
+    provider: text().notNull().default("openrouter"),
+    model: text().notNull(),
+    questionCount: integer("question_count").notNull(),
+    customPrompt: text("custom_prompt"),
+    status: text().notNull().default("ready"),
+    sourceSetId: uuid("source_set_id"),
+    questions: jsonb().notNull(),
+    duplicateWarnings: jsonb("duplicate_warnings"),
+    semanticDuplicateCheck: boolean("semantic_duplicate_check").notNull().default(false),
+    generationStatus: text("generation_status").notNull().default("generating"), // generating, complete, partial, failed
+    bankSectionId: text("bank_section_id"),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    acceptedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    index("taxi_exam_sets_user_created_idx").on(t.userId, t.createdAt),
+    index("taxi_exam_sets_user_status_idx").on(t.userId, t.status),
+    index("taxi_exam_sets_user_bank_section_idx").on(t.userId, t.bankSectionId, t.createdAt),
+  ],
+)
 
-export const taxiExamQuestionBank = pgTable("taxi_exam_question_bank", {
-  id: uuid().defaultRandom().primaryKey(),
-  sectionId: text("section_id").notNull(),
-  difficulty: text().notNull().default("normal"),
-  questionId: text("question_id").notNull(),
-  question: jsonb().notNull(),
-  sourceSetId: uuid("source_set_id"), // Nullable for direct-to-bank generation
-  sourceQuestionId: text("source_question_id").notNull(),
-  createdBy: text("created_by").notNull().references(() => user.id, { onDelete: "restrict" }),
-  acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
-  reviewedAt: timestamp("reviewed_at", { withTimezone: true }), // Null until an admin clears the "needs review" tag
-  status: text().notNull().default("published"),
-  stemKey: text("stem_key"), // Normalized stem; the whole-bank duplicate guard keys on this
-  // Left over from the embedding near-duplicate guard, which taxi_exam_question_tail
-  // replaced. Nothing reads or writes it; kept so no migration drops stored vectors.
-  embedding: jsonb(),
-}, (t) => [
-  uniqueIndex("taxi_exam_question_bank_source_question_uq").on(t.sourceSetId, t.sourceQuestionId),
-  // Backstop for the whole-bank duplicate guard: one published question per stem.
-  uniqueIndex("taxi_exam_question_bank_stem_key_published_uq").on(t.stemKey).where(sql`${t.status} = 'published'`),
-  index("taxi_exam_question_bank_section_status_idx").on(t.sectionId, t.status),
-  index("taxi_exam_question_bank_section_status_accepted_idx").on(t.sectionId, t.status, t.acceptedAt),
-  index("taxi_exam_question_bank_section_difficulty_status_idx").on(t.sectionId, t.difficulty, t.status),
-  index("taxi_exam_question_bank_accepted_at_idx").on(t.acceptedAt),
-])
+export const taxiExamQuestionBank = pgTable(
+  "taxi_exam_question_bank",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    sectionId: text("section_id").notNull(),
+    difficulty: text().notNull().default("normal"),
+    questionId: text("question_id").notNull(),
+    question: jsonb().notNull(),
+    sourceSetId: uuid("source_set_id"), // Nullable for direct-to-bank generation
+    sourceQuestionId: text("source_question_id").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }), // Null until an admin clears the "needs review" tag
+    status: text().notNull().default("published"),
+    stemKey: text("stem_key"), // Normalized stem; the whole-bank duplicate guard keys on this
+    // Left over from the embedding near-duplicate guard, which taxi_exam_question_tail
+    // replaced. Nothing reads or writes it; kept so no migration drops stored vectors.
+    embedding: jsonb(),
+  },
+  (t) => [
+    uniqueIndex("taxi_exam_question_bank_source_question_uq").on(t.sourceSetId, t.sourceQuestionId),
+    // Backstop for the whole-bank duplicate guard: one published question per stem.
+    uniqueIndex("taxi_exam_question_bank_stem_key_published_uq")
+      .on(t.stemKey)
+      .where(sql`${t.status} = 'published'`),
+    index("taxi_exam_question_bank_section_status_idx").on(t.sectionId, t.status),
+    index("taxi_exam_question_bank_section_status_accepted_idx").on(
+      t.sectionId,
+      t.status,
+      t.acceptedAt,
+    ),
+    index("taxi_exam_question_bank_section_difficulty_status_idx").on(
+      t.sectionId,
+      t.difficulty,
+      t.status,
+    ),
+    index("taxi_exam_question_bank_accepted_at_idx").on(t.acceptedAt),
+  ],
+)
 
 /**
  * Dedupe index for the question bank: the normalized tail of every saved question's
@@ -514,50 +609,66 @@ export const taxiExamQuestionBank = pgTable("taxi_exam_question_bank", {
  * two published questions in the same section and difficulty cannot share a tail, while
  * the same tail is allowed across difficulties.
  */
-export const taxiExamQuestionTail = pgTable("taxi_exam_question_tail", {
-  id: uuid().defaultRandom().primaryKey(),
-  sectionId: text("section_id").notNull(),
-  difficulty: text("difficulty").notNull(),
-  questionId: text("question_id").notNull(),
-  tail: text("tail").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  uniqueIndex("taxi_exam_question_tail_question_uq").on(t.questionId),
-  uniqueIndex("taxi_exam_question_tail_scope_uq").on(t.sectionId, t.difficulty, t.tail),
-])
+export const taxiExamQuestionTail = pgTable(
+  "taxi_exam_question_tail",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    sectionId: text("section_id").notNull(),
+    difficulty: text("difficulty").notNull(),
+    questionId: text("question_id").notNull(),
+    tail: text("tail").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("taxi_exam_question_tail_question_uq").on(t.questionId),
+    uniqueIndex("taxi_exam_question_tail_scope_uq").on(t.sectionId, t.difficulty, t.tail),
+  ],
+)
 
-export const taxiExamQuestionHelp = pgTable("taxi_exam_question_help", {
-  id: uuid().defaultRandom().primaryKey(),
-  setId: uuid("set_id").notNull().references(() => taxiExamSets.id, { onDelete: "cascade" }),
-  questionId: text("question_id").notNull(),
-  /** `{ literal, logical }` for the question stem. */
-  questionTranslation: jsonb("question_translation"),
-  /** `[{ optionId, literal, logical }]`, one per answer. */
-  optionTranslations: jsonb("option_translations"),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("taxi_exam_question_help_set_question_idx").on(t.setId, t.questionId),
-])
+export const taxiExamQuestionHelp = pgTable(
+  "taxi_exam_question_help",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    setId: uuid("set_id")
+      .notNull()
+      .references(() => taxiExamSets.id, { onDelete: "cascade" }),
+    questionId: text("question_id").notNull(),
+    /** `{ literal, logical }` for the question stem. */
+    questionTranslation: jsonb("question_translation"),
+    /** `[{ optionId, literal, logical }]`, one per answer. */
+    optionTranslations: jsonb("option_translations"),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("taxi_exam_question_help_set_question_idx").on(t.setId, t.questionId)],
+)
 
-export const taxiExamAttempts = pgTable("taxi_exam_attempts", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-  setId: uuid("set_id").notNull().references(() => taxiExamSets.id, { onDelete: "cascade" }),
-  status: text().notNull().default("in_progress"),
-  timeLimitMinutes: integer("time_limit_minutes").notNull().default(0),
-  currentQuestionIndex: integer("current_question_index").notNull().default(0),
-  answers: jsonb().notNull(),
-  startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  deadlineAt: timestamp({ withTimezone: true }),
-  pausedAt: timestamp({ withTimezone: true }),
-  remainingSeconds: integer("remaining_seconds"),
-  finishedAt: timestamp({ withTimezone: true }),
-  correctCount: integer("correct_count"),
-  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-}, (t) => [
-  index("taxi_exam_attempts_user_status_idx").on(t.userId, t.status),
-  index("taxi_exam_attempts_set_id_idx").on(t.setId),
-])
+export const taxiExamAttempts = pgTable(
+  "taxi_exam_attempts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    setId: uuid("set_id")
+      .notNull()
+      .references(() => taxiExamSets.id, { onDelete: "cascade" }),
+    status: text().notNull().default("in_progress"),
+    timeLimitMinutes: integer("time_limit_minutes").notNull().default(0),
+    currentQuestionIndex: integer("current_question_index").notNull().default(0),
+    answers: jsonb().notNull(),
+    startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    deadlineAt: timestamp({ withTimezone: true }),
+    pausedAt: timestamp({ withTimezone: true }),
+    remainingSeconds: integer("remaining_seconds"),
+    finishedAt: timestamp({ withTimezone: true }),
+    correctCount: integer("correct_count"),
+    updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("taxi_exam_attempts_user_status_idx").on(t.userId, t.status),
+    index("taxi_exam_attempts_set_id_idx").on(t.setId),
+  ],
+)
 
 export const appSettingsRelations = relations(appSettings, ({ one }) => ({
   user: one(user, { fields: [appSettings.userId], references: [user.id] }),
@@ -650,27 +761,31 @@ export const chatbotMessagesRelations = relations(chatbotMessages, ({ one }) => 
  * interrupts the job regardless, which is what makes a persisted count meaningless rather
  * than merely redundant.
  */
-export const jobs = pgTable("jobs", {
-  id: uuid().defaultRandom().primaryKey(),
-  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
-  /** "taxi-generate" | "test-generate" | "lecture-extract" | "tts-synthesize" | "tutorial-generate" */
-  type: text().notNull(),
-  /** queued | running | done | failed */
-  status: text().notNull().default("queued"),
-  /** Shown in the tray, e.g. "20 questions — Traffic rules". */
-  label: text().notNull(),
-  /** Progress denominator; 0 when the job has no countable steps. */
-  total: integer().notNull().default(0),
-  /** Whatever the caller needs to act on a finished job, e.g. `{ sessionId }`. */
-  result: jsonb(),
-  /** Set only on failure. "interrupted" marks a job orphaned by a restart. */
-  error: text(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  startedAt: timestamp({ withTimezone: true }),
-  finishedAt: timestamp({ withTimezone: true }),
-}, (t) => [
-  index("jobs_user_id_created_at_idx").on(t.userId, t.createdAt),
-])
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** "taxi-generate" | "test-generate" | "lecture-extract" | "tts-synthesize" | "tutorial-generate" */
+    type: text().notNull(),
+    /** queued | running | done | failed */
+    status: text().notNull().default("queued"),
+    /** Shown in the tray, e.g. "20 questions — Traffic rules". */
+    label: text().notNull(),
+    /** Progress denominator; 0 when the job has no countable steps. */
+    total: integer().notNull().default(0),
+    /** Whatever the caller needs to act on a finished job, e.g. `{ sessionId }`. */
+    result: jsonb(),
+    /** Set only on failure. "interrupted" marks a job orphaned by a restart. */
+    error: text(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    startedAt: timestamp({ withTimezone: true }),
+    finishedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [index("jobs_user_id_created_at_idx").on(t.userId, t.createdAt)],
+)
 
 /**
  * One person handing one piece of their own content to one other person.
@@ -689,35 +804,43 @@ export const jobs = pgTable("jobs", {
  * same person. Postgres counts NULLs as distinct, so a lecture share places no constraint
  * on the test columns.
  */
-export const contentShares = pgTable("content_shares", {
-  id: uuid().defaultRandom().primaryKey(),
-  lectureId: uuid().references(() => lectures.id, { onDelete: "cascade" }),
-  testSessionId: uuid().references(() => testSessions.id, { onDelete: "cascade" }),
-  taxiSetId: uuid().references(() => taxiExamSets.id, { onDelete: "cascade" }),
-  fromUserId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
-  toUserId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
-  /** The sharer's own words, shown in the recipient's notification. */
-  note: text(),
-  /** pending | accepted | declined */
-  status: text().notNull().default("pending"),
-  /**
-   * The recipient's own copy, once they accept a test or a taxi set.
-   *
-   * Null for a lecture, where accepting grants access to the original instead of copying
-   * it — a lecture owns uploaded files in S3 and duplicating those is not sharing. Also
-   * null while the share is pending. No FK: a recipient deleting their copy is not a
-   * reason to lose the record that they were given it.
-   */
-  copyId: uuid(),
-  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  /** When the recipient accepted or declined. Null while pending. */
-  respondedAt: timestamp({ withTimezone: true }),
-  /** When the sharer read the answer. Null means their notification is still unread. */
-  sharerSeenAt: timestamp({ withTimezone: true }),
-}, (t) => [
-  uniqueIndex("content_shares_to_lecture_uq").on(t.toUserId, t.lectureId),
-  uniqueIndex("content_shares_to_test_uq").on(t.toUserId, t.testSessionId),
-  uniqueIndex("content_shares_to_taxi_set_uq").on(t.toUserId, t.taxiSetId),
-  index("content_shares_to_user_status_idx").on(t.toUserId, t.status),
-  index("content_shares_from_user_created_idx").on(t.fromUserId, t.createdAt),
-])
+export const contentShares = pgTable(
+  "content_shares",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    lectureId: uuid().references(() => lectures.id, { onDelete: "cascade" }),
+    testSessionId: uuid().references(() => testSessions.id, { onDelete: "cascade" }),
+    taxiSetId: uuid().references(() => taxiExamSets.id, { onDelete: "cascade" }),
+    fromUserId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    toUserId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** The sharer's own words, shown in the recipient's notification. */
+    note: text(),
+    /** pending | accepted | declined */
+    status: text().notNull().default("pending"),
+    /**
+     * The recipient's own copy, once they accept a test or a taxi set.
+     *
+     * Null for a lecture, where accepting grants access to the original instead of copying
+     * it — a lecture owns uploaded files in S3 and duplicating those is not sharing. Also
+     * null while the share is pending. No FK: a recipient deleting their copy is not a
+     * reason to lose the record that they were given it.
+     */
+    copyId: uuid(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    /** When the recipient accepted or declined. Null while pending. */
+    respondedAt: timestamp({ withTimezone: true }),
+    /** When the sharer read the answer. Null means their notification is still unread. */
+    sharerSeenAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("content_shares_to_lecture_uq").on(t.toUserId, t.lectureId),
+    uniqueIndex("content_shares_to_test_uq").on(t.toUserId, t.testSessionId),
+    uniqueIndex("content_shares_to_taxi_set_uq").on(t.toUserId, t.taxiSetId),
+    index("content_shares_to_user_status_idx").on(t.toUserId, t.status),
+    index("content_shares_from_user_created_idx").on(t.fromUserId, t.createdAt),
+  ],
+)

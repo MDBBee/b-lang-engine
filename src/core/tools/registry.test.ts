@@ -88,9 +88,11 @@ describe("tool access policy", () => {
 
   it("offers an admin the whole catalogue, and only reads when writes are excluded", () => {
     expect(toolsForRole("admin", { includeWrites: true })).toHaveLength(allTools().length)
-    expect(toolsForRole("admin", { includeWrites: false }).map((tool) => tool.name).sort()).toEqual(
-      [...READ_ONLY, ...STUDENT_READ_ONLY, ...ADMIN_READ_ONLY].sort(),
-    )
+    expect(
+      toolsForRole("admin", { includeWrites: false })
+        .map((tool) => tool.name)
+        .sort(),
+    ).toEqual([...READ_ONLY, ...STUDENT_READ_ONLY, ...ADMIN_READ_ONLY].sort())
   })
 
   it("gates admin tools by exact role match", () => {
@@ -135,7 +137,9 @@ describe("tool declarations", () => {
 describe("streamed tool calls", () => {
   it("concatenates argument fragments and keeps the id and name", () => {
     const accumulator = new ToolCallAccumulator()
-    accumulator.add([{ index: 0, id: "call_1", function: { name: "list_questions", arguments: '{"sec' } }])
+    accumulator.add([
+      { index: 0, id: "call_1", function: { name: "list_questions", arguments: '{"sec' } },
+    ])
     accumulator.add([{ index: 0, function: { arguments: 'tionId":"customer-service"}' } }])
 
     const [call] = accumulator.list()

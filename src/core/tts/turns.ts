@@ -52,7 +52,10 @@ export function speakerTurns(passage: string): Turn[] {
  * configured, or one speaker, everything uses that voice; a third speaker cycles back to
  * the first, which is better than falling silent.
  */
-export function assignVoices(turns: Turn[], voices: string[]): Array<Turn & { voice: string | null }> {
+export function assignVoices(
+  turns: Turn[],
+  voices: string[],
+): Array<Turn & { voice: string | null }> {
   const usable = voices.filter(Boolean)
   if (!usable.length) return turns.map((turn) => ({ ...turn, voice: null }))
 

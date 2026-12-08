@@ -35,12 +35,6 @@ router.post("/collections", requireAuth, async (req: AuthRequest, res: Response)
   res.status(201).json({ collection })
 })
 
-router.put("/collections/:id", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
-
-router.delete("/collections/:id", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
-
-router.get("/due", (_req, res) => res.status(410).json({ error: "Removed", code: "GONE" }))
-
 // GET /api/vocabulary - Get all user vocabulary with filters
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
@@ -53,7 +47,13 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
 router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
   const input = createVocabularySchema.parse(req.body)
-  const entry = await createVocabulary(userId, input.word, input.context, input.translation, input.collectionId)
+  const entry = await createVocabulary(
+    userId,
+    input.word,
+    input.context,
+    input.translation,
+    input.collectionId,
+  )
   res.status(201).json({ vocabulary: entry })
 })
 
@@ -75,13 +75,18 @@ router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 // POST /api/vocabulary/:id/breakdown - Generate a deep/shallow grammar breakdown
-router.post("/:id/breakdown", requireAuth, rateLimitModelCalls(), async (req: AuthRequest, res: Response) => {
-  const id = req.params.id as string
-  const userId = req.user!.id
-  const { depth } = generateBreakdownSchema.parse(req.body)
-  const entry = await saveVocabularyBreakdown(id, userId, depth)
-  res.json({ vocabulary: entry })
-})
+router.post(
+  "/:id/breakdown",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const id = req.params.id as string
+    const userId = req.user!.id
+    const { depth } = generateBreakdownSchema.parse(req.body)
+    const entry = await saveVocabularyBreakdown(id, userId, depth)
+    res.json({ vocabulary: entry })
+  },
+)
 
 // POST /api/vocabulary/review - Review a vocabulary word (SM-2)
 router.post("/review", requireAuth, async (req: AuthRequest, res: Response) => {

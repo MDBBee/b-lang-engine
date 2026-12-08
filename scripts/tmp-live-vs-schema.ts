@@ -43,7 +43,9 @@ for (const value of Object.values(schema)) {
 }
 
 const schemaNames = new Set(
-  Object.values(schema).filter((v) => v instanceof PgTable).map((v) => getTableConfig(v as PgTable).name),
+  Object.values(schema)
+    .filter((v) => v instanceof PgTable)
+    .map((v) => getTableConfig(v as PgTable).name),
 )
 for (const table of live.keys()) {
   if (!schemaNames.has(table) && !table.startsWith("__drizzle")) {

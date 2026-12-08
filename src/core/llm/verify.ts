@@ -32,7 +32,10 @@ type OpenRouterModel = {
   architecture?: { input_modalities?: Modality[] }
   input_modalities?: Modality[]
   supported_parameters?: string[]
-  output_modalities?: Array<{ type?: string; supported_parameters?: Record<string, unknown> | string[] }>
+  output_modalities?: Array<{
+    type?: string
+    supported_parameters?: Record<string, unknown> | string[]
+  }>
 }
 
 export type DeclaredCapabilities = {
@@ -59,7 +62,11 @@ export type ProbeResult = {
 }
 
 export class VerifyError extends Error {
-  constructor(message: string, public code: string, public status = 400) {
+  constructor(
+    message: string,
+    public code: string,
+    public status = 400,
+  ) {
     super(message)
     this.name = "VerifyError"
   }
@@ -94,10 +101,13 @@ function messageOf(error: unknown): string {
 }
 
 /** One unauthenticated GET returning every model OpenRouter lists for the given application. */
-export async function fetchOpenRouterModels(application: LlmApplication = "text-vision"): Promise<OpenRouterModel[]> {
-  const urls = application === "audio-tts"
-    ? [OPENROUTER_TTS_MODELS_URL, OPENROUTER_TTS_DEDICATED_URL]
-    : [OPENROUTER_MODELS_URL]
+export async function fetchOpenRouterModels(
+  application: LlmApplication = "text-vision",
+): Promise<OpenRouterModel[]> {
+  const urls =
+    application === "audio-tts"
+      ? [OPENROUTER_TTS_MODELS_URL, OPENROUTER_TTS_DEDICATED_URL]
+      : [OPENROUTER_MODELS_URL]
   for (const url of urls) {
     try {
       const response = await fetch(url)
@@ -122,14 +132,20 @@ export async function fetchOpenRouterModels(application: LlmApplication = "text-
  */
 async function fetchDedicatedSpeechModels(): Promise<OpenRouterModel[]> {
   const response = await fetch(OPENROUTER_TTS_DEDICATED_URL)
-  if (!response.ok) throw new VerifyError("OpenRouter speech model list is unavailable.", "DECLARE_FAILED", 502)
+  if (!response.ok)
+    throw new VerifyError("OpenRouter speech model list is unavailable.", "DECLARE_FAILED", 502)
   const payload = (await response.json()) as { data?: OpenRouterModel[] }
   return payload.data ?? []
 }
 
 /** Stage 1: read the provider's declared capabilities from OpenRouter's public list. */
-export async function declareModel(value: string, application: LlmApplication = "text-vision"): Promise<DeclaredCapabilities> {
-  const model = (await fetchOpenRouterModels(application)).find((candidate) => candidate.id === value)
+export async function declareModel(
+  value: string,
+  application: LlmApplication = "text-vision",
+): Promise<DeclaredCapabilities> {
+  const model = (await fetchOpenRouterModels(application)).find(
+    (candidate) => candidate.id === value,
+  )
   if (!model) {
     throw new VerifyError(`${value} is not in OpenRouter's model list.`, "MODEL_NOT_LISTED", 404)
   }
@@ -184,7 +200,9 @@ function enumValues(params: Record<string, unknown> | undefined, name: string): 
  * enum — Fish Audio takes a reference id from the caller's own voice library instead of a
  * fixed set, so an empty list here means "ask the provider", not "no voices".
  */
-async function declaredSpeechParams(value: string): Promise<DeclaredCapabilities["declaredTtsParams"]> {
+async function declaredSpeechParams(
+  value: string,
+): Promise<DeclaredCapabilities["declaredTtsParams"]> {
   const models = await fetchDedicatedSpeechModels()
   let entry: OpenRouterModel | undefined
   for (const id of lookupIds(value)) {
@@ -193,25 +211,36 @@ async function declaredSpeechParams(value: string): Promise<DeclaredCapabilities
   }
   if (!entry) return { voices: [], formats: [] }
 
-  const params = (entry.output_modalities ?? []).find((m) => m?.type === "speech")?.supported_parameters
-  const record = params && typeof params === "object" && !Array.isArray(params)
-    ? (params as Record<string, unknown>)
-    : undefined
+  const params = (entry.output_modalities ?? []).find(
+    (m) => m?.type === "speech",
+  )?.supported_parameters
+  const record =
+    params && typeof params === "object" && !Array.isArray(params)
+      ? (params as Record<string, unknown>)
+      : undefined
 
   return { voices: enumValues(record, "voice"), formats: enumValues(record, "response_format") }
 }
 
 /** Read one OpenRouter list entry into the columns the catalogue stores. */
 function modalityTypes(modalities: Modality[] | undefined): string[] {
-  return (modalities ?? []).map((entry) => (typeof entry === "string" ? entry : entry?.type ?? "")).filter(Boolean)
+  return (modalities ?? [])
+    .map((entry) => (typeof entry === "string" ? entry : (entry?.type ?? "")))
+    .filter(Boolean)
 }
 
-function declaredFrom(model: OpenRouterModel, value: string, application: LlmApplication = "text-vision"): DeclaredCapabilities {
+function declaredFrom(
+  model: OpenRouterModel,
+  value: string,
+  application: LlmApplication = "text-vision",
+): DeclaredCapabilities {
   // The dedicated TTS endpoint nests supported_parameters under output_modalities;
   // the filtered catalog exposes them at the top level.
   const topLevelParams = model.supported_parameters ?? []
   const nestedParams = (model.output_modalities ?? []).flatMap((entry) =>
-    entry?.supported_parameters && typeof entry.supported_parameters === "object" && !Array.isArray(entry.supported_parameters)
+    entry?.supported_parameters &&
+    typeof entry.supported_parameters === "object" &&
+    !Array.isArray(entry.supported_parameters)
       ? Object.keys(entry.supported_parameters)
       : Array.isArray(entry?.supported_parameters)
         ? (entry.supported_parameters as string[])
@@ -219,7 +248,9 @@ function declaredFrom(model: OpenRouterModel, value: string, application: LlmApp
   )
   const params = topLevelParams.length ? topLevelParams : nestedParams
 
-  const inputModalities = modalityTypes(model.architecture?.input_modalities ?? model.input_modalities)
+  const inputModalities = modalityTypes(
+    model.architecture?.input_modalities ?? model.input_modalities,
+  )
   // OpenRouter titles read "OpenAI: GPT-4o-mini"; fall back to the id prefix.
   const [titleVendor, ...titleRest] = (model.name ?? "").split(": ")
   const hasVendor = titleRest.length > 0
@@ -237,14 +268,22 @@ function declaredFrom(model: OpenRouterModel, value: string, application: LlmApp
 }
 
 /** Stage 2: prove each capability with one real call. TTS models skip chat probes. */
-async function probeTts(value: string, declared: DeclaredCapabilities | null, notes: Record<string, string>): Promise<ProbeVerdict> {
+async function probeTts(
+  value: string,
+  declared: DeclaredCapabilities | null,
+  notes: Record<string, string>,
+): Promise<ProbeVerdict> {
   const params = declared?.declaredTtsParams
   const voices = params?.voices ?? []
   const formats = params?.formats ?? []
   // The same preference the synthesiser uses, so a passing probe proves the call the app
   // will actually make: mp3 where offered, otherwise pcm, which is wrapped as WAV.
   const voice = voices[0]
-  const format = formats.includes("mp3") ? "mp3" : formats.includes("pcm") ? "pcm" : (formats[0] ?? "mp3")
+  const format = formats.includes("mp3")
+    ? "mp3"
+    : formats.includes("pcm")
+      ? "pcm"
+      : (formats[0] ?? "mp3")
 
   const apiKey = await apiKeyFor(value)
   try {
@@ -277,7 +316,11 @@ async function probeTts(value: string, declared: DeclaredCapabilities | null, no
   }
 }
 
-export async function probeModel(value: string, application: LlmApplication = "text-vision", declared?: DeclaredCapabilities): Promise<ProbeResult> {
+export async function probeModel(
+  value: string,
+  application: LlmApplication = "text-vision",
+  declared?: DeclaredCapabilities,
+): Promise<ProbeResult> {
   const notes: Record<string, string> = {}
   if (application === "audio-tts") {
     const ttsVerdict = await probeTts(value, declared ?? null, notes)
@@ -297,28 +340,41 @@ export async function probeModel(value: string, application: LlmApplication = "t
   const probedVision = await probeVision(client, value, notes)
   const probedStreaming = await probeStreaming(client, value, notes)
 
-  return { probedToolCalling, probedStructuredOutputs, probedVision, probedStreaming, probedTts: "inconclusive", notes }
+  return {
+    probedToolCalling,
+    probedStructuredOutputs,
+    probedVision,
+    probedStreaming,
+    probedTts: "inconclusive",
+    notes,
+  }
 }
 
-async function probeTools(client: OpenAI, model: string, notes: Record<string, string>): Promise<ProbeVerdict> {
+async function probeTools(
+  client: OpenAI,
+  model: string,
+  notes: Record<string, string>,
+): Promise<ProbeVerdict> {
   try {
     const response = await client.chat.completions.create({
       model,
       max_tokens: 64,
       tool_choice: "required",
-      tools: [{
-        type: "function",
-        function: {
-          name: "report_color",
-          description: "Report a single color by name.",
-          parameters: {
-            type: "object",
-            properties: { color: { type: "string" } },
-            required: ["color"],
-            additionalProperties: false,
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "report_color",
+            description: "Report a single color by name.",
+            parameters: {
+              type: "object",
+              properties: { color: { type: "string" } },
+              required: ["color"],
+              additionalProperties: false,
+            },
           },
         },
-      }],
+      ],
       messages: [{ role: "user", content: "Use report_color to report the color red." }],
     })
     const call = response.choices[0]?.message?.tool_calls?.[0]
@@ -334,7 +390,11 @@ async function probeTools(client: OpenAI, model: string, notes: Record<string, s
   }
 }
 
-async function probeStructuredOutputs(client: OpenAI, model: string, notes: Record<string, string>): Promise<ProbeVerdict> {
+async function probeStructuredOutputs(
+  client: OpenAI,
+  model: string,
+  notes: Record<string, string>,
+): Promise<ProbeVerdict> {
   try {
     // Matches real generation: json_schema + OpenRouter's require_parameters, so a
     // provider that silently drops response_format is caught here, not in production.
@@ -376,7 +436,11 @@ async function probeStructuredOutputs(client: OpenAI, model: string, notes: Reco
   }
 }
 
-async function probeVision(client: OpenAI, model: string, notes: Record<string, string>): Promise<ProbeVerdict> {
+async function probeVision(
+  client: OpenAI,
+  model: string,
+  notes: Record<string, string>,
+): Promise<ProbeVerdict> {
   // A 2x2 solid red PNG. We verify the model *accepts* image input and answers; we
   // cannot reliably verify what it saw across every model, so this is a weaker proof.
   const redPng =
@@ -385,13 +449,15 @@ async function probeVision(client: OpenAI, model: string, notes: Record<string, 
     const response = await client.chat.completions.create({
       model,
       max_tokens: 16,
-      messages: [{
-        role: "user",
-        content: [
-          { type: "text", text: "Reply with one word for the dominant color." },
-          { type: "image_url", image_url: { url: redPng } },
-        ],
-      }],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Reply with one word for the dominant color." },
+            { type: "image_url", image_url: { url: redPng } },
+          ],
+        },
+      ],
     })
     const content = response.choices[0]?.message?.content
     if (!content || !content.trim()) {
@@ -405,7 +471,11 @@ async function probeVision(client: OpenAI, model: string, notes: Record<string, 
   }
 }
 
-async function probeStreaming(client: OpenAI, model: string, notes: Record<string, string>): Promise<ProbeVerdict> {
+async function probeStreaming(
+  client: OpenAI,
+  model: string,
+  notes: Record<string, string>,
+): Promise<ProbeVerdict> {
   try {
     const stream = await client.chat.completions.create({
       model,
@@ -485,7 +555,10 @@ export async function verifyModel(value: string): Promise<LlmModel> {
  *
  * Rows already declared are left alone, so this never overwrites an admin's Verify.
  */
-export async function declareUndeclaredModels(): Promise<{ declared: string[]; missing: string[] }> {
+export async function declareUndeclaredModels(): Promise<{
+  declared: string[]
+  missing: string[]
+}> {
   const rows = await db
     .select({ value: llmModels.value, application: llmModels.application })
     .from(llmModels)
@@ -510,15 +583,31 @@ export async function declareUndeclaredModels(): Promise<{ declared: string[]; m
     const capabilities = declaredFrom(entry, value, app)
     if (app === "audio-tts") {
       try {
-        const single = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${value}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-        const speechModality = (single as { data?: OpenRouterModel } | null)?.data?.output_modalities?.find((m) => m?.type === "speech")
+        const single = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${value}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+        const speechModality = (
+          single as { data?: OpenRouterModel } | null
+        )?.data?.output_modalities?.find((m) => m?.type === "speech")
         const params = speechModality?.supported_parameters
-        const voices = params && typeof params === "object" && !Array.isArray(params) && params.voice && typeof params.voice === "object" && "values" in params.voice
-          ? (params.voice as { values?: string[] }).values ?? []
-          : []
-        const formats = params && typeof params === "object" && !Array.isArray(params) && params.response_format && typeof params.response_format === "object" && "values" in params.response_format
-          ? (params.response_format as { values?: string[] }).values ?? []
-          : []
+        const voices =
+          params &&
+          typeof params === "object" &&
+          !Array.isArray(params) &&
+          params.voice &&
+          typeof params.voice === "object" &&
+          "values" in params.voice
+            ? ((params.voice as { values?: string[] }).values ?? [])
+            : []
+        const formats =
+          params &&
+          typeof params === "object" &&
+          !Array.isArray(params) &&
+          params.response_format &&
+          typeof params.response_format === "object" &&
+          "values" in params.response_format
+            ? ((params.response_format as { values?: string[] }).values ?? [])
+            : []
         capabilities.declaredTtsParams = { voices, formats }
       } catch {
         capabilities.declaredTtsParams = null

@@ -1,6 +1,6 @@
-import type { NextFunction, Request, Response } from 'express';
-import { ZodError } from 'zod';
-import { StorageError } from '../storage/s3.js';
+import type { NextFunction, Request, Response } from "express"
+import { ZodError } from "zod"
+import { StorageError } from "../storage/s3.js"
 
 /**
  * The one place a thrown error becomes an HTTP response.
@@ -16,16 +16,16 @@ export function errorHandler() {
     // there is no error document to send. End the response rather than returning and
     // leaving the socket open for the client to wait on.
     if (res.headersSent) {
-      res.end();
-      return;
+      res.end()
+      return
     }
 
     if (err instanceof ZodError) {
       res.status(400).json({
-        error: err.issues?.[0]?.message || 'Validation failed',
-        code: 'VALIDATION_ERROR',
-      });
-      return;
+        error: err.issues?.[0]?.message || "Validation failed",
+        code: "VALIDATION_ERROR",
+      })
+      return
     }
 
     /**
@@ -38,15 +38,15 @@ export function errorHandler() {
      * and key while doing so.
      */
     if (err instanceof StorageError) {
-      console.error(`[${req.method} ${req.originalUrl}] ${err.code}:`, err);
-      const missing = err.statusCode === 403 || err.statusCode === 404;
+      console.error(`[${req.method} ${req.originalUrl}] ${err.code}:`, err)
+      const missing = err.statusCode === 403 || err.statusCode === 404
       res.status(missing ? 404 : 502).json({
         error: missing
-          ? 'That file is no longer available.'
-          : 'File storage is unavailable. Please try again.',
-        code: missing ? 'FILE_NOT_FOUND' : 'STORAGE_UNAVAILABLE',
-      });
-      return;
+          ? "That file is no longer available."
+          : "File storage is unavailable. Please try again.",
+        code: missing ? "FILE_NOT_FOUND" : "STORAGE_UNAVAILABLE",
+      })
+      return
     }
 
     // `status` is typed loosely on purpose: Better Auth throws errors carrying
@@ -54,8 +54,8 @@ export function errorHandler() {
     // `number` let it reach res.status(), which threw
     // `TypeError: Invalid status code` *inside* this handler. The terminal handler
     // crashing means the client gets a dropped socket instead of { error, code }.
-    const anyErr = err as Error & { status?: unknown; statusCode?: unknown; code?: string };
-    const code = anyErr.code ?? 'INTERNAL_ERROR';
+    const anyErr = err as Error & { status?: unknown; statusCode?: unknown; code?: string }
+    const code = anyErr.code ?? "INTERNAL_ERROR"
 
     /**
      * A `status` is honoured only on an error this app raised, which `code` identifies.
@@ -69,10 +69,8 @@ export function errorHandler() {
      * is where that now lives. The status is left on the error, because
      * `isRateLimitError` reads it.
      */
-    const ours = typeof anyErr.code === 'string';
-    const status = ours
-      ? httpStatus(anyErr.status) ?? httpStatus(anyErr.statusCode) ?? 500
-      : 500;
+    const ours = typeof anyErr.code === "string"
+    const status = ours ? (httpStatus(anyErr.status) ?? httpStatus(anyErr.statusCode) ?? 500) : 500
 
     // A 5xx message is written for us, not for the caller: provider errors, driver
     // errors and storage errors all carry infrastructure detail — bucket names, keys,
@@ -80,18 +78,18 @@ export function errorHandler() {
     // while describing the inside of the server. Logged in full, answered in one line.
     // 4xx messages are deliberate and still travel: they say what to do differently.
     if (status >= 500) {
-      console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err);
+      console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err)
       // The code is kept: it names the class of failure without describing the
       // internals, and the view already branches on it.
-      res.status(status).json({ error: FIVE_HUNDRED_MESSAGE, code });
-      return;
+      res.status(status).json({ error: FIVE_HUNDRED_MESSAGE, code })
+      return
     }
 
     res.status(status).json({
-      error: err.message || 'Request failed',
+      error: err.message || "Request failed",
       code,
-    });
-  };
+    })
+  }
 }
 
 /**
@@ -102,11 +100,11 @@ export function errorHandler() {
  * is phrased as advice rather than as "Internal Server Error", which named the kind of
  * failure and told the reader nothing to do about it.
  */
-const FIVE_HUNDRED_MESSAGE = 'Something went wrong on our side. Please try again.';
+const FIVE_HUNDRED_MESSAGE = "Something went wrong on our side. Please try again."
 
 /** A value usable as an HTTP status, or undefined so the caller can fall back to 500. */
 function httpStatus(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599
+  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599
     ? value
-    : undefined;
+    : undefined
 }

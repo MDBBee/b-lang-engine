@@ -23,7 +23,12 @@ function run(err: unknown) {
   const req = { method: "GET", originalUrl: "/api/thing" } as Request
 
   errorHandler()(err as Error, req, res, vi.fn())
-  return { res, status: (res.status as ReturnType<typeof vi.fn>).mock.calls[0]?.[0], body: json.mock.calls[0]?.[0], end }
+  return {
+    res,
+    status: (res.status as ReturnType<typeof vi.fn>).mock.calls[0]?.[0],
+    body: json.mock.calls[0]?.[0],
+    end,
+  }
 }
 
 const zodError = () => {
@@ -68,7 +73,10 @@ describe("errorHandler", () => {
   it("replaces a 5xx message but keeps the code", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const { status, body } = run(
-      Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:5432"), { status: 502, code: "UPSTREAM" }),
+      Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:5432"), {
+        status: 502,
+        code: "UPSTREAM",
+      }),
     )
     expect(status).toBe(502)
     expect(body.code).toBe("UPSTREAM")
@@ -89,9 +97,12 @@ describe("errorHandler", () => {
    */
   it("ignores a status on an error carrying no code, so a provider 401 is a 500", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const providerError = Object.assign(new Error('401 {"error":{"message":"No auth credentials found"}}'), {
-      status: 401,
-    })
+    const providerError = Object.assign(
+      new Error('401 {"error":{"message":"No auth credentials found"}}'),
+      {
+        status: 401,
+      },
+    )
     const { status, body } = run(providerError)
     expect(status).toBe(500)
     expect(body.code).toBe("INTERNAL_ERROR")
@@ -127,7 +138,12 @@ describe("errorHandler", () => {
     const json = vi.fn()
     const end = vi.fn()
     const res = { headersSent: true, status: vi.fn(), json, end } as unknown as Response
-    errorHandler()(new Error("mid-stream"), { method: "GET", originalUrl: "/x" } as Request, res, vi.fn())
+    errorHandler()(
+      new Error("mid-stream"),
+      { method: "GET", originalUrl: "/x" } as Request,
+      res,
+      vi.fn(),
+    )
     expect(end).toHaveBeenCalledOnce()
     expect(json).not.toHaveBeenCalled()
   })

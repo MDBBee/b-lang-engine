@@ -1,0 +1,9 @@
+dist
+drizzle
+corpus1
+corpus2
+logs
+node_modules
+pnpm-lock.yaml
+*.md
+*.yaml

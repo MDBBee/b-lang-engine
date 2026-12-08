@@ -5,7 +5,11 @@ import { announceJobsChanged, cancelJob, FINISHED_STATUSES } from "../../core/jo
 import { logDevelopmentEvent } from "../../core/logging.js"
 
 export class JobError extends Error {
-  constructor(message: string, readonly code: string, readonly status = 400) {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly status = 400,
+  ) {
     super(message)
     this.name = "JobError"
   }
@@ -69,7 +73,12 @@ export async function deleteJobsAsAdmin(
   const removable = found.filter((row) => finished.includes(row.status))
 
   if (removable.length > 0) {
-    await db.delete(jobs).where(inArray(jobs.id, removable.map((row) => row.id)))
+    await db.delete(jobs).where(
+      inArray(
+        jobs.id,
+        removable.map((row) => row.id),
+      ),
+    )
     announceOwners(removable.map((row) => row.userId))
   }
 

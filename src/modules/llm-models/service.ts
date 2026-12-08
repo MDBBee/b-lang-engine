@@ -115,16 +115,31 @@ export async function deleteModel(id: string): Promise<void> {
 
 /** Fetch the dedicated TTS catalog entry (voices, formats, speed range) for one model. */
 export async function getTtsDetails(id: string): Promise<unknown> {
-  const [row] = await db.select({ value: llmModels.value }).from(llmModels).where(eq(llmModels.id, id)).limit(1)
+  const [row] = await db
+    .select({ value: llmModels.value })
+    .from(llmModels)
+    .where(eq(llmModels.id, id))
+    .limit(1)
   if (!row) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
-  const response = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${encodeURIComponent(row.value)}`)
-  if (!response.ok) throw new LlmModelError("Could not load TTS details from OpenRouter.", "TTS_DETAILS_FAILED", 502)
+  const response = await fetch(
+    `https://openrouter.ai/api/v1/audio/speech/models/${encodeURIComponent(row.value)}`,
+  )
+  if (!response.ok)
+    throw new LlmModelError(
+      "Could not load TTS details from OpenRouter.",
+      "TTS_DETAILS_FAILED",
+      502,
+    )
   return response.json()
 }
 
 /** Declare + probe one model's capabilities and persist the verdicts. */
 export async function verifyModelById(id: string): Promise<LlmModelView> {
-  const [row] = await db.select({ value: llmModels.value }).from(llmModels).where(eq(llmModels.id, id)).limit(1)
+  const [row] = await db
+    .select({ value: llmModels.value })
+    .from(llmModels)
+    .where(eq(llmModels.id, id))
+    .limit(1)
   if (!row) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
   const verified = await verifyModel(row.value)
   return { ...verified, capableFor: capableTasks(verified) }

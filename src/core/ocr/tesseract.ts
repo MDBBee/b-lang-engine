@@ -30,11 +30,3 @@ export async function recognizeText(buffer: Buffer): Promise<string> {
   jobCount++
   return data.text
 }
-
-export async function terminateOcr(): Promise<void> {
-  if (worker) {
-    await worker.terminate()
-    worker = null
-    jobCount = 0
-  }
-}

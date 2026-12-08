@@ -16,10 +16,7 @@ import { logDevelopmentEvent, logLLMResponse } from "../logging.js"
 async function visionModel(): Promise<string> {
   const [model] = await getModelList("vision")
   if (!model) {
-    throw new VisionError(
-      "No model in the catalogue can describe images.",
-      "VISION_NO_MODEL",
-    )
+    throw new VisionError("No model in the catalogue can describe images.", "VISION_NO_MODEL")
   }
   return model
 }
@@ -70,7 +67,7 @@ export async function describeImage(imageBuffer: Buffer): Promise<string> {
     })
     throw new VisionError(
       `Vision API failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-      "VISION_API_FAILED"
+      "VISION_API_FAILED",
     )
   }
 }

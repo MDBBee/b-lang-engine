@@ -32,7 +32,9 @@ const URL_LIFETIME_SECONDS = 6 * 60 * 60
  * recomputed and compared rather than looked up.
  */
 export function audioKeyFor(text: string, voice: Voice): string {
-  const hash = createHash("sha256").update(`${voiceVersion(voice)}|${text.trim()}`).digest("hex")
+  const hash = createHash("sha256")
+    .update(`${voiceVersion(voice)}|${text.trim()}`)
+    .digest("hex")
   return `${env.AWS_S3_PREFIX}/tts/fi/${hash}.${voiceFormat(voice).extension}`
 }
 
@@ -131,7 +133,11 @@ async function synthesize(text: string, voice: Voice): Promise<Buffer> {
       )
     }
     // Piper has one voice, so a dialogue's labels are only stripped, never assigned.
-    return synthesizeFinnish(speakerTurns(text).map((turn) => turn.text).join(" "))
+    return synthesizeFinnish(
+      speakerTurns(text)
+        .map((turn) => turn.text)
+        .join(" "),
+    )
   }
 
   const apiKey = await apiKeyFor(voice.model)

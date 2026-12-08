@@ -96,7 +96,10 @@ export function parseTranslation(markdown: string): string | null {
     const trimmed = line.trim()
     if (trimmed.startsWith("##")) break
     // Drop a list marker or blockquote the model may add, then markdown emphasis.
-    const cleaned = trimmed.replace(/^[-*>\s]+/, "").replace(/[*_`]/g, "").trim()
+    const cleaned = trimmed
+      .replace(/^[-*>\s]+/, "")
+      .replace(/[*_`]/g, "")
+      .trim()
     if (cleaned) return cleaned.slice(0, 500)
   }
   return null
@@ -139,7 +142,8 @@ export async function generateVocabularyBreakdown({
   factory.logRequest({ model, operation, messages, temperature: 0.3, maxTokens })
   const startedAt = Date.now()
   const completion = await factory.executeWithRetry(
-    () => client.chat.completions.create({ model, temperature: 0.3, max_tokens: maxTokens, messages }),
+    () =>
+      client.chat.completions.create({ model, temperature: 0.3, max_tokens: maxTokens, messages }),
     { model, operation },
   )
   const content = completion.choices[0]?.message?.content?.trim()

@@ -9,12 +9,7 @@
  */
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import {
-  lectureFiles,
-  lectures,
-  testSessions,
-  user,
-} from "../../core/database/schema.js"
+import { lectureFiles, lectures, testSessions, user } from "../../core/database/schema.js"
 import { purgeLecture } from "../lectures/service.js"
 
 export type SharedEntry = {
@@ -31,12 +26,22 @@ export type SharedEntry = {
 export async function listSharedContent(): Promise<SharedEntry[]> {
   const [sharedLectures, sharedTests] = await Promise.all([
     db
-      .select({ id: lectures.id, name: lectures.name, owner: user.email, createdAt: lectures.createdAt })
+      .select({
+        id: lectures.id,
+        name: lectures.name,
+        owner: user.email,
+        createdAt: lectures.createdAt,
+      })
       .from(lectures)
       .leftJoin(user, eq(lectures.userId, user.id))
       .where(eq(lectures.isDefault, true)),
     db
-      .select({ id: testSessions.id, name: testSessions.name, owner: user.email, createdAt: testSessions.startedAt })
+      .select({
+        id: testSessions.id,
+        name: testSessions.name,
+        owner: user.email,
+        createdAt: testSessions.startedAt,
+      })
       .from(testSessions)
       .leftJoin(user, eq(testSessions.userId, user.id))
       .where(eq(testSessions.isDefault, true)),
@@ -44,19 +49,32 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
 
   const fileCounts = sharedLectures.length
     ? await db
-      .select({ lectureId: lectureFiles.lectureId, c: count() })
-      .from(lectureFiles)
-      .where(inArray(lectureFiles.lectureId, sharedLectures.map((row) => row.id)))
-      .groupBy(lectureFiles.lectureId)
+        .select({ lectureId: lectureFiles.lectureId, c: count() })
+        .from(lectureFiles)
+        .where(
+          inArray(
+            lectureFiles.lectureId,
+            sharedLectures.map((row) => row.id),
+          ),
+        )
+        .groupBy(lectureFiles.lectureId)
     : []
   const filesByLecture = new Map(fileCounts.map((row) => [row.lectureId, Number(row.c)]))
 
   const copyCounts = sharedTests.length
     ? await db
-      .select({ templateId: testSessions.templateId, c: count() })
-      .from(testSessions)
-      .where(and(isNotNull(testSessions.templateId), inArray(testSessions.templateId, sharedTests.map((row) => row.id))))
-      .groupBy(testSessions.templateId)
+        .select({ templateId: testSessions.templateId, c: count() })
+        .from(testSessions)
+        .where(
+          and(
+            isNotNull(testSessions.templateId),
+            inArray(
+              testSessions.templateId,
+              sharedTests.map((row) => row.id),
+            ),
+          ),
+        )
+        .groupBy(testSessions.templateId)
     : []
   const copiesByTest = new Map(copyCounts.map((row) => [row.templateId, Number(row.c)]))
 
@@ -78,7 +96,9 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
       createdAt: row.createdAt.toISOString(),
     })),
   ]
-  return entries.sort((a, b) => (a.kind === b.kind ? b.createdAt.localeCompare(a.createdAt) : a.kind === "lecture" ? -1 : 1))
+  return entries.sort((a, b) =>
+    a.kind === b.kind ? b.createdAt.localeCompare(a.createdAt) : a.kind === "lecture" ? -1 : 1,
+  )
 }
 
 /** How much public content exists, for the study-statistics box. */

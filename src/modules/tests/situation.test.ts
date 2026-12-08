@@ -19,7 +19,9 @@ describe("withoutAnswerLeak", () => {
   })
 
   it("catches an inflected form through its stem", () => {
-    expect(withoutAnswerLeak("Opettajan ja opiskelijan keskustelu.", ["Opettaja"], "Opettaja")).toBeNull()
+    expect(
+      withoutAnswerLeak("Opettajan ja opiskelijan keskustelu.", ["Opettaja"], "Opettaja"),
+    ).toBeNull()
   })
 
   it("ignores short function words shared by chance", () => {

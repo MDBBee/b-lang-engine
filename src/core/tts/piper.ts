@@ -36,7 +36,11 @@ const require = createRequire(import.meta.url)
 const SPEAKING_RATE = 1.0
 
 export class TtsError extends Error {
-  constructor(message: string, readonly code: string, readonly status = 500) {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly status = 500,
+  ) {
     super(message)
     this.name = "TtsError"
   }

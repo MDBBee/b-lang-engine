@@ -112,7 +112,8 @@ export function findTool(name: string): ToolDefinition | undefined {
  */
 export function toolsForRole(role: string, options: { includeWrites: boolean }): ToolDefinition[] {
   return allTools().filter(
-    (tool) => toolAllowed(tool.access, role) && (options.includeWrites || isReadOnlyTool(tool.name)),
+    (tool) =>
+      toolAllowed(tool.access, role) && (options.includeWrites || isReadOnlyTool(tool.name)),
   )
 }
 
@@ -161,7 +162,8 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     name: "list_sections",
     title: "List exam sections",
     access: "auth",
-    description: "The five taxi-exam sections with how many approved questions each holds, split by difficulty.",
+    description:
+      "The five taxi-exam sections with how many approved questions each holds, split by difficulty.",
     request: () => ({ method: "GET", path: "/api/taxi-exam/bank/sections" }),
     extract: (payload) => field(payload, "sections"),
   },
@@ -237,7 +239,11 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     ].join(" "),
     inputSchema: {
       sectionId: taxiExamSectionIdSchema,
-      focus: z.string().max(200).optional().describe("Narrows the keyword search, e.g. a topic or term."),
+      focus: z
+        .string()
+        .max(200)
+        .optional()
+        .describe("Narrows the keyword search, e.g. a topic or term."),
     },
     request: (args) => ({
       method: "GET",
@@ -260,7 +266,13 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     ].join(" "),
     inputSchema: {
       sectionId: taxiExamSectionIdSchema.optional().describe("Omit for the whole bank."),
-      limit: z.number().int().min(1).max(50).optional().describe("How many questions to return. Default 25."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("How many questions to return. Default 25."),
     },
     request: (args) => ({
       method: "GET",
@@ -327,7 +339,11 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
       count: z.number().int().min(1).max(10),
       model: z.string().min(1).max(200).optional(),
     },
-    request: (args) => ({ method: "POST", path: "/api/taxi-exam/bank/questions/generate", body: args }),
+    request: (args) => ({
+      method: "POST",
+      path: "/api/taxi-exam/bank/questions/generate",
+      body: args,
+    }),
   },
   {
     name: "update_question",
