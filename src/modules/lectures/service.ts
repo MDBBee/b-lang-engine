@@ -20,8 +20,7 @@ import {
   uploadBuffer,
   getFileUrl,
 } from "../../core/storage/s3.js"
-import { parsePdf } from "../../core/pdf/parser.js"
-import { recognizeText } from "../../core/ocr/tesseract.js"
+import { captionableImages, extractDocument } from "../../core/extract/liteparse.js"
 import { describeImage } from "../../core/vision/llm.js"
 import type { CreateLectureInput } from "./validation.js"
 
@@ -391,9 +390,21 @@ export async function extractFileContent(
     const buffer = await downloadBuffer(storageKey)
 
     if (/\.(png|jpe?g|webp)$/i.test(title)) {
-      const ocrText = await recognizeText(buffer)
+      // The original bytes, never a re-encode. Converting to PNG first costs accuracy:
+      // measured 1108 -> 1018 characters on a phone photo and 1494 -> 1433 on a webp,
+      // because the re-encode drops the density the raster was tagged with. PNG input is
+      // unaffected either way, which is what made this easy to miss. All three formats
+      // the upload allowlist accepts parse natively, webp included.
+      //
+      // `text`, not `markdown`: a two-column vocabulary page reflows into prose as
+      // markdown and stays aligned as text. A PDF wants the opposite, below.
+      const document = await extractDocument(buffer)
+      const ocrText = document.pages.map((page) => page.text).join("\n\n")
+      // describeImage alone needs PNG, because it builds a `data:image/png` URL.
       const pngBuffer = await sharp(buffer).png().toBuffer()
       const visionDescription = await describeImageSafe(pngBuffer)
+      // The fallback is load-bearing: a photograph carrying no text OCRs to nothing, and
+      // an empty `extractedText` on a lecture's only file fails generation outright.
       const extractedText = ocrText.trim() || visionDescription.trim()
 
       await updateExtractedText(fileId, extractedText)
@@ -403,7 +414,7 @@ export async function extractFileContent(
     }
 
     // Text and Markdown need no extraction: the file is already the text. Decoded here
-    // rather than handed to parsePdf below, which is what every non-image file would
+    // rather than handed to the parser below, which is what every non-image file would
     // otherwise reach.
     if (/\.(txt|md|markdown)$/i.test(title)) {
       // Editors on Windows prepend a byte-order mark, which would otherwise show up as
@@ -415,24 +426,34 @@ export async function extractFileContent(
       return
     }
 
-    const parsed = await parsePdf(buffer)
+    const document = await extractDocument(buffer)
 
-    await updateExtractedText(fileId, parsed.markdown)
+    // Markdown here, because a multi-column page reflows correctly as markdown and
+    // splices its columns together as plain text.
+    await updateExtractedText(fileId, document.pages.map((page) => page.markdown).join("\n\n"))
 
-    for (const image of parsed.images) {
+    for (const image of captionableImages(document)) {
       // Between images, not mid-image: each one is an OCR pass plus a vision call, so this
       // is where a cancelled job can actually stop. Thrown rather than returned, because
       // the queue reads a throw plus an aborted signal as "cancelled" — returning would
       // record the extraction as finished with images still unread.
       if (signal?.aborted) throw new Error("Extraction cancelled")
 
+      // An embedded raster keeps its own encoding - jpg as often as png - while both the
+      // upload and describeImage state PNG. The OCR pass below reads the original bytes
+      // for the same reason the image branch above does.
+      const pngBuffer = await sharp(image.bytes).png().toBuffer()
       const imageStorageKey = `${storageKey}/images/${crypto.randomUUID().slice(0, 8)}.png`
-      await uploadBuffer(imageStorageKey, image.imageData, "image/png")
+      await uploadBuffer(imageStorageKey, pngBuffer, "image/png")
 
-      const ocrText = await recognizeText(image.imageData)
-      const visionDescription = await describeImageSafe(image.imageData)
+      const imageDocument = await extractDocument(image.bytes)
+      const ocrText = imageDocument.pages
+        .map((page) => page.text)
+        .join(" ")
+        .trim()
+      const visionDescription = await describeImageSafe(pngBuffer)
 
-      await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.pageNumber)
+      await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.page)
     }
 
     await updateExtractionStatus(fileId, "completed")

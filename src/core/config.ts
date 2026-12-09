@@ -37,8 +37,26 @@ const envSchema = z.object({
   /** Comma-separated: every origin this engine is reachable at. */
   ENGINE_PUBLIC_URL: z.string().optional(),
   COOKIE_DOMAIN: z.string().optional(),
-  /** Directory holding `fin.traineddata.gz`. Unset, tesseract.js fetches it from a CDN. */
-  OCR_LANG_PATH: z.string().optional(),
+  /**
+   * Directory *containing* `ocria-nano/`, the OCR model `core/extract/liteparse.ts`
+   * parses with. Read by the parser straight from the environment, so this schema entry
+   * exists to declare it rather than to pass it on - but anything absent from the schema
+   * is invisible to the app, which is why it is here. Unset, the parser looks in
+   * LOCALAPPDATA or HOME, which is right for a developer machine and wrong in a container.
+   */
+  LITEPARSE_MODEL_DIR: z.string().optional(),
+  /**
+   * How many documents may be extracted at once, each in its own worker process.
+   *
+   * This is the app's largest memory lever and the default is deliberately the cautious
+   * end of it. Measured in the production image with `docker stats`, three uploads
+   * arriving together: **1 worker peaks at 439 MiB and takes 25.5s; 2 peak at 705 MiB and
+   * take 18.2s.** So the second worker buys 7 seconds on simultaneous uploads and costs
+   * 266 MiB, and an instance that cannot spare that is killed outright - taking
+   * authentication and every other route down with extraction, since the queue is
+   * in-process. Raise it once the instance's memory is known.
+   */
+  LITEPARSE_POOL_SIZE: z.coerce.number().int().min(1).max(8).default(1),
   TTS_MODEL_DIR: z.string().default("models/vits-piper-fi_FI-harri-medium-int8"),
   TTS_THREADS: z.coerce.number().int().min(1).max(8).default(2),
   JOB_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(12),

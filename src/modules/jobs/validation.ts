@@ -32,3 +32,35 @@ export const retentionBodySchema = z.object({
     .min(1, "Keep jobs for at least one day")
     .max(365, "A year is the longest this keeps jobs"),
 })
+
+/**
+ * A queue setting: a whole number, or null to go back to the environment default.
+ *
+ * Ceilings are deliberately low and differ by field. The lanes bound waiting rather than
+ * spending, so a high `generate` is merely optimistic — but `parserWorkers` is the memory
+ * lever for the whole instance, measured at ~440 MiB for one worker and ~705 MiB for two,
+ * and an instance killed for exceeding its memory takes authentication and every running
+ * job with it. 8 is already far past what any plan this runs on can hold.
+ */
+const slot = (max: number, label: string) =>
+  z
+    .number()
+    .int(`${label} must be a whole number`)
+    .min(1, `${label} must be at least 1`)
+    .max(max, `${label} cannot be more than ${max}`)
+    .nullable()
+
+export const queueSettingsBodySchema = z
+  .object({
+    jobGenerateConcurrency: slot(64, "The generation limit").optional(),
+    jobOcrConcurrency: slot(16, "The extraction limit").optional(),
+    jobVoiceConcurrency: slot(16, "The speech limit").optional(),
+    parserWorkers: slot(8, "Parser workers").optional(),
+    ttsThreads: slot(8, "Speech threads").optional(),
+  })
+  // Partial, so the panel saves one field without overwriting the rest — but an empty
+  // body is a no-op the caller did not mean, and answering 200 to it would look like a
+  // save that silently did nothing.
+  .refine((body) => Object.keys(body).length > 0, {
+    message: "Give at least one setting to change",
+  })

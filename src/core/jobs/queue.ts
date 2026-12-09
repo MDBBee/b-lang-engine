@@ -37,14 +37,78 @@ export const JOB_LANES = {
 
 export type JobType = keyof typeof JOB_LANES
 
-const lanes = {
+export type LaneName = (typeof JOB_LANES)[JobType]
+
+/**
+ * What each lane runs at when nothing has configured it.
+ *
+ * Exported because an admin may now override these in `app_settings`, and a blank field
+ * there has to be able to say what it falls back to. Keeping the numbers in one place is
+ * what stops the settings panel showing a default the queue is not actually using.
+ */
+export const LANE_DEFAULTS = {
   /** Waiting on OpenRouter. Bounded by memory and the model's rate limit. */
-  generate: new PQueue({ concurrency: env.JOB_CONCURRENCY }),
-  /** tesseract.js threads internally, so a few at once is plenty. */
-  ocr: new PQueue({ concurrency: 3 }),
+  generate: env.JOB_CONCURRENCY,
+  /**
+   * Extraction. The real ceiling is the parser worker processes, which each parse holds
+   * for its duration, so this bound only decides how many wait in line.
+   */
+  ocr: 3,
   /** Synthesis is genuinely CPU-bound; this caps cores, with TTS_THREADS each. */
-  voice: new PQueue({ concurrency: 2 }),
-} satisfies Record<(typeof JOB_LANES)[JobType], PQueue>
+  voice: 2,
+} satisfies Record<LaneName, number>
+
+const lanes = {
+  generate: new PQueue({ concurrency: LANE_DEFAULTS.generate }),
+  ocr: new PQueue({ concurrency: LANE_DEFAULTS.ocr }),
+  voice: new PQueue({ concurrency: LANE_DEFAULTS.voice }),
+} satisfies Record<LaneName, PQueue>
+
+export type LaneSnapshot = {
+  lane: LaneName
+  /** How many may run at once. */
+  concurrency: number
+  /** Running right now. */
+  running: number
+  /** Waiting for a slot. */
+  waiting: number
+}
+
+/**
+ * What each lane is doing right now, for the admin queue panel.
+ *
+ * Read straight off the live `PQueue` objects, so it costs no query and is always the
+ * truth rather than a count derived from job rows — a row says `running`, but only the
+ * lane knows whether that job holds a slot or is still waiting for one.
+ *
+ * `running` is a count of lane slots, not of work in flight. Extraction holds its slot
+ * while it waits for one of the `LITEPARSE_POOL_SIZE` parser processes, so an `ocr`
+ * figure above that number includes parses that have not begun.
+ */
+/**
+ * Changes how many jobs a lane runs at once, now, without a restart.
+ *
+ * `PQueue` lets its concurrency be raised or lowered on a live queue: raising it starts
+ * waiting jobs immediately, and lowering it never interrupts work already running — the
+ * extra jobs simply finish and no replacement starts until the count is back under the
+ * new limit. That is what makes an admin control over these safe to offer at all.
+ *
+ * Takes the lane rather than the job type, because the lanes are the unit the limit
+ * belongs to: three job types share `generate`, and bounding them separately would be a
+ * promise this queue cannot keep.
+ */
+export function setLaneConcurrency(lane: LaneName, concurrency: number): void {
+  lanes[lane].concurrency = concurrency
+}
+
+export function laneSnapshots(): LaneSnapshot[] {
+  return (Object.keys(lanes) as LaneName[]).map((lane) => ({
+    lane,
+    concurrency: lanes[lane].concurrency,
+    running: lanes[lane].pending,
+    waiting: lanes[lane].size,
+  }))
+}
 
 /** Statuses a job can still move on from. */
 const LIVE_STATUSES = ["queued", "running"] as const
@@ -130,7 +194,7 @@ export type JobContext = {
 export async function enqueueJob(
   input: { userId: string; type: JobType; label: string; total?: number },
   work: (context: JobContext) => Promise<unknown>,
-): Promise<{ id: string }> {
+): Promise<{ id: string; signal: AbortSignal }> {
   const [row] = await db
     .insert(jobs)
     .values({
@@ -230,7 +294,11 @@ export async function enqueueJob(
   // Never awaited, and throttled by the hook itself: enqueueing must stay a write and a
   // return, not a write and a sweep.
   afterEnqueue?.()
-  return { id: jobId }
+  // The signal comes back as well as the id, because a caller that drives a stream has to
+  // react to a cancel **before** its work starts. A listener attached inside `work` is
+  // never attached at all for a job cancelled while it waits for a lane slot — and
+  // waiting is the ordinary case now that an admin can lower a lane's limit.
+  return { id: jobId, signal: controller.signal }
 }
 
 /**

@@ -1,8 +1,10 @@
 import { createApp } from "./app.js"
 import { testingControlsAvailable, env } from "./core/config.js"
+import { modelInstalled } from "./core/extract/liteparse.js"
 import { declareUndeclaredModels } from "./core/llm/verify.js"
-import { onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
+import { laneSnapshots, onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
+import { applyLaneLimits, applyStartupTuning } from "./modules/jobs/queue-settings.js"
 
 const app = createApp()
 
@@ -51,6 +53,16 @@ app.listen(env.PORT, () => {
     )
   }
 
+  // Said at boot for the early notice, but never fatal: refusing to start over an OCR
+  // model would take authentication, tests and taxi-exam down with file extraction. The
+  // extraction path itself raises OCR_MODEL_MISSING, so an upload fails and says why
+  // while the rest of the engine serves. In a container, set LITEPARSE_MODEL_DIR.
+  if (!modelInstalled()) {
+    console.warn(
+      "[extract] the ocria-nano OCR model is not installed, so lecture file extraction will fail. Run `lit models pull ocria-nano`, or set LITEPARSE_MODEL_DIR to the directory containing it.",
+    )
+  }
+
   // The queue lives in this process, so a restart left any unfinished job stranded with
   // no function to resume. Mark those failed rather than retry them: re-running a
   // generation that was most of the way through would pay the model twice. Not awaited,
@@ -73,6 +85,23 @@ app.listen(env.PORT, () => {
     })
     .catch((error: Error) => {
       console.error(`[jobs] could not apply job retention: ${error.message}`)
+    })
+
+  // The admin's queue tuning. The three lane limits could be applied at any time, but the
+  // parser pool and the Piper voice are each built on first use and then cached, so a
+  // stored value only means anything if it is in place before the first upload or the
+  // first Play — which is why this runs at boot rather than lazily. Not awaited, like the
+  // rest: an unreachable database must not stop the engine serving, and every lane is
+  // already running on the environment default until this lands.
+  Promise.all([applyLaneLimits(), applyStartupTuning()])
+    .then(() => {
+      const depths = laneSnapshots()
+        .map((lane) => `${lane.lane}=${lane.concurrency}`)
+        .join(" ")
+      console.log(`[jobs] lane limits ${depths}`)
+    })
+    .catch((error: Error) => {
+      console.error(`[jobs] could not apply queue settings, using defaults: ${error.message}`)
     })
 
   // Ask the provider what the catalogue's never-declared models support, so their

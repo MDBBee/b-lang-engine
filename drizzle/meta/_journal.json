@@ -64,6 +64,13 @@
       "when": 1796727451310,
       "tag": "0008_careless_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796804155192,
+      "tag": "0009_square_deathbird",
+      "breakpoints": true
     }
   ]
 }

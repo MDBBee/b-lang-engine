@@ -16,6 +16,7 @@ import { createRequire } from "node:module"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { env } from "../config.js"
+import { ttsThreads } from "../runtime-tuning.js"
 
 /** 22050 Hz mono — whatever the model reports is what gets encoded. */
 type GeneratedAudio = { samples: Float32Array; sampleRate: number }
@@ -81,7 +82,8 @@ function load(): Promise<OfflineTts> {
     return await sherpa.OfflineTts.createAsync({
       model: {
         vits: { model, tokens, dataDir },
-        numThreads: env.TTS_THREADS,
+        // See `runtime-tuning.ts`: the voice is cached, so this is read once.
+        numThreads: ttsThreads(),
         debug: false,
         provider: "cpu",
       },

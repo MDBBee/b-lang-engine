@@ -233,10 +233,48 @@ rules distinguish *law* from *regulation* from *supporting, not law*, and gate w
 may back a question at all. The production image copies the corpus explicitly — adding a
 source means editing the `Dockerfile` too, or it is simply absent at runtime.
 
-**Extraction.** One convergence point: S3 download → images through Tesseract OCR then vision
-captioning; PDFs through `unpdf`, with every embedded image uploaded and captioned. Status
-transitions are written at each stage, and a picture-per-page PDF is the heaviest job the
-service runs.
+**Extraction.** One convergence point: S3 download → one `core/extract/liteparse.ts` call per
+file, then vision captioning. LiteParse with the OCRia-nano-1 model does the OCR, the layout
+and the tables together, in worker processes; an image stores `page.text` (a two-column
+vocabulary page stays aligned) and a PDF stores `page.markdown` (a multi-column page reflows
+instead of splicing). Status transitions are written at each stage.
+
+**The parser gets the uploaded bytes, never a re-encode** — converting to PNG first costs
+1108 → 1018 characters on a phone photo and 1494 → 1433 on a webp, while a PNG input is
+unaffected either way. All three accepted formats parse natively, webp included. `sharp`
+still runs for `describeImage`, which needs a `data:image/png` URL.
+
+It replaced `unpdf` + `tesseract.js`, because two of the three defects measured were parsing
+defects and no OCR engine change alone would have touched them: a scanned PDF yielded **0**
+characters and failed generation with `TUTORIAL_NO_CONTENT`, and `kokeet_697114.pdf` rendered
+`Antopäivä:`, `Voimaantulopäivä:` and `Voimassa:` with **empty values**. Both are fixed;
+`scripts/tmp-liteparse-bench.ts` re-measures either claim. Both old modules, their two
+dependencies and `OCR_LANG_PATH` were removed on 2026-12-08, once the replacement was
+verified.
+
+**`LITEPARSE_POOL_SIZE` is the memory lever and defaults to 1.** Three uploads arriving
+together peak at **439 MiB** with one worker and **705 MiB** with two, for 25.5s against
+18.2s. The engine itself idles at **117 MiB**, so the whole app lands near **500 MiB with
+one worker and ~790 MiB with two** — meaning a 512 MB instance does not reliably fit even
+one, and only a larger instance fixes that. The job queue runs inside this process, so an
+instance killed for memory loses sign-in with it, and a file whose extraction failed is
+permanently dead, as there is no re-extract endpoint.
+
+**The model must be in the image.** `tesseract.js` used to fetch its own model from a CDN,
+so extraction worked anywhere; nothing downloads anything now. An engine not built from
+this `Dockerfile` fails every upload with `OCR_MODEL_MISSING`.
+
+An empty `LITEPARSE_MODEL_DIR` is worse than an unset one - the parser searches `""` rather
+than its default, so no model is found - and Compose's `env_file` overrides the image's own
+`ENV`, so `liteparse.ts` deletes the variable when it is empty and `.env.example` keeps it
+commented out rather than blank.
+
+`captionableImages` bounds what gets a paid vision call — the old loop captioned every
+embedded raster, and `kokeet_697114.pdf` carries the same masthead on 7 pages, so that was
+7 calls where 1 will do. Parsing is slower than reading a text layer (4-6s against 0.3s for a
+6-9 page PDF) and runs in the `ocr` lane; worst-case event-loop lag over eight files fell
+from 198ms to 19ms. In the built container, sustained parsing peaks at **558 MiB** and 337%
+CPU for the whole process tree, and a 15-page PDF takes 13-19s against 6.5s on the host.
 
 **Speech.** Finnish audio is synthesised locally by Piper via `sherpa-onnx-node` **1.x** — do
 not bump the major, as v2 dropped the built-in espeak-ng frontend. Cloud voices are available
@@ -493,7 +531,8 @@ below; no values are published in this repository.
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | See [Storage portability](#storage-portability) |
 | `AWS_S3_PREFIX` | `my-private-apps` | Key prefix |
 | `OPENROUTER_API_KEY` | — | Inference |
-| `OCR_LANG_PATH` | — | Directory holding `fin.traineddata.gz`. Unset, tesseract.js downloads the 9 MB model from a CDN on first OCR and caches it in the working directory. The image ships it and sets this |
+| `LITEPARSE_MODEL_DIR` | — | Directory *containing* `ocria-nano/`, the OCR model. Unset, the parser looks in `LOCALAPPDATA`/`HOME`, which is right locally and wrong in a container. The image ships the model and sets this; without it every upload fails `OCR_MODEL_MISSING` while the rest of the engine serves |
+| `LITEPARSE_POOL_SIZE` | `1` | Files extracted at once, one worker process each. The largest memory lever: measured in the production image with three uploads at once, **1 worker peaks at 439 MiB / 25.5s, 2 at 705 MiB / 18.2s**. The queue is in-process, so running out of memory loses sign-in too, not just uploads |
 | `TTS_MODEL_DIR` | `models/vits-piper-…` | Voice weights on disk |
 | `TTS_THREADS` | `2` | 1–8 |
 | `JOB_CONCURRENCY` | `12` | 1–64. Width of the `generate` lane |

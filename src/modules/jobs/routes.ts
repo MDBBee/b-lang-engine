@@ -1,13 +1,21 @@
 import { Router } from "express"
 import type { Response } from "express"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { listAllJobs, listJobs, watchJobs, progressSnapshot } from "../../core/jobs/queue.js"
+import {
+  laneSnapshots,
+  listAllJobs,
+  listJobs,
+  watchJobs,
+  progressSnapshot,
+} from "../../core/jobs/queue.js"
 import { cancelOwnJob, deleteJobsAsAdmin } from "./service.js"
 import { getJobRetentionDays, setJobRetentionDays } from "./retention.js"
+import { queueSettingsView, saveQueueSettings } from "./queue-settings.js"
 import {
   deleteJobsBodySchema,
   jobIdSchema,
   jobHistoryQuerySchema,
+  queueSettingsBodySchema,
   retentionBodySchema,
 } from "./validation.js"
 
@@ -74,6 +82,29 @@ router.get("/retention", requireAuth, requireAdmin, async (_req: AuthRequest, re
 router.patch("/retention", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   const { days } = retentionBodySchema.parse(req.body)
   res.json(await setJobRetentionDays(days))
+})
+
+// GET /api/jobs/lanes - how busy each lane is right now.
+//
+// Admin-only because it reports the whole instance rather than the caller's own work, and
+// deliberately not part of the SSE stream: it is read when the panel is opened, so an
+// idle app sends nothing. Costs no query — `laneSnapshots` reads the live queue objects.
+router.get("/lanes", requireAuth, requireAdmin, (_req: AuthRequest, res: Response) => {
+  res.json({ lanes: laneSnapshots() })
+})
+
+// GET /api/jobs/queue-settings - the saved queue tuning, what is in force, and each
+// lane's current depth. One request because an admin opening this asks both questions at
+// once: what is it set to, and is it holding anything up.
+router.get("/queue-settings", requireAuth, requireAdmin, async (_req, res: Response) => {
+  res.json(await queueSettingsView())
+})
+
+// PATCH /api/jobs/queue-settings - change one or more. The lane limits take effect as
+// they are saved; the two restart-only values are reported back as such by the GET shape
+// above, which is where the UI gets its notice from.
+router.patch("/queue-settings", requireAuth, requireAdmin, async (req, res: Response) => {
+  res.json(await saveQueueSettings(queueSettingsBodySchema.parse(req.body)))
 })
 
 /**

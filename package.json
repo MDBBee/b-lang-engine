@@ -24,6 +24,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",
     "@aws-sdk/s3-request-presigner": "^3.1185.0",
+    "@llamaindex/liteparse": "2.23.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.2.2",
     "@open-spaced-repetition/sm-2": "^0.2.1",
@@ -37,8 +38,6 @@
     "resend": "^6.42.0",
     "sharp": "^0.35.6",
     "sherpa-onnx-node": "^1.13.8",
-    "tesseract.js": "^7.0.0",
-    "unpdf": "^2.2.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -57,7 +56,6 @@
     "esbuild",
     "esbuild@0.18.20",
     "esbuild@0.19.12",
-    "esbuild@0.28.2",
-    "tesseract.js"
+    "esbuild@0.28.2"
   ]
 }

@@ -430,6 +430,31 @@ export const appSettings = pgTable("app_settings", {
    */
   maxUploadMb: integer(),
   /**
+   * How much work the in-process job queue runs at once, per lane.
+   *
+   * App-wide and read from the admin tier row, like `maxUploadMb` above. All five are
+   * nullable and null means "use the environment variable", which is what every deploy
+   * ran on before these existed — so an untouched database behaves exactly as it did, and
+   * clearing a field here hands the decision back to the Render variable rather than to a
+   * number nobody chose.
+   *
+   * The three `job*Concurrency` values are applied to the live `PQueue` objects, at boot
+   * and again the moment they are saved, so they need no restart. They bound **waiting**,
+   * not spending: a generation still costs what it costs, and `role_limits` is what caps
+   * how much of it anyone may do.
+   *
+   * `parserWorkers` and `ttsThreads` are different and the UI must say so: the parser pool
+   * and the Piper voice are each built once and cached for the life of the process, so a
+   * saved value is read at the next boot. `parserWorkers` is also the memory lever for the
+   * whole instance — measured at ~440 MiB for one worker against ~705 MiB for two — which
+   * is why it is worth an admin being able to see it at all.
+   */
+  jobGenerateConcurrency: integer(),
+  jobOcrConcurrency: integer(),
+  jobVoiceConcurrency: integer(),
+  parserWorkers: integer(),
+  ttsThreads: integer(),
+  /**
    * Operational switches for testing, app-wide like `jobRetentionDays` above and
    * read from the admin tier row for the same reason — they are nobody's personal setting.
    *

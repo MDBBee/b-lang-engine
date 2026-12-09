@@ -1,4 +1,5 @@
 import type { Response } from "express"
+import { cancelJob } from "../../core/jobs/queue.js"
 
 /**
  * Live test generations, one per student.
@@ -27,6 +28,14 @@ export type TestRun = {
   subscribers: Set<Response>
   /** Aborts the model stream when the student cancels the run. */
   abort: AbortController
+  /**
+   * The `jobs` row driving this run, once it is queued.
+   *
+   * Null for the moment between `startRun` and the enqueue returning. Cancelling needs it
+   * so that stopping the run from the page also stops the job, rather than leaving a row
+   * that reports work nothing is doing any more.
+   */
+  jobId: string | null
 }
 
 const runs = new Map<string, TestRun>()
@@ -36,8 +45,11 @@ export function getRun(userId: string): TestRun | undefined {
 }
 
 export function startRun(userId: string, total: number): TestRun {
-  const existing = runs.get(userId)
-  if (existing) existing.abort.abort()
+  // A second generation replaces the first. Routed through `cancelRun` rather than
+  // aborting the controller directly, because the old run now owns a queued job: aborting
+  // only the model stream would leave that job to start later against a dead signal and
+  // record itself failed. This also tells anyone still watching the old run that it ended.
+  if (runs.has(userId)) cancelRun(userId)
 
   const run: TestRun = {
     userId,
@@ -48,6 +60,7 @@ export function startRun(userId: string, total: number): TestRun {
     startedAt: new Date().toISOString(),
     subscribers: new Set(),
     abort: new AbortController(),
+    jobId: null,
   }
   runs.set(userId, run)
   return run
@@ -120,6 +133,10 @@ export function cancelRun(userId: string): boolean {
 
   runs.delete(userId)
   run.abort.abort()
+  // The other half of the cancel. The job's signal aborts this run, and this aborts the
+  // job — without both directions a tray Cancel would leave the model streaming and
+  // billing, or a page Cancel would record the job as finished work.
+  if (run.jobId) cancelJob(run.jobId)
   broadcast(run, "cancelled", {})
   closeRun(run)
   return true
