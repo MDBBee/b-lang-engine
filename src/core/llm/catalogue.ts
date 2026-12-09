@@ -50,6 +50,25 @@ const TASK_REQUIREMENTS: Record<LlmTask, (model: LlmModel) => boolean> = {
   "taxi-exam": (model) =>
     capable(model.declaredStructuredOutputs, model.probedStructuredOutputs) &&
     model.taxiExamBaseline !== "failed",
+  /**
+   * Translating a lesson needs JSON-schema output, and nothing more.
+   *
+   * It is its own task rather than a reuse of `taxi-exam` so that translation can be
+   * pointed at a different model from question generation — which is the whole point of
+   * `app_settings.translateModel` — without inheriting a baseline that measures something
+   * else. No `taxiExamBaseline` check for that reason: that baseline scores question
+   * generation against the Finnish legal corpus and says nothing about translating prose.
+   *
+   * **A reasoning model is allowed here, deliberately.** This requirement briefly also
+   * demanded `declaredReasoning === false`, because translating is mechanical and the
+   * measured cost of a thinking model doing it was 11 reasoning tokens per 1 of answer
+   * (see `tutorials/translation.service.ts`). That was reverted on 2026-12-09: no free
+   * OpenRouter model is both non-reasoning and JSON-schema capable, so the rule left the
+   * pool empty and translation impossible. The reasoning cost is real but it is a cost,
+   * not a fault — and `llm_models.declaredReasoning` still records which models pay it,
+   * so the choice stays visible in the Models dialog.
+   */
+  translation: (model) => capable(model.declaredStructuredOutputs, model.probedStructuredOutputs),
   vision: (model) => capable(model.declaredVision, model.probedVision),
 }
 

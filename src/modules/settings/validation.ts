@@ -5,6 +5,13 @@ const profileSchema = z.object({
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: z.enum(["openrouter", "ollama"]).optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
+  translateProvider: z.enum(["openrouter", "ollama"]).optional(),
+  // No `min(1)`, unlike every other model field: the translation pool admits only
+  // non-reasoning models and may be empty, so the engine legitimately hands the view
+  // `translateModel: ""` and the view posts it straight back. Rejecting that would 400
+  // every save — including one that only changed a chat model. Empty means "nothing
+  // chosen": `translatePair` and the eligibility check below both test truthiness.
+  translateModel: z.string().trim().max(200).optional(),
   ttsProvider: z.enum(["openrouter", "ollama", "server"]).optional(),
   ttsModel: z.string().trim().min(1).max(200).optional(),
   // Allowed to be empty or null, unlike the model: both mean "let the provider pick",
@@ -18,6 +25,13 @@ const pairs = {
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: z.enum(["openrouter", "ollama"]).optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
+  translateProvider: z.enum(["openrouter", "ollama"]).optional(),
+  // No `min(1)`, unlike every other model field: the translation pool admits only
+  // non-reasoning models and may be empty, so the engine legitimately hands the view
+  // `translateModel: ""` and the view posts it straight back. Rejecting that would 400
+  // every save — including one that only changed a chat model. Empty means "nothing
+  // chosen": `translatePair` and the eligibility check below both test truthiness.
+  translateModel: z.string().trim().max(200).optional(),
   ttsProvider: z.enum(["openrouter", "ollama", "server"]).optional(),
   ttsModel: z.string().trim().min(1).max(200).optional(),
   // Allowed to be empty or null, unlike the model: both mean "let the provider pick",

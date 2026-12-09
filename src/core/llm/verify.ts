@@ -12,7 +12,7 @@
  * "404 no endpoints support these parameters" — is a real "fail".
  */
 import OpenAI from "openai"
-import { eq, isNull } from "drizzle-orm"
+import { eq, isNull, or } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { createLLMClient } from "./client.js"
@@ -32,6 +32,8 @@ type OpenRouterModel = {
   architecture?: { input_modalities?: Modality[] }
   input_modalities?: Modality[]
   supported_parameters?: string[]
+  /** Present on 371 of 475 entries; see declaredFrom for which field is read and why. */
+  reasoning?: { default_enabled?: boolean; default_effort?: string; mandatory?: boolean }
   output_modalities?: Array<{
     type?: string
     supported_parameters?: Record<string, unknown> | string[]
@@ -45,6 +47,7 @@ export type DeclaredCapabilities = {
   declaredToolCalling: boolean
   declaredStructuredOutputs: boolean
   declaredVision: boolean
+  declaredReasoning: boolean
   pricingIn: string | null
   pricingOut: string | null
   contextWindow: number | null
@@ -260,6 +263,23 @@ function declaredFrom(
     declaredToolCalling: params.includes("tools"),
     declaredStructuredOutputs: params.includes("structured_outputs"),
     declaredVision: inputModalities.includes("image"),
+    // Does this model think when nothing asks it to? That is the question worth answering,
+    // because no caller here sends a `reasoning` parameter, so the default is what gets
+    // billed.
+    //
+    // `reasoning.default_enabled` is the provider's own answer and is preferred over
+    // `supported_parameters`, which only says the model *accepts* the parameter. Measured
+    // on 2026-12-09: google/gemma-4-26b-a4b-it accepts `reasoning` and reports
+    // `default_enabled: false`, so the parameter alone marks a model as thinking that does
+    // not. An effort of "none" is the same statement by the other field.
+    //
+    // The fallback matters too: nvidia/nemotron-3.5-super-vl reports `{mandatory: false}`
+    // with no `default_enabled`, and openrouter/free (a router) has no reasoning object at
+    // all, so for those the accepted parameter is the only signal there is.
+    declaredReasoning:
+      model.reasoning?.default_effort === "none"
+        ? false
+        : (model.reasoning?.default_enabled ?? params.includes("reasoning")),
     pricingIn: model.pricing?.prompt ?? null,
     pricingOut: model.pricing?.completion ?? null,
     contextWindow: model.context_length ?? null,
@@ -519,6 +539,7 @@ export async function verifyModel(value: string): Promise<LlmModel> {
       declaredToolCalling: declared.declaredToolCalling,
       declaredStructuredOutputs: declared.declaredStructuredOutputs,
       declaredVision: declared.declaredVision,
+      declaredReasoning: declared.declaredReasoning,
       declaredTtsParams: declared.declaredTtsParams,
       pricingIn: declared.pricingIn,
       pricingOut: declared.pricingOut,
@@ -554,17 +575,28 @@ export async function verifyModel(value: string): Promise<LlmModel> {
  * that costs real inference per model.
  *
  * Rows already declared are left alone, so this never overwrites an admin's Verify.
+ *
+ * **One exception, and it is why `declaredReasoning` is nullable.** A column added after
+ * a row was declared would never be filled by the rule above, so every existing model
+ * would read as "does not think". A row that is declared but whose `declaredReasoning` is
+ * null therefore gets *that column only* — nothing else on it is rewritten, so an admin's
+ * Verify still stands. Any future declared column wants the same treatment.
  */
 export async function declareUndeclaredModels(): Promise<{
   declared: string[]
   missing: string[]
+  filledReasoning: string[]
 }> {
   const rows = await db
-    .select({ value: llmModels.value, application: llmModels.application })
+    .select({
+      value: llmModels.value,
+      application: llmModels.application,
+      declaredAt: llmModels.declaredAt,
+    })
     .from(llmModels)
-    .where(isNull(llmModels.declaredAt))
+    .where(or(isNull(llmModels.declaredAt), isNull(llmModels.declaredReasoning)))
 
-  if (rows.length === 0) return { declared: [], missing: [] }
+  if (rows.length === 0) return { declared: [], missing: [], filledReasoning: [] }
 
   const chatListed = await fetchOpenRouterModels("text-vision")
   const ttsListed = await fetchOpenRouterModels("audio-tts")
@@ -572,8 +604,9 @@ export async function declareUndeclaredModels(): Promise<{
   const now = new Date()
   const declared: string[] = []
   const missing: string[] = []
+  const filledReasoning: string[] = []
 
-  for (const { value, application } of rows) {
+  for (const { value, application, declaredAt } of rows) {
     const app = (application ?? "text-vision") as LlmApplication
     const entry = byId.get(value)
     if (!entry) {
@@ -581,6 +614,16 @@ export async function declareUndeclaredModels(): Promise<{
       continue
     }
     const capabilities = declaredFrom(entry, value, app)
+
+    // Already declared, and here only for the null column: fill that and nothing else.
+    if (declaredAt) {
+      await db
+        .update(llmModels)
+        .set({ declaredReasoning: capabilities.declaredReasoning, updatedAt: now })
+        .where(eq(llmModels.value, value))
+      filledReasoning.push(value)
+      continue
+    }
     if (app === "audio-tts") {
       try {
         const single = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${value}`)
@@ -621,6 +664,7 @@ export async function declareUndeclaredModels(): Promise<{
         declaredToolCalling: capabilities.declaredToolCalling,
         declaredStructuredOutputs: capabilities.declaredStructuredOutputs,
         declaredVision: capabilities.declaredVision,
+        declaredReasoning: capabilities.declaredReasoning,
         declaredTtsParams: capabilities.declaredTtsParams,
         pricingIn: capabilities.pricingIn,
         pricingOut: capabilities.pricingOut,
@@ -632,5 +676,5 @@ export async function declareUndeclaredModels(): Promise<{
     declared.push(value)
   }
 
-  return { declared, missing }
+  return { declared, missing, filledReasoning }
 }

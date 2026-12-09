@@ -27,6 +27,8 @@ export class SettingsError extends Error {
 
 export const CHAT_TASK: LlmTask = "chatbot"
 export const GENERATE_TASK: LlmTask = "taxi-exam"
+/** Translating a lesson. Its own task so it can differ from GENERATE_TASK; see catalogue.ts. */
+export const TRANSLATE_TASK: LlmTask = "translation"
 
 export const ADMIN_TIER_ID = "__admin_tier__"
 export const PUBLIC_TIER_ID = "__public_tier__"
@@ -165,6 +167,8 @@ export async function getUserSettings(userId: string) {
       defaultModel: await catalogueDefault(CHAT_TASK, role),
       generateProvider: "openrouter",
       generateModel: await catalogueDefault(GENERATE_TASK, role),
+      translateProvider: "openrouter",
+      translateModel: await catalogueDefault(TRANSLATE_TASK, role),
       ttsProvider: LOCAL_TTS_PROVIDER,
       ttsModel: await defaultTtsModel(LOCAL_TTS_PROVIDER, role),
       ttsVoice: null,
@@ -173,6 +177,7 @@ export async function getUserSettings(userId: string) {
   }
 
   const savedGenerateModel = settings.generateModel ?? ""
+  const savedTranslateModel = settings.translateModel ?? ""
   const savedTtsModel = settings.ttsModel ?? ""
 
   return {
@@ -189,6 +194,14 @@ export async function getUserSettings(userId: string) {
     ))
       ? savedGenerateModel
       : await catalogueDefault(GENERATE_TASK, role),
+    translateModel: (await usable(
+      settings.translateProvider ?? "openrouter",
+      savedTranslateModel,
+      TRANSLATE_TASK,
+      role,
+    ))
+      ? savedTranslateModel
+      : await catalogueDefault(TRANSLATE_TASK, role),
     ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel, role))
       ? savedTtsModel
       : await defaultTtsModel(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, role),
@@ -221,6 +234,8 @@ export async function getModelPlacement(role?: string) {
         defaultModel: await catalogueDefault(CHAT_TASK),
         generateProvider: "openrouter",
         generateModel: await catalogueDefault(GENERATE_TASK),
+        translateProvider: "openrouter",
+        translateModel: await catalogueDefault(TRANSLATE_TASK),
         ttsProvider: LOCAL_TTS_PROVIDER,
         ttsModel: await defaultTtsModel(),
         ttsVoice: null,
@@ -228,6 +243,7 @@ export async function getModelPlacement(role?: string) {
       }
     }
     const savedGenerateModel = row.generateModel ?? ""
+    const savedTranslateModel = row.translateModel ?? ""
     const savedTtsModel = row.ttsModel ?? ""
     return {
       defaultProvider: row.defaultProvider,
@@ -238,6 +254,14 @@ export async function getModelPlacement(role?: string) {
       generateModel: (await usable(row.generateProvider, savedGenerateModel, GENERATE_TASK))
         ? savedGenerateModel
         : await catalogueDefault(GENERATE_TASK),
+      translateProvider: row.translateProvider ?? "openrouter",
+      translateModel: (await usable(
+        row.translateProvider ?? "openrouter",
+        savedTranslateModel,
+        TRANSLATE_TASK,
+      ))
+        ? savedTranslateModel
+        : await catalogueDefault(TRANSLATE_TASK),
       ttsProvider: row.ttsProvider ?? LOCAL_TTS_PROVIDER,
       ttsModel: (await usableTts(row.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel))
         ? savedTtsModel
@@ -272,6 +296,13 @@ export async function updateModelPlacement(input: {
       throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
     }
     if (
+      data.translateProvider === "openrouter" &&
+      data.translateModel &&
+      !(await isModelEnabledFor(data.translateModel, TRANSLATE_TASK))
+    ) {
+      throw new SettingsError("Choose a supported translation model", "UNSUPPORTED_TRANSLATE_MODEL")
+    }
+    if (
       data.ttsModel &&
       !(await usableTts(data.ttsProvider ?? LOCAL_TTS_PROVIDER, data.ttsModel))
     ) {
@@ -280,6 +311,10 @@ export async function updateModelPlacement(input: {
     const generatePair = {
       ...(data.generateProvider ? { generateProvider: data.generateProvider } : {}),
       ...(data.generateModel ? { generateModel: data.generateModel } : {}),
+    }
+    const translatePair = {
+      ...(data.translateProvider ? { translateProvider: data.translateProvider } : {}),
+      ...(data.translateModel ? { translateModel: data.translateModel } : {}),
     }
     // Voices test `!== undefined`, not truthiness: an empty choice means "let the
     // provider pick" and has to be able to clear a voice already saved.
@@ -296,6 +331,7 @@ export async function updateModelPlacement(input: {
         defaultProvider: data.defaultProvider,
         defaultModel: data.defaultModel,
         ...generatePair,
+        ...translatePair,
         ...ttsPair,
       })
       .onConflictDoUpdate({
@@ -304,6 +340,7 @@ export async function updateModelPlacement(input: {
           defaultProvider: data.defaultProvider,
           defaultModel: data.defaultModel,
           ...generatePair,
+          ...translatePair,
           ...ttsPair,
           updatedAt: new Date(),
         },
@@ -333,6 +370,13 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
     throw new SettingsError("Choose a supported generation model", "UNSUPPORTED_GENERATE_MODEL")
   }
   if (
+    input.translateProvider === "openrouter" &&
+    input.translateModel &&
+    !(await isModelOfferedFor(input.translateModel, TRANSLATE_TASK, role))
+  ) {
+    throw new SettingsError("Choose a supported translation model", "UNSUPPORTED_TRANSLATE_MODEL")
+  }
+  if (
     input.ttsModel &&
     !(await usableTts(input.ttsProvider ?? LOCAL_TTS_PROVIDER, input.ttsModel, role))
   ) {
@@ -341,6 +385,10 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
   const generatePair = {
     ...(input.generateProvider ? { generateProvider: input.generateProvider } : {}),
     ...(input.generateModel ? { generateModel: input.generateModel } : {}),
+  }
+  const translatePair = {
+    ...(input.translateProvider ? { translateProvider: input.translateProvider } : {}),
+    ...(input.translateModel ? { translateModel: input.translateModel } : {}),
   }
   const ttsPair = {
     ...(input.ttsProvider ? { ttsProvider: input.ttsProvider } : {}),
@@ -364,6 +412,9 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
       defaultModel: input.defaultModel,
       generateProvider: input.generateProvider ?? seed?.generateProvider ?? "openrouter",
       generateModel: input.generateModel ?? seed?.generateModel ?? null,
+      translateProvider: input.translateProvider ?? seed?.translateProvider ?? "openrouter",
+      // `||`, not `??`: an empty choice must not be stored as a model id.
+      translateModel: input.translateModel || (seed?.translateModel ?? null),
       ttsProvider: input.ttsProvider ?? seed?.ttsProvider ?? LOCAL_TTS_PROVIDER,
       ttsModel: input.ttsModel ?? seed?.ttsModel ?? null,
       ttsVoice: input.ttsVoice !== undefined ? input.ttsVoice || null : (seed?.ttsVoice ?? null),
@@ -376,6 +427,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
         defaultProvider: input.defaultProvider,
         defaultModel: input.defaultModel,
         ...generatePair,
+        ...translatePair,
         ...ttsPair,
         updatedAt: new Date(),
       },
@@ -389,4 +441,20 @@ export async function generationModels(userId: string, task: LlmTask): Promise<s
   const { generateModel } = await getUserSettings(userId)
   if (!generateModel || !chain.includes(generateModel)) return chain
   return [generateModel, ...chain.filter((model) => model !== generateModel)]
+}
+
+/**
+ * The models that may translate a lesson, this user's choice first.
+ *
+ * Separate from `generationModels` because it reads its own setting: a lesson's English
+ * may come from a different model than its questions do, which is what
+ * `app_settings.translateModel` exists for. The Generate model is deliberately not
+ * consulted. The list is empty only if no catalogue model can return JSON schema at all,
+ * and the caller reports that rather than guessing.
+ */
+export async function translationModels(userId: string): Promise<string[]> {
+  const chain = await getModelList(TRANSLATE_TASK)
+  const { translateModel } = await getUserSettings(userId)
+  if (!translateModel || !chain.includes(translateModel)) return chain
+  return [translateModel, ...chain.filter((model) => model !== translateModel)]
 }

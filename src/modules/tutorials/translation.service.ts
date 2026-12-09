@@ -23,7 +23,7 @@ import { logDevelopmentEvent } from "../../core/logging.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { LLMError } from "../../core/llm/client.js"
-import { generationModels } from "../settings/service.js"
+import { translationModels } from "../settings/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { TutorialError } from "./service.js"
 
@@ -93,11 +93,18 @@ const MAX_BLOCKS_PER_BATCH = 12
  * cannot be refused for being too large. Re-measure with `scripts/tmp-translate-probe.ts`,
  * which prints the breakdown `core/logging.ts` redacts (its key matches "token").
  *
- * **The real waste is upstream of this number.** 11116 reasoning tokens to produce 1026
- * tokens of translation is eleven parts thinking to one part answer, on a task that is
- * mechanical. The fix worth making is to stop asking a reasoning model to translate —
- * either a non-reasoning model in the catalogue, or OpenRouter's `reasoning` control — not
- * to tune this cap further.
+ * **The real waste is upstream of this number, and it is still open.** 11116 reasoning
+ * tokens to produce 1026 tokens of translation is eleven parts thinking to one part
+ * answer, on a task that is mechanical. Restricting the `translation` task to
+ * non-reasoning models was tried on 2026-12-09 and reverted the same day: no free
+ * OpenRouter model is both non-reasoning and JSON-schema capable, so the rule left
+ * nothing able to translate. What remains available, and is **not** done: send
+ * OpenRouter's `reasoning: { enabled: false }` on this call alone. Note two things first
+ * — `exclude: true` is not it, since the tokens are billed and still count against
+ * `max_tokens`; and a model whose `/models` entry says `reasoning.mandatory` answers 400
+ * rather than complying, which every Muse variant does. Picking a non-reasoning model in
+ * Settings is the other route, and `llm_models.declaredReasoning` is what shows which
+ * those are.
  */
 const MAX_BATCH_TOKENS = 32000
 
@@ -243,13 +250,14 @@ data: ${JSON.stringify(payload)}
     throw new TutorialError("This lesson has nothing to translate.", "TUTORIAL_NO_CONTENT", 400)
   }
 
-  // A json_schema response_format is required, and only the taxi-exam task pool is
-  // verified for structured output — the tutorial pool is checked for streaming alone,
-  // so a model fit to write the lesson may be unable to return this shape.
-  const [model] = await generationModels(userId, "taxi-exam")
+  // The `translation` task's own pool, so this can be pointed at a different model from
+  // question generation. A json_schema response_format is required, which is why the
+  // tutorial pool (checked for streaming alone) will not do.
+  const [model] = await translationModels(userId)
   if (!model) {
     throw new TutorialError(
-      "No model in the catalogue can translate this lesson.",
+      "No model in the catalogue can translate this lesson. Translation needs a model " +
+        "that returns JSON schema; an admin can add one under Settings \u2192 LLM models.",
       "NO_MODEL_AVAILABLE",
       409,
     )

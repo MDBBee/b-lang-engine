@@ -391,6 +391,16 @@ export const appSettings = pgTable("app_settings", {
   // predate the split: null means "resolve from the catalogue" like a missing row does.
   generateProvider: text().notNull().default("openrouter"),
   generateModel: text(),
+  /**
+   * The translation pair, separate from the generation pair above so a lesson's English
+   * can come from a different model than its questions do.
+   *
+   * The `translation` task in `core/llm/catalogue.ts` requires JSON-schema output and
+   * nothing else. Nullable like `generateModel`, and for the same reason: null means
+   * "resolve from the catalogue".
+   */
+  translateProvider: text().notNull().default("openrouter"),
+  translateModel: text(),
   ttsProvider: text().notNull().default("openrouter"),
   ttsModel: text(),
   /**
@@ -496,6 +506,17 @@ export const llmModels = pgTable("llm_models", {
   declaredToolCalling: boolean().default(false).notNull(),
   declaredStructuredOutputs: boolean().default(false).notNull(),
   declaredVision: boolean().default(false).notNull(),
+  /**
+   * Does this model think before it answers? Read from OpenRouter's `reasoning`
+   * supported parameter.
+   *
+   * **Nullable, unlike its siblings, because null means "not read yet".** The other
+   * declared columns default to `false`, which on a row declared before this column
+   * existed would read as "this model does not think" — the same trap the seeded rows fell
+   * into for `declaredToolCalling`. `declareUndeclaredModels` fills a null in at boot from
+   * the free model list.
+   */
+  declaredReasoning: boolean(),
   declaredTtsParams: jsonb(),
   declaredAt: timestamp({ withTimezone: true }),
   probedToolCalling: text(),

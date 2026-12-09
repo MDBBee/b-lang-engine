@@ -22,6 +22,7 @@ import {
   updateModelPlacement,
   CHAT_TASK,
   GENERATE_TASK,
+  TRANSLATE_TASK,
 } from "./service.js"
 import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
@@ -81,6 +82,9 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     models: offered(await getModelsForTask(CHAT_TASK)).map(toOption),
     // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
     generateModels: offered(await getModelsForTask(GENERATE_TASK)).map(toOption),
+    // Translation's own list: the same JSON-schema requirement as generation, minus the
+    // taxi baseline, so it is usually the generation list plus any model that failed that.
+    translateModels: offered(await getModelsForTask(TRANSLATE_TASK)).map(toOption),
     // Speech has its own provider list, and the server provider its own single voice.
     ttsProviders: TTS_PROVIDERS,
     serverTtsModels: SERVER_TTS_MODELS,

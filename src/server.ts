@@ -109,8 +109,10 @@ app.listen(env.PORT, () => {
   // Deliberately after listen and not awaited: the engine must start and serve even
   // with no network, and a model stays usable where its claim already fits.
   declareUndeclaredModels()
-    .then(({ declared, missing }) => {
+    .then(({ declared, missing, filledReasoning }) => {
       if (declared.length > 0) console.log(`[llm] declared capabilities for ${declared.join(", ")}`)
+      if (filledReasoning.length > 0)
+        console.log(`[llm] read thinking support for ${filledReasoning.join(", ")}`)
       if (missing.length > 0) console.error(`[llm] not in OpenRouter's list: ${missing.join(", ")}`)
     })
     .catch((error: Error) => {

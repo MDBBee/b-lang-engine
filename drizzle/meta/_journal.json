@@ -71,6 +71,20 @@
       "when": 1796804155192,
       "tag": "0009_square_deathbird",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796823510688,
+      "tag": "0010_dusty_shiver_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796824780459,
+      "tag": "0011_smart_archangel",
+      "breakpoints": true
     }
   ]
 }

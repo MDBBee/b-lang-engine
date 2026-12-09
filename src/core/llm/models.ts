@@ -49,7 +49,14 @@ export const SERVER_TTS_MODELS = [
 ] as const
 
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */
-export const LLM_TASKS = ["tutorial", "evaluation", "chatbot", "taxi-exam", "vision"] as const
+export const LLM_TASKS = [
+  "tutorial",
+  "evaluation",
+  "chatbot",
+  "taxi-exam",
+  "translation",
+  "vision",
+] as const
 export const LLM_APPLICATIONS = ["text-vision", "audio-tts"] as const
 export type LlmApplication = (typeof LLM_APPLICATIONS)[number]
 export type LlmTask = (typeof LLM_TASKS)[number]
