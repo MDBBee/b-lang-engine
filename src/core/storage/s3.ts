@@ -26,6 +26,11 @@ const s3Client = new S3Client({
     accessKeyId: env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
   },
+  // The SDK defaults to WHEN_SUPPORTED, which signs `x-amz-checksum-crc32` into
+  // every presigned PUT. Presigning has no body, so the value is the CRC32 of
+  // zero bytes (`AAAAAA==`) and S3 refuses the browser's real body with a 400.
+  // Measured with scripts/tmp-s3-cors-preflight.ts.
+  requestChecksumCalculation: "WHEN_REQUIRED",
 })
 
 export function buildKey(userId: string, lectureId: string, filename: string): string {

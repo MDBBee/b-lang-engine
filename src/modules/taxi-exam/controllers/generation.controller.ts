@@ -241,7 +241,11 @@ export async function generateQueued(req: AuthRequest, res: Response) {
           )
         }
 
-        return summary
+        // `sectionId` rides along so the finished tray row can offer a link to the bank
+        // section the questions landed in. It is not part of the summary the SSE path
+        // returns, and the job's stored result is the only record of this run the tray
+        // ever sees — nothing on the row itself names the section.
+        return { ...summary, sectionId: validated.sectionId }
       },
     )
 

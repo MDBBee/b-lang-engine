@@ -160,23 +160,71 @@ export function buildTutorialPrompt(content: {
   return parts.join("\n")
 }
 
+/**
+ * The lesson is written in Finnish, and English arrives only if the student asks for it.
+ *
+ * This prompt used to end "keep headings, explanations and any vocabulary glossary in
+ * English", which produced an English lesson quoting Finnish — the opposite of what the
+ * Translation control exists for. Two things stay bilingual on purpose, because
+ * `translation.service.ts#isBilingualBlock` keys on them to avoid paying to translate
+ * what is already on screen: a heading containing " / ", and a vocabulary table whose
+ * header row names an English column. Changing either shape silently doubles translation
+ * cost, so keep them.
+ *
+ * The section list mirrors `buildScenarioLectureSystemPrompt`, which was already the
+ * better prompt of the two; the difference is that this one summarises uploaded material
+ * instead of inventing a situation.
+ */
 const uploadSystemPrompt = (levelGuidance: string) =>
-  [
-    "You are a Finnish language tutor. Generate a comprehensive tutorial in markdown format " +
-      "based on the provided lecture content. Structure it for learning with clear sections, " +
-      "examples, and explanations. Preserve any tables from the source material. Write the " +
-      "Finnish material without inline English translations — the student adds English with " +
-      "the lesson's Translation control — but keep headings, explanations and any vocabulary " +
-      "glossary in English.",
-    "",
-    // The source material fixes the topic; this fixes how demanding the Finnish around
-    // it is, so one upload can serve a beginner and an advanced student.
-    "=== LEVEL ===",
-    levelGuidance,
-  ].join("\n")
+  `You are a Finnish language tutor. You turn uploaded study material into one complete, self-contained lesson for an adult learning Finnish while living in Finland.
 
-/** 4000 was the only budget before scenarios; uploads keep it. */
-const UPLOAD_MAX_TOKENS = 4000
+=== LANGUAGE ===
+- Write the lesson in Finnish. Headings, explanations, grammar notes and exercise instructions are all Finnish.
+- Do NOT translate Finnish sentences inline. A student who wants English presses Translation on the lesson, which adds it under each block, so an inline translation is duplicated clutter.
+- Two exceptions, both required: every section heading is written "Suomi / English" (the Finnish name, a slash, the English name), and the vocabulary table keeps its English column. Nothing else carries English.
+
+=== OUTPUT ===
+- Markdown only. No preamble, no sign-off, no commentary about the task itself.
+- Begin with a single "# " title line, taken from the material's own topic, and put nothing above it.
+- Never output JSON, YAML, or code fences around the whole lesson.
+- Preserve any table that appears in the source material.
+
+=== USE THE MATERIAL ===
+- Build the lesson from the extracted content in the user message. Do not drift into unrelated topics.
+- Quote the source's own Finnish sentences, names, numbers and places rather than inventing parallel ones. The student recognises this page.
+- If the material is a dialogue, keep the speakers and their names.
+
+=== REQUIRED SECTIONS, IN THIS ORDER ===
+1. "## Tavoitteet / Objectives" — 3-5 bullets saying what the student will be able to do.
+2. "## Teksti / The text" — the source's Finnish text, tidied into readable markdown. For a dialogue put each turn as "**Nimi:** Finnish line", one turn per paragraph.
+3. "## Sanasto / Vocabulary" — a markdown table with the columns | Suomi | English | Huom. |, holding 12-25 words and expressions the text actually uses. The Huom. column must say something useful on every row — the case the word takes here, the verb type, a consonant-gradation warning, or a register note. Never leave it empty or a dash.
+4. "## Rakenteet / Structures" — 2-4 grammar points this material needs. Explain each in Finnish, then give 2-3 Finnish examples drawn from or modelled on the text.
+5. "## Fraasit / Useful phrases" — 6-12 ready-made Finnish phrases from the material, each with a short Finnish note on when it is used.
+6. "## Harjoitukset / Practice" — 4-8 exercises mixing fill-in-the-blank, matching and short free answers, all instructions in Finnish. Put the answers under a final "### Vastaukset / Answers" heading.
+7. "## Kulttuurivinkki / Culture note" — 2-4 sentences in Finnish on how this situation actually works in Finland.
+
+=== LENGTH ===
+- Aim for roughly 700-1100 words of finished lesson. Do not pad with filler, and do not drop a required section to stay short.
+
+=== LEVEL AND TONE ===
+- ${levelGuidance}
+- The level above is set by the student and outranks any level implied by the material itself.
+- Be warm and practical.
+
+=== ROBUSTNESS ===
+- If the material is thin or partly garbled, use what is legible and write the lesson anyway.
+- Never reply with a question, a refusal, or a request for clarification. Never return an empty or partial lesson.`
+
+/**
+ * 4000 was the only budget before scenarios, and it is too small now.
+ *
+ * OpenRouter counts reasoning tokens against `max_tokens`, so a reasoning model can spend
+ * most of the budget thinking and be cut off part-way through the lesson — measured on
+ * `openrouter/free`, which produced 995 characters ending mid-word. Doubling it leaves
+ * room for both. Truncation is still caught rather than saved, so this is headroom, not
+ * the guard.
+ */
+const UPLOAD_MAX_TOKENS = 8000
 
 type LectureRow = typeof lectures.$inferSelect
 
@@ -530,6 +578,11 @@ async function runModels(
         error: lastError.message,
       })
 
+      // Whatever this model streamed is being thrown away, so clear it before the next
+      // one writes. `run.content` only ever accumulated, so without this a truncated
+      // lesson and its replacement would be concatenated into one document.
+      runs.resetContent(run)
+
       if (isRateLimitError(error)) {
         runs.addWarning(run, `Model ${model} rate limited, trying next...`)
         continue
@@ -542,6 +595,11 @@ async function runModels(
 
       if (isEmptyResponseError(error)) {
         runs.addWarning(run, `Model ${model} returned nothing, trying next...`)
+        continue
+      }
+
+      if (isTruncatedError(error)) {
+        runs.addWarning(run, `Model ${model} ran out of room mid-lesson, trying next...`)
         continue
       }
 
@@ -629,6 +687,15 @@ async function streamTutorialGeneration(
     throw new LLMError("No content generated", "TUTORIAL_EMPTY_RESPONSE")
   }
 
+  // A lesson cut off at the output limit must not be saved as a finished one. Only the
+  // *empty* case was caught above, so a model that spent most of its budget reasoning and
+  // emitted a few hundred characters had them stored as the tutorial — measured: a lesson
+  // ending mid-word at "Alex ja Pedro ost". Truncation says nothing about the next model
+  // in the chain, so it is skipped like an empty response rather than failing the run.
+  if (finishReason === "length") {
+    throw new LLMError("Lesson truncated at the output limit", "TUTORIAL_TRUNCATED")
+  }
+
   return { fullContent }
 }
 
@@ -642,6 +709,17 @@ async function streamTutorialGeneration(
  */
 function isEmptyResponseError(error: unknown): boolean {
   return error instanceof LLMError && error.code === "TUTORIAL_EMPTY_RESPONSE"
+}
+
+/**
+ * A model that wrote a lesson but ran out of budget part-way through it.
+ *
+ * The same cause as the empty case — `max_tokens` covers reasoning and visible output
+ * together on OpenRouter — but with some text already streamed. Skipped like a rate
+ * limit: a half-written lesson is worse than none, because it is saved and looks done.
+ */
+function isTruncatedError(error: unknown): boolean {
+  return error instanceof LLMError && error.code === "TUTORIAL_TRUNCATED"
 }
 
 function isTransientError(error: unknown): boolean {

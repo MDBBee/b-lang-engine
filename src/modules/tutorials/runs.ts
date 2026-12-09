@@ -111,6 +111,19 @@ export function appendContent(run: TutorialRun, chunk: string): void {
   broadcast(run, "content", { chunk })
 }
 
+/**
+ * Throw away what a failed model streamed, so the next one does not append to it.
+ *
+ * Only truncation makes this necessary — an empty or rate-limited model streams nothing —
+ * but it is called for every skip, because a 5xx can also land mid-stream. The client
+ * clears its own buffer on the `reset` frame; without it a discarded half-lesson stays on
+ * screen with the replacement written underneath it.
+ */
+export function resetContent(run: TutorialRun): void {
+  run.content = ""
+  broadcast(run, "reset", {})
+}
+
 export function addWarning(run: TutorialRun, message: string): void {
   run.warnings.push(message)
   broadcast(run, "warning", { message })

@@ -60,6 +60,10 @@ export function capableTasks(model: LlmModel): LlmTask[] {
 }
 
 function isEligible(model: LlmModel, task: LlmTask): boolean {
+  // Same guard as `capableTasks`: a speech model does no text task. It was missing here,
+  // so three `audio-tts` models sat in every text fallback chain and each one failed with
+  // "returned nothing" before a real model was reached — noise the student saw verbatim.
+  if (model.application !== "text-vision") return false
   return TASK_REQUIREMENTS[task](model) && !model.disabledFor.includes(task)
 }
 
