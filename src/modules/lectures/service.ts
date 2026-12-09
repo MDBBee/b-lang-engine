@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, or, sql } from "drizzle-orm"
+import { and, desc, eq, exists, inArray, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   lectures,
@@ -15,7 +15,7 @@ import {
 } from "../shares/access.js"
 import {
   buildKey,
-  deleteFile as s3Delete,
+  forgetFile,
   downloadBuffer,
   uploadBuffer,
   getFileUrl,
@@ -287,29 +287,49 @@ export async function deleteLecture(userId: string, lectureId: string) {
  * test_sessions.lectureId is set-null rather than cascading.
  */
 /**
- * Removes an object, and says so when it cannot.
+ * Every S3 key behind this user's own lectures.
  *
- * Deletion must not block the database delete — an object that is already gone, or a
- * transient S3 failure, should not leave the user unable to remove their own lecture. But
- * the failure was previously swallowed by a bare `.catch(() => {})`, so objects could be
- * orphaned in the bucket indefinitely with nothing anywhere saying it had happened.
+ * For `users/service.ts`, which deletes a user's lectures with one statement rather than
+ * through `purgeLecture`, and so needs the keys read out before the rows that name them
+ * disappear. Shared lectures are **excluded**: that delete hands `isDefault` content to
+ * the admin doing it, so those objects have to survive.
+ *
+ * The bucket has no `s3:ListBucket`, so a key not read here is an object nothing can ever
+ * find again.
  */
-async function forgetObject(key: string, context: string): Promise<void> {
-  try {
-    await s3Delete(key)
-  } catch (error) {
-    console.error(
-      `[lectures] could not delete ${context} object "${key}":`,
-      error instanceof Error ? error.message : error,
+export async function userLectureObjectKeys(userId: string): Promise<string[]> {
+  const owned = await db
+    .select({ id: lectures.id })
+    .from(lectures)
+    .where(and(eq(lectures.userId, userId), eq(lectures.isDefault, false)))
+  if (owned.length === 0) return []
+
+  const lectureIds = owned.map((lecture) => lecture.id)
+  const files = await db
+    .select({ id: lectureFiles.id, storageKey: lectureFiles.storageKey })
+    .from(lectureFiles)
+    .where(inArray(lectureFiles.lectureId, lectureIds))
+  if (files.length === 0) return []
+
+  const images = await db
+    .select({ imageUrl: lectureImages.imageUrl })
+    .from(lectureImages)
+    .where(
+      inArray(
+        lectureImages.lectureFileId,
+        files.map((file) => file.id),
+      ),
     )
-  }
+
+  // Holds a storage key, despite the column name.
+  return [...files.map((file) => file.storageKey), ...images.map((image) => image.imageUrl)]
 }
 
 export async function purgeLecture(lectureId: string) {
   const files = await db.select().from(lectureFiles).where(eq(lectureFiles.lectureId, lectureId))
 
   for (const file of files) {
-    await forgetObject(file.storageKey, "lecture file")
+    await forgetFile(file.storageKey, "lecture file")
 
     const images = await db
       .select()
@@ -318,7 +338,7 @@ export async function purgeLecture(lectureId: string) {
 
     for (const img of images) {
       // Holds a storage key, despite the column name.
-      await forgetObject(img.imageUrl, "lecture image")
+      await forgetFile(img.imageUrl, "lecture image")
     }
   }
 
@@ -337,10 +357,10 @@ export async function deleteFile(userId: string, lectureId: string, fileId: stri
     .from(lectureImages)
     .where(eq(lectureImages.lectureFileId, fileId))
 
-  await forgetObject(file.storageKey, "lecture file")
+  await forgetFile(file.storageKey, "lecture file")
   for (const img of images) {
     // Holds a storage key, despite the column name.
-    await forgetObject(img.imageUrl, "lecture image")
+    await forgetFile(img.imageUrl, "lecture image")
   }
   await db.delete(lectureFiles).where(eq(lectureFiles.id, fileId))
   return true
@@ -444,7 +464,6 @@ export async function extractFileContent(
       // for the same reason the image branch above does.
       const pngBuffer = await sharp(image.bytes).png().toBuffer()
       const imageStorageKey = `${storageKey}/images/${crypto.randomUUID().slice(0, 8)}.png`
-      await uploadBuffer(imageStorageKey, pngBuffer, "image/png")
 
       const imageDocument = await extractDocument(image.bytes)
       const ocrText = imageDocument.pages
@@ -453,6 +472,14 @@ export async function extractFileContent(
         .trim()
       const visionDescription = await describeImageSafe(pngBuffer)
 
+      // Uploaded last, immediately before the row that names it. The upload used to come
+      // first, with an OCR pass and a vision call — seconds each — in between: a cancelled
+      // job or a failed call in that window left an object in a bucket that cannot be
+      // listed, so nothing could ever find it again. Neither step needs the object, only
+      // the buffer, so the order costs nothing. What remains is an upload that succeeds and
+      // an insert that does not, which is as small as this window gets without a
+      // transaction S3 cannot join.
+      await uploadBuffer(imageStorageKey, pngBuffer, "image/png")
       await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.page)
     }
 

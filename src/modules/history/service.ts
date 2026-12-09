@@ -14,6 +14,7 @@ import {
   taxiSetSharedWith,
   testSessionUsable,
 } from "../shares/access.js"
+import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
 
 /**
  * Which slice of history to return.
@@ -139,16 +140,29 @@ export async function deleteUserHistoryItem(
   type: "lecture-tests" | "taxi-exams",
   id: string,
 ) {
-  const deleted =
-    type === "lecture-tests"
-      ? await db
-          .delete(testSessions)
-          .where(and(eq(testSessions.id, id), eq(testSessions.userId, userId)))
-          .returning({ id: testSessions.id })
-      : await db
-          .delete(taxiExamAttempts)
-          .where(and(eq(taxiExamAttempts.id, id), eq(taxiExamAttempts.userId, userId)))
-          .returning({ id: taxiExamAttempts.id })
+  if (type === "taxi-exams") {
+    const deleted = await db
+      .delete(taxiExamAttempts)
+      .where(and(eq(taxiExamAttempts.id, id), eq(taxiExamAttempts.userId, userId)))
+      .returning({ id: taxiExamAttempts.id })
+    return deleted.length > 0
+  }
 
-  return deleted.length > 0
+  // The recordings this session's listening questions point at, read before the cascade
+  // takes the rows. They are content-addressed and shared, so `forgetUnusedAudio` is what
+  // decides whether each one may actually go.
+  const audioKeys = await db
+    .select({ audioKey: testQuestions.audioKey })
+    .from(testQuestions)
+    .innerJoin(testSessions, eq(testQuestions.sessionId, testSessions.id))
+    .where(and(eq(testSessions.id, id), eq(testSessions.userId, userId)))
+
+  const deleted = await db
+    .delete(testSessions)
+    .where(and(eq(testSessions.id, id), eq(testSessions.userId, userId)))
+    .returning({ id: testSessions.id })
+  if (deleted.length === 0) return false
+
+  await forgetUnusedAudio(audioKeys.map((row) => row.audioKey))
+  return true
 }

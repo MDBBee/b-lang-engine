@@ -178,6 +178,28 @@ export async function downloadBuffer(key: string): Promise<Buffer> {
   }
 }
 
+/**
+ * Removes an object, and says so when it cannot.
+ *
+ * Deleting an object must never block the database delete that prompted it: an object that
+ * is already gone, or a transient S3 failure, should not leave a user unable to remove
+ * their own content. But the failure must not be swallowed either — this bucket has no
+ * `s3:ListBucket`, so nothing can ever sweep what gets left behind, and a log line is the
+ * only trace an orphan leaves.
+ *
+ * `context` names what the key was, since the key itself is a hash for audio.
+ */
+export async function forgetFile(key: string, context: string): Promise<void> {
+  try {
+    await deleteFile(key)
+  } catch (error) {
+    console.error(
+      `[storage] could not delete ${context} object "${key}":`,
+      error instanceof Error ? error.message : error,
+    )
+  }
+}
+
 export async function deleteFile(key: string): Promise<void> {
   try {
     await s3Client.send(

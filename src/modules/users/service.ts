@@ -20,11 +20,15 @@ import {
   taxiExamAttempts,
   taxiExamQuestionBank,
   taxiExamSets,
+  testQuestions,
   testSessions,
   user,
   vocabulary,
 } from "../../core/database/schema.js"
 import { isBlocked } from "../../core/auth/blocks.js"
+import { forgetFile } from "../../core/storage/s3.js"
+import { userLectureObjectKeys } from "../lectures/service.js"
+import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
 import type { BlockUserInput, UpdateUserInput } from "./validation.js"
 import type { UserRole } from "../../core/auth/roles.js"
 
@@ -365,6 +369,21 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
     }
   }
 
+  // Read out every S3 key this delete is about to strand, *before* the rows that name it
+  // go. The deletes below are single statements rather than calls to `purgeLecture`, which
+  // is what made this the one delete path in the app that orphaned objects: a user's
+  // uploads, their extracted page images and their listening recordings all stayed in the
+  // bucket for ever, and with no `s3:ListBucket` nothing could afterwards find them.
+  //
+  // Shared content is deliberately absent from both: the transaction hands `isDefault`
+  // lectures and tests to the admin doing the deletion, so their objects must survive.
+  const strandedObjects = await userLectureObjectKeys(targetId)
+  const strandedAudio = await db
+    .select({ audioKey: testQuestions.audioKey })
+    .from(testQuestions)
+    .innerJoin(testSessions, eq(testQuestions.sessionId, testSessions.id))
+    .where(and(eq(testSessions.userId, targetId), eq(testSessions.isDefault, false)))
+
   await db.transaction(async (tx) => {
     // Shared content and the question bank are platform material, not personal data:
     // they carry this user's id only as an authorship stamp. Hand that stamp to the
@@ -392,4 +411,11 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
     // CASCADE handles session, account, device_code, taxi_exam_*, vocabulary_collections.
     await tx.delete(user).where(eq(user.id, targetId))
   })
+
+  // Only now: a transaction that rolled back must leave the bucket exactly as it was, and
+  // an object cannot be put back. A failure here is logged and does not fail the delete —
+  // the account is already gone, and refusing would only make it look as though it were
+  // not.
+  for (const key of strandedObjects) await forgetFile(key, "lecture object")
+  await forgetUnusedAudio(strandedAudio.map((row) => row.audioKey))
 }

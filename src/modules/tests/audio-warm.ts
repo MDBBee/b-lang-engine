@@ -19,6 +19,7 @@ import { logDevelopmentEvent } from "../../core/logging.js"
 import { audioKeyFor, storeFinnishAudio } from "../../core/tts/cache.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { ttsVoiceFor } from "../settings/service.js"
+import { forgetUnusedAudio } from "./audio-cleanup.js"
 
 /** The columns needed to find or make one question's recording. */
 export type AudioQuestion = {
@@ -51,6 +52,17 @@ export async function ensureAudioKey(
 
   const key = await storeFinnishAudio(script, voice)
   await db.update(testQuestions).set({ audioKey: key }).where(eq(testQuestions.id, question.id))
+
+  // Switching TTS voice re-records every listening question, which leaves the previous
+  // recording in the bucket with nothing pointing at it — and the bucket cannot be listed,
+  // so it could never be found again. The old key may still belong to another question
+  // (same script, same old voice), which is why this asks rather than deletes outright.
+  // Only after the row above has been updated, or the check would still see this question
+  // naming it.
+  if (question.audioKey && question.audioKey !== key) {
+    await forgetUnusedAudio([question.audioKey])
+  }
+
   return { key, cached: false }
 }
 

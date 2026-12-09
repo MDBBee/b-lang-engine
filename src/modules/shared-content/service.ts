@@ -9,8 +9,15 @@
  */
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { lectureFiles, lectures, testSessions, user } from "../../core/database/schema.js"
+import {
+  lectureFiles,
+  lectures,
+  testQuestions,
+  testSessions,
+  user,
+} from "../../core/database/schema.js"
 import { purgeLecture } from "../lectures/service.js"
+import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
 
 export type SharedEntry = {
   id: string
@@ -143,9 +150,22 @@ export async function deleteSharedLecture(lectureId: string) {
  * nobody loses their own answers because a template was retired.
  */
 export async function deleteSharedTest(testId: string) {
+  // The template's own recordings, read before its rows go. The copies people already took
+  // carry the same `audioKey` values, and their rows survive this delete, so
+  // `forgetUnusedAudio` will correctly leave those objects alone — which is the whole
+  // reason it asks rather than deleting what it is handed.
+  const audioKeys = await db
+    .select({ audioKey: testQuestions.audioKey })
+    .from(testQuestions)
+    .innerJoin(testSessions, eq(testQuestions.sessionId, testSessions.id))
+    .where(and(eq(testSessions.id, testId), eq(testSessions.isDefault, true)))
+
   const deleted = await db
     .delete(testSessions)
     .where(and(eq(testSessions.id, testId), eq(testSessions.isDefault, true)))
     .returning({ id: testSessions.id })
-  return deleted.length ? true : null
+  if (!deleted.length) return null
+
+  await forgetUnusedAudio(audioKeys.map((row) => row.audioKey))
+  return true
 }

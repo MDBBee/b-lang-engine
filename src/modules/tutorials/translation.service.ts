@@ -19,8 +19,10 @@ import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { tutorials, tutorialTranslations } from "../../core/database/schema.js"
 import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
+import { logDevelopmentEvent } from "../../core/logging.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
+import { LLMError } from "../../core/llm/client.js"
 import { generationModels } from "../settings/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { TutorialError } from "./service.js"
@@ -59,7 +61,45 @@ const BATCH_CHARACTERS = 1500
  * blocks are what the retry has to unwind.
  */
 const MAX_BLOCKS_PER_BATCH = 12
-const MAX_BATCH_TOKENS = 4000
+
+/**
+ * Token ceiling for one batch — and it has to cover the model's *thinking*, not just its
+ * answer.
+ *
+ * This was 4000, on the reasoning that two English renderings of 1500 characters sit well
+ * under that. True of the answer alone, and still the wrong number: OpenRouter counts
+ * reasoning tokens against `max_tokens`, and the models eligible for this task reason at
+ * length — overwhelmingly so. Measured over four batches of one real lesson, sending the
+ * system prompt below verbatim, which matters: a shortened prompt halves the reasoning and
+ * so flatters the result.
+ *
+ *   | batch | blocks | answer | reasoning | total |
+ *   | ----- | ------ | ------ | --------- | ----- |
+ *   | 1     | 12     |   1018 |      4509 |  5527 |
+ *   | 2     | 12     |   1026 |     11116 | 12142 |
+ *   | 3     |  5     |    560 |       924 |  1484 |
+ *   | 4     |  4     |    866 |      6858 |  7724 |
+ *
+ * So every twelve-block batch needed far more than 4000 and died with the SDK's
+ * `LengthFinishReasonError` — *during* the reasoning, before a single block was emitted,
+ * which is why the paragraphs came back absent rather than truncated. The batch that used
+ * to succeed did so by luck, and the variance is the point: batch 2 has been measured at
+ * both 6236 and 12142 tokens for identical input. A cap near the average is a coin flip.
+ *
+ * A ceiling is not a bill. The reasoning is charged whether or not the cap lets it finish,
+ * so all 4000 ever bought was a failure that still cost money. 32000 is ~2.6x the worst
+ * case seen, and every model this task may pick allows far more as its own completion
+ * limit — 384k, 131k and 128k, checked with `scripts/tmp-model-output-caps.ts` — so the cap
+ * cannot be refused for being too large. Re-measure with `scripts/tmp-translate-probe.ts`,
+ * which prints the breakdown `core/logging.ts` redacts (its key matches "token").
+ *
+ * **The real waste is upstream of this number.** 11116 reasoning tokens to produce 1026
+ * tokens of translation is eleven parts thinking to one part answer, on a task that is
+ * mechanical. The fix worth making is to stop asking a reasoning model to translate —
+ * either a non-reasoning model in the catalogue, or OpenRouter's `reasoning` control — not
+ * to tune this cap further.
+ */
+const MAX_BATCH_TOKENS = 32000
 
 /**
  * Does this block already show its own English?
@@ -226,6 +266,11 @@ data: ${JSON.stringify(payload)}
     literal: "",
   }))
 
+  // Did a whole request fail, as opposed to the model declining to return a block? The
+  // two need telling apart at the end: see the save below.
+  let batchFailed = false
+  let failureReason = ""
+
   try {
     // Sequential: the batches share one rate limit, and firing them together would turn a
     // long lesson into a burst of 429s that `executeWithRetry` then has to unwind.
@@ -248,6 +293,7 @@ data: ${JSON.stringify(payload)}
 
     for (const batch of batchBlocks(translatable)) {
       let pending = batch
+      let requestFailed = false
 
       // Two passes. A model sometimes returns fewer blocks than it was given — measured
       // on a real lesson, where one paragraph of ordinary Finnish prose was dropped from
@@ -255,7 +301,35 @@ data: ${JSON.stringify(payload)}
       // to read untranslated. Whatever came back short is asked for again on its own,
       // which is a far smaller request and reliably answered.
       for (let attempt = 0; attempt < 2 && pending.length > 0; attempt += 1) {
-        const parsed = await translateBatch(pending, model)
+        let parsed: z.infer<typeof translationSchema>
+        try {
+          parsed = await translateBatch(pending, model)
+        } catch (error) {
+          // A batch that will not come back is this batch's loss, not the lesson's. It
+          // used to be the lesson's: the throw escaped to the catch below, which ended
+          // the stream, so every later batch went unasked and every earlier one was
+          // thrown away unsaved. What a student saw was a lesson translated down to
+          // wherever the first failure happened to land, with no way to tell that the
+          // rest had never been attempted.
+          //
+          // An exhausted quota is the exception and still ends the run: every remaining
+          // batch would be refused for the same reason, so carrying on would only trade
+          // one honest message for a dozen silent gaps.
+          if (error instanceof LLMError && error.code === "QUOTA_EXCEEDED") throw error
+
+          requestFailed = true
+          // Kept, because the provider's own words are the only thing that distinguishes
+          // a withdrawn model from a rate limit — and `logDevelopmentEvent` says nothing
+          // outside development, which is exactly where this matters.
+          failureReason = error instanceof Error ? error.message : String(error)
+          logDevelopmentEvent("tutorial.translate_batch_failed", {
+            attempt,
+            blocks: pending.length,
+            error: failureReason,
+          })
+          continue
+        }
+
         const answered = new Set<number>()
         const done: (TranslatedBlock & { index: number })[] = []
 
@@ -276,8 +350,18 @@ data: ${JSON.stringify(payload)}
       // Still short after the retry: those blocks keep their empty pair and the lesson
       // shows them as plain Finnish rather than failing the whole translation.
       if (pending.length > 0) {
+        // Only a gap a *failed request* left makes the run unsaveable. A batch that threw
+        // once and came back on the retry has lost nothing, so it must not condemn the
+        // whole lesson to being re-translated on every visit.
+        if (requestFailed) batchFailed = true
+        const count = `${pending.length} ${pending.length === 1 ? "paragraph" : "paragraphs"}`
         send("warning", {
-          message: `${pending.length} ${pending.length === 1 ? "paragraph" : "paragraphs"} could not be translated.`,
+          // The reason is appended when there is one. Without it a withdrawn model and a
+          // model that merely skipped a paragraph read identically, and CLAUDE.md's advice
+          // — check the model before the code when a run fails — has nothing to act on.
+          message: requestFailed
+            ? `${count} could not be translated: ${failureReason}`
+            : `${count} could not be translated.`,
         })
       }
     }
@@ -285,6 +369,19 @@ data: ${JSON.stringify(payload)}
     const message = error instanceof Error ? error.message : "Could not translate this lesson."
     const code = error instanceof TutorialError ? error.code : "TRANSLATION_FAILED"
     send("error", { message, code })
+    res.end()
+    return
+  }
+
+  // A translation is stored under a hash of the lesson's own content and found again by
+  // it, so storing a run that failed part way would make those gaps permanent: the hash
+  // would match for ever and the missing paragraphs would never be asked for again. A run
+  // with a failed request is therefore shown to the student but not kept, and the next ask
+  // translates the lesson properly. Blocks the model merely declined to return are a
+  // different thing and *are* stored — a third ask would get the same answer, so
+  // re-translating the whole lesson to chase them would charge for nothing.
+  if (batchFailed) {
+    send("done", { partial: true })
     res.end()
     return
   }
