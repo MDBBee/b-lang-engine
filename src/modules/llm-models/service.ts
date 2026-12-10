@@ -8,7 +8,13 @@
 import { eq, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { llmModels } from "../../core/database/schema.js"
-import { capableTasks, listModels, type LlmModel, type LlmTask } from "../../core/llm/catalogue.js"
+import {
+  capableTasks,
+  forgetModelCatalogue,
+  listModels,
+  type LlmModel,
+  type LlmTask,
+} from "../../core/llm/catalogue.js"
 import { declareModel, fetchOpenRouterModels, verifyModel } from "../../core/llm/verify.js"
 import type { CreateLlmModelInput, UpdateLlmModelInput } from "./validation.js"
 
@@ -83,6 +89,12 @@ export async function createModel(input: CreateLlmModelInput): Promise<LlmModelV
     sortOrder: Number(next),
   })
 
+  // Before `verifyModel`, not after it. Verify probes through `apiKeyFor`, which reads
+  // the cached rows — and the admin's panel load has just filled that cache without this
+  // row in it. Left stale, `apiKeyFor` would miss the new model, fall back to
+  // OPENROUTER_API_KEY and store verdicts probed on the wrong key.
+  forgetModelCatalogue()
+
   const verified = await verifyModel(input.value)
   return { ...verified, capableFor: capableTasks(verified) }
 }
@@ -100,6 +112,7 @@ export async function updateModel(id: string, input: UpdateLlmModelInput): Promi
     .where(eq(llmModels.id, id))
     .returning()
 
+  forgetModelCatalogue()
   if (!updated) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
   return { ...updated, capableFor: capableTasks(updated) }
 }
@@ -110,6 +123,7 @@ export async function deleteModel(id: string): Promise<void> {
     .where(eq(llmModels.id, id))
     .returning({ id: llmModels.id })
 
+  forgetModelCatalogue()
   if (!deleted) throw new LlmModelError("Model not found.", "NOT_FOUND", 404)
 }
 

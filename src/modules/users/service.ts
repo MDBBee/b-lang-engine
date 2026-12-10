@@ -27,6 +27,7 @@ import {
 } from "../../core/database/schema.js"
 import { isBlocked } from "../../core/auth/blocks.js"
 import { forgetFile } from "../../core/storage/s3.js"
+import { forgetSettingsRows } from "../../core/settings-cache.js"
 import { userLectureObjectKeys } from "../lectures/service.js"
 import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
 import type { BlockUserInput, UpdateUserInput } from "./validation.js"
@@ -411,6 +412,11 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
     // CASCADE handles session, account, device_code, taxi_exam_*, vocabulary_collections.
     await tx.delete(user).where(eq(user.id, targetId))
   })
+
+  // After the commit, for the same reason the S3 cleanup below waits: a rolled-back
+  // transaction leaves the row in place, and dropping it from the cache would only cost a
+  // re-read — but there is no reason to pay it.
+  forgetSettingsRows()
 
   // Only now: a transaction that rolled back must leave the bucket exactly as it was, and
   // an object cannot be put back. A failure here is logged and does not fail the delete —

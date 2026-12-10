@@ -8,12 +8,14 @@ import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/prompts.js"
+import type { EvaluationReference } from "../../core/llm/prompts.js"
 import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { generationModels } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
 import { TestError } from "./errors.js"
 import { isReviewable } from "./review.service.js"
+import { isHeardSkill } from "./validation.js"
 
 function scoreQuestion(
   questionType: string,
@@ -180,6 +182,9 @@ export async function evaluateTestStream(
     )
 
     let feedback = ""
+    // On an "all" test the session says "all", which would make the examiner prompt read
+    // "Evaluate this all answer"; the question knows its own skill.
+    const skill = (question.subtest as Subtest | null) ?? (test.subtest as Subtest)
 
     for (const model of models) {
       try {
@@ -189,13 +194,17 @@ export async function evaluateTestStream(
         feedback = await streamEvaluation(
           client,
           model,
-          // On an "all" test the session says "all", which would make the examiner
-          // prompt read "Evaluate this all answer"; the question knows its own skill.
-          (question.subtest as Subtest | null) ?? (test.subtest as Subtest),
+          skill,
           test.difficulty as TestDifficulty,
           question.question,
           question.userAnswer || "",
           res,
+          // A heard question is marked against what was said, not against its wording
+          // alone. Withheld on every other skill, so a writing prompt that carries a
+          // passage is not described to the examiner as a recording.
+          isHeardSkill(skill)
+            ? { passage: question.passage, reference: question.correctAnswer }
+            : undefined,
         )
 
         await db.update(testQuestions).set({ feedback }).where(eq(testQuestions.id, question.id))
@@ -240,6 +249,7 @@ async function streamEvaluation(
   question: string,
   userAnswer: string,
   res: Response,
+  context?: EvaluationReference,
 ): Promise<string> {
   const stream = await client.chat.completions
     .create({
@@ -251,7 +261,7 @@ async function streamEvaluation(
         },
         {
           role: "user",
-          content: buildEvaluationPrompt(subtest, difficulty, question, userAnswer),
+          content: buildEvaluationPrompt(subtest, difficulty, question, userAnswer, context),
         },
       ],
       stream: true,

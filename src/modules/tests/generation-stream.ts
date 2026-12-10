@@ -17,16 +17,15 @@ import * as runs from "./generation-runs.js"
 import { TestError } from "./errors.js"
 import { generateTest } from "./generation.service.js"
 import { cancelJob, enqueueJob } from "../../core/jobs/queue.js"
-import type { TestSkill } from "./validation.js"
-import type { TestDifficulty } from "../../core/llm/prompts.js"
+import type { CreateTestInput } from "./validation.js"
 
-export type GenerateTestStreamInput = {
-  lectureId: string
-  subtest: TestSkill
-  difficulty: TestDifficulty
-  questionCount: number
-  nameSuffix?: string
-}
+/**
+ * What the stream needs, which is exactly the parsed request body.
+ *
+ * Aliased rather than restated so a new field — the scenario source, for one — cannot be
+ * accepted by the schema and then dropped on its way to generation.
+ */
+export type GenerateTestStreamInput = CreateTestInput
 
 export async function streamTestGeneration(
   userId: string,
@@ -45,7 +44,7 @@ export async function streamTestGeneration(
       {
         userId,
         type: "test-generate",
-        label: `Test: ${input.subtest} (${input.questionCount})`,
+        label: `Test: ${input.skills.join(", ")} (${input.questionCount})`,
         // Countable, unlike a tutorial: the questions arrive one at a time and
         // `onProgress` is called once per whole question, so the tray draws a real bar.
         total: input.questionCount,
@@ -97,22 +96,14 @@ async function driveTestRun(
   onProgress: (done: number) => void,
 ): Promise<{ testSessionId: string; questionCount: number; model: string | null }> {
   try {
-    const result = await generateTest(
-      userId,
-      input.lectureId,
-      input.subtest,
-      input.difficulty,
-      input.questionCount,
-      input.nameSuffix,
-      {
-        onStage: (stage, model) => runs.setStage(run, stage, model),
-        onProgress: (done) => {
-          runs.setDone(run, done)
-          onProgress(done)
-        },
-        signal: run.abort.signal,
+    const result = await generateTest(userId, input, {
+      onStage: (stage, model) => runs.setStage(run, stage, model),
+      onProgress: (done) => {
+        runs.setDone(run, done)
+        onProgress(done)
       },
-    )
+      signal: run.abort.signal,
+    })
     // The bar should read full before the panel disappears: the questions are saved, so
     // the count is no longer an estimate of anything.
     runs.setDone(run, result.questions.length)

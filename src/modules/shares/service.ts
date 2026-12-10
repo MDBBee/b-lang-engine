@@ -435,6 +435,7 @@ export async function listShareable(userId: string) {
         isDefault: testSessions.isDefault,
         copiedFrom: testSessions.templateId,
         subtest: testSessions.subtest,
+        skills: testSessions.skills,
         difficulty: testSessions.difficulty,
         startedAt: testSessions.startedAt,
       })
@@ -472,7 +473,9 @@ export async function listShareable(userId: string) {
       .map((row): ShareableItem => ({
         id: row.id,
         name: row.name,
-        meta: `${row.subtest} · ${row.difficulty} · ${day(row.startedAt)}`,
+        // The skills when the row has them: `subtest` says "all" for any mix, which
+        // would list a reading-and-writing test as something it is not.
+        meta: `${row.skills?.join(", ") ?? row.subtest} · ${row.difficulty} · ${day(row.startedAt)}`,
       })),
     taxiSets: ownSets
       // A set still generating has no questions to share yet, and `shareContent` refuses

@@ -17,6 +17,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings } from "../../core/database/schema.js"
+import { forgetSettingsRows } from "../../core/settings-cache.js"
 import { env } from "../../core/config.js"
 import { LOCAL_TTS_PROVIDER } from "../../core/llm/models.js"
 import {
@@ -122,6 +123,7 @@ export async function saveQueueSettings(patch: Partial<QueueSettings>) {
       ...patch,
     })
   }
+  forgetSettingsRows()
 
   // Lane limits only. `applyStartupTuning` is deliberately **not** called here: the
   // parser pool and the Piper voice are already built, so updating the override would

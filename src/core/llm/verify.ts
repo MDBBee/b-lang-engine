@@ -16,7 +16,13 @@ import { eq, isNull, or } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { createLLMClient } from "./client.js"
-import { apiKeyFor, type LlmApplication, type LlmModel, type ProbeVerdict } from "./catalogue.js"
+import {
+  apiKeyFor,
+  forgetModelCatalogue,
+  type LlmApplication,
+  type LlmModel,
+  type ProbeVerdict,
+} from "./catalogue.js"
 
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 const OPENROUTER_TTS_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modality=speech"
@@ -557,6 +563,7 @@ export async function verifyModel(value: string): Promise<LlmModel> {
     .where(eq(llmModels.value, value))
     .returning()
 
+  forgetModelCatalogue()
   return updated
 }
 
@@ -621,6 +628,9 @@ export async function declareUndeclaredModels(): Promise<{
         .update(llmModels)
         .set({ declaredReasoning: capabilities.declaredReasoning, updatedAt: now })
         .where(eq(llmModels.value, value))
+      // Cleared per row rather than once after the loop: a throw partway through leaves
+      // the earlier writes landed, and a missed clear would hide them for the full hour.
+      forgetModelCatalogue()
       filledReasoning.push(value)
       continue
     }
@@ -673,6 +683,7 @@ export async function declareUndeclaredModels(): Promise<{
         updatedAt: now,
       })
       .where(eq(llmModels.value, value))
+    forgetModelCatalogue()
     declared.push(value)
   }
 

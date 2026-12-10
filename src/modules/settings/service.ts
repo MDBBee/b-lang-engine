@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
+import { cachedSettingsRow, forgetSettingsRows } from "../../core/settings-cache.js"
 import { appSettings, user } from "../../core/database/schema.js"
 import {
   getModelList,
@@ -147,9 +148,15 @@ function settingsRowFor(role: string, userId: string): string {
   return role === "pro" ? userId : tierIdForRole(role)
 }
 
+/**
+ * One `app_settings` row, from `core/settings-cache.ts`.
+ *
+ * Kept as a named function rather than calling the cache directly at each site: this is
+ * the only place the row is fetched, so it is the only place that would have to change if
+ * the cache went away.
+ */
 async function settingsRow(rowId: string) {
-  const [row] = await db.select().from(appSettings).where(eq(appSettings.userId, rowId)).limit(1)
-  return row
+  return cachedSettingsRow(rowId)
 }
 
 export async function getUserSettings(userId: string) {
@@ -216,16 +223,10 @@ export async function getUserSettings(userId: string) {
  * to write. Called with no role (the admin write path) it returns everything.
  */
 export async function getModelPlacement(role?: string) {
-  const [adminRow] = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, ADMIN_TIER_ID))
-    .limit(1)
-  const [publicRow] = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, PUBLIC_TIER_ID))
-    .limit(1)
+  // Through `settingsRow`, so these share the cache with `getUserSettings` instead of
+  // repeating its query: the settings page reads both paths on one load.
+  const adminRow = await settingsRow(ADMIN_TIER_ID)
+  const publicRow = await settingsRow(PUBLIC_TIER_ID)
 
   async function toProfile(row: typeof adminRow) {
     if (!row) {
@@ -345,6 +346,10 @@ export async function updateModelPlacement(input: {
           updatedAt: new Date(),
         },
       })
+    // Inside `write`, per tier: the admin row lands before the public tier is validated,
+    // and an unsupported public model throws between the two. Cleared once at the end, a
+    // written admin tier would stay invisible for the full hour.
+    forgetSettingsRows()
   }
   await write(ADMIN_TIER_ID, input.admin)
   await write(PUBLIC_TIER_ID, input.public)
@@ -433,6 +438,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
       },
     })
     .returning()
+  forgetSettingsRows()
   return row
 }
 

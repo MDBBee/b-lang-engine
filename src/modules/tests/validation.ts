@@ -1,38 +1,153 @@
 import { z } from "zod"
 
 export const TEST_DIFFICULTIES = ["normal", "hard"] as const
-export const SUBTESTS = ["reading", "writing", "listening", "speaking", "spelling"] as const
+
+/**
+ * The five skills a mixed test is spread across.
+ *
+ * Kept apart from SUBTESTS because "all" means exactly these: they divide the three
+ * counts the UI offers (5, 10, 15) evenly, and the dialog promises a spread across five.
+ * A skill added to SUBTESTS is therefore offered on its own without changing what "all"
+ * produces — which is why "listening-speaking" is absent here.
+ */
+export const MIXED_SKILLS = ["reading", "writing", "listening", "speaking", "spelling"] as const
+export type MixedSkill = (typeof MIXED_SKILLS)[number]
+
+/**
+ * Every skill a test can be built for.
+ *
+ * "listening-speaking" is the one that is not a YKI subtest of its own: it is a
+ * comprehension passage the student hears and then answers aloud, so it exercises the
+ * two together the way a real conversation does.
+ */
+export const SUBTESTS = [...MIXED_SKILLS, "listening-speaking"] as const
 export type Subtest = (typeof SUBTESTS)[number]
 
 /**
  * What the student may ask for. "all" is not a skill: it is one test session whose
- * questions are spread across the five, each question tagged with its own skill.
+ * questions are spread across MIXED_SKILLS, each question tagged with its own skill.
  */
 export const TEST_SKILLS = [...SUBTESTS, "all"] as const
 export type TestSkill = (typeof TEST_SKILLS)[number]
 
-export const createTestSchema = z.object({
-  lectureId: z.uuid("Invalid lecture ID"),
-  // `z.enum`, not `z.literal(...).refine(...)`: the refine was unreachable, because the
-  // literal union has already rejected anything outside the list by the time it runs —
-  // so its message could never be shown and the `as any` inside it bought nothing. An
-  // enum does the same check and *does* use the message.
-  subtest: z.enum(TEST_SKILLS, {
-    message:
-      "Invalid subtest. Must be one of: reading, writing, listening, speaking, spelling, all",
-  }),
-  difficulty: z
-    .enum(TEST_DIFFICULTIES, { message: "Invalid difficulty. Must be one of: normal, hard" })
-    .default("normal"),
-  questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
-  /**
-   * The student's own words, appended to the lecture's name.
-   *
-   * Only the addition travels: the engine puts the lecture name in front, so a test is
-   * always recognisable as belonging to its lecture and the prefix cannot be spoofed.
-   */
-  nameSuffix: z.string().trim().max(80).optional(),
-})
+/**
+ * The skills a request asked for, in SUBTESTS order and without repeats.
+ *
+ * Normalised here rather than at the call site so the prompt's breakdown, the stored
+ * `skills` column and the on-screen label all read in the same order whatever order the
+ * boxes were ticked in.
+ */
+export function normaliseSkills(skills: readonly string[]): Subtest[] {
+  return SUBTESTS.filter((skill) => skills.includes(skill))
+}
+
+/**
+ * What one session's `subtest` column says for a given selection.
+ *
+ * One skill is stored as itself. Two or more are stored as "all", which already means
+ * "every question carries its own skill" everywhere downstream — evaluation, progress,
+ * audio warming and the review all read `question.subtest ?? session.subtest`, so a new
+ * value here would have had to be taught to each of them.
+ */
+export function sessionSubtestFor(skills: readonly Subtest[]): TestSkill {
+  return skills.length === 1 ? (skills[0] as Subtest) : "all"
+}
+
+/**
+ * Whether a question of this skill is heard rather than read.
+ *
+ * Said once, because three places have to agree: generation warms the audio, the audio
+ * endpoint refuses anything else, and the browser draws a Play button. They were each
+ * comparing against "listening" on their own, so a new heard skill would have been
+ * silently mute on one of the three.
+ */
+export function isHeardSkill(skill: string | null | undefined): boolean {
+  return skill === "listening" || skill === "listening-speaking"
+}
+
+/** Whether this skill is answered by speaking rather than typing. */
+export function isSpokenSkill(skill: string | null | undefined): boolean {
+  return skill === "speaking" || skill === "listening-speaking"
+}
+
+/**
+ * Where a test's material comes from.
+ *
+ * "lecture" is the original path: the questions are written from a lesson the student
+ * already has. "scenario" needs no lecture at all — the student describes a situation and
+ * the model invents the Finnish for it, which is what lets a test be the first thing
+ * somebody makes.
+ */
+export const TEST_SOURCES = ["lecture", "scenario"] as const
+export type TestSource = (typeof TEST_SOURCES)[number]
+
+/** How much scenario a student may describe, matching the lecture scenario field. */
+export const MAX_TEST_SCENARIO_LENGTH = 2000
+
+export const createTestSchema = z
+  .object({
+    source: z.enum(TEST_SOURCES).default("lecture"),
+    /** Required on the lecture branch only, so a scenario test needs no lecture. */
+    lectureId: z.uuid("Invalid lecture ID").optional(),
+    /** The situation to build the test from. Required on the scenario branch. */
+    scenarioDescription: z.string().trim().max(MAX_TEST_SCENARIO_LENGTH).optional(),
+    /**
+     * Which skills the test covers. One is a single-skill test; several is a mixed one.
+     *
+     * An array rather than the old single `subtest` with its "all" member: the student
+     * ticks boxes, so any combination has to travel, and "all" could only ever say
+     * "the five". Normalised to SUBTESTS order and deduped, so ticking the same box
+     * twice — or in a different order — asks for the same test.
+     */
+    skills: z
+      .array(z.enum(SUBTESTS, { message: `Invalid skill. Must be one of: ${SUBTESTS.join(", ")}` }))
+      .min(1, "Choose at least one skill.")
+      .transform(normaliseSkills),
+    difficulty: z
+      .enum(TEST_DIFFICULTIES, { message: "Invalid difficulty. Must be one of: normal, hard" })
+      .default("normal"),
+    questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
+    /**
+     * The student's own words, appended to the name the engine composes.
+     *
+     * Only the addition travels: the engine puts the lecture's name — or the scenario's
+     * opening words — in front, so the prefix cannot be spoofed.
+     */
+    nameSuffix: z.string().trim().max(80).optional(),
+  })
+  // Checked here rather than in the service, so a refusal is a 400 naming the field the
+  // student has to fix. The two branches need different things and neither field can be
+  // required outright: a lecture test has no scenario and a scenario test has no lecture.
+  .superRefine((input, ctx) => {
+    // Every ticked skill has to get at least one question, or a student would tick a box
+    // and silently receive nothing of it: the mix is divided evenly across the selection.
+    if (input.questionCount < input.skills.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["skills"],
+        message: `${input.questionCount} questions cannot cover ${input.skills.length} skills. Pick fewer skills or more questions.`,
+      })
+    }
+    if (input.source === "scenario") {
+      if (!input.scenarioDescription) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["scenarioDescription"],
+          message: "Describe the situation you want to be tested on.",
+        })
+      }
+      return
+    }
+    if (!input.lectureId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["lectureId"],
+        message: "Choose a lecture for this test.",
+      })
+    }
+  })
+
+export type CreateTestInput = z.infer<typeof createTestSchema>
 
 export const saveAnswersSchema = z.object({
   answers: z

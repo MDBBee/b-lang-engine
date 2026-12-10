@@ -11,6 +11,7 @@ import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
 import { getUserSettings } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
 import { TestError } from "./errors.js"
+import { isHeardSkill } from "./validation.js"
 
 const reviewSchema = z.object({
   feedback: z.string().min(1).max(4000),
@@ -112,6 +113,12 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
                 test.difficulty as TestDifficulty,
                 question.question,
                 answer,
+                // Only a heard question: telling the examiner "WHAT THE STUDENT HEARD"
+                // about a writing prompt that happens to carry a passage would have it
+                // mark a reply against text that was never played.
+                isHeardSkill(skill)
+                  ? { passage: question.passage, reference: question.correctAnswer }
+                  : undefined,
               ),
             },
           ],

@@ -91,6 +91,9 @@ export async function copyTestForUser(sourceId: string, userId: string) {
         name,
         difficulty: source.difficulty,
         subtest: source.subtest,
+        // Copied with the subtest, or the taker's own session loses the label and a
+        // two-skill template reads to them as "All skills".
+        skills: source.skills,
         status: "pending",
         templateId: sourceId,
       })

@@ -20,6 +20,7 @@ import { eq } from "drizzle-orm"
 import { db } from "./database/index.js"
 import { appSettings } from "./database/schema.js"
 import { testingControlsAvailable, env } from "./config.js"
+import { forgetSettingsRows } from "./settings-cache.js"
 import { LOCAL_TTS_PROVIDER } from "./llm/models.js"
 
 /** Must match `modules/settings/service.ts#ADMIN_TIER_ID`, which cannot be imported here
@@ -120,6 +121,8 @@ export async function setRuntimeFlags(update: RuntimeFlagsUpdate): Promise<Runti
   }
 
   readAt = 0
+  // The flags share their row with the model and voice settings, which are cached whole.
+  forgetSettingsRows()
   return runtimeFlags()
 }
 

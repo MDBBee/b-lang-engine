@@ -73,6 +73,29 @@ export async function recordActivity(userId: string): Promise<void> {
     })
 }
 
+/**
+ * Which level columns a skill moves.
+ *
+ * Spelled out rather than built as `${subtest}Level`, which was a cast
+ * (`as keyof typeof progressSummary`) over a string the type system could not check.
+ * "listening-speaking" has no column of its own, and the dynamic version produced
+ * `listening-speakingLevel`: Drizzle keeps an unknown key but `buildUpdateSet` walks the
+ * **table's** columns, so the SET clause came out empty and Postgres rejected the
+ * statement — a student could take the test and never finish it.
+ *
+ * It credits listening *and* speaking, because that is what the skill exercises. A
+ * question carries one skill, so each half is judged on the same answer; that is the
+ * point of the skill rather than a flaw in the measurement.
+ */
+export const SKILL_LEVEL_COLUMNS = {
+  reading: ["readingLevel"],
+  writing: ["writingLevel"],
+  listening: ["listeningLevel"],
+  speaking: ["speakingLevel"],
+  spelling: ["spellingLevel"],
+  "listening-speaking": ["listeningLevel", "speakingLevel"],
+} as const satisfies Record<Subtest, readonly (keyof typeof progressSummary.$inferInsert)[]>
+
 export async function updateSkillLevel(userId: string, subtest: Subtest): Promise<void> {
   // Every question of this skill the student has completed. Read per question rather
   // than per session so an "all" test, whose session subtest is "all", still counts
@@ -116,10 +139,8 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
     newLevel = 1
   }
 
-  const levelColumn = `${subtest}Level` as keyof typeof progressSummary
-
   await db
     .update(progressSummary)
-    .set({ [levelColumn]: newLevel })
+    .set(Object.fromEntries(SKILL_LEVEL_COLUMNS[subtest].map((column) => [column, newLevel])))
     .where(eq(progressSummary.userId, userId))
 }

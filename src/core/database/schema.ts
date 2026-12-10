@@ -248,6 +248,18 @@ export const testSessions = pgTable(
     name: text().notNull(),
     difficulty: text().notNull().default("normal"),
     subtest: text().notNull(),
+    /**
+     * Which skills the student ticked, in SUBTESTS order.
+     *
+     * `subtest` stays the value every reader keys on — one skill, or "all" for a mix —
+     * because evaluation, progress and audio warming all read it. This column exists for
+     * the label alone: "all" cannot tell a two-skill test from a six-skill one, so a
+     * reading-and-writing test would otherwise be shown as "All skills".
+     *
+     * Null on every row written before this column existed, which is why the label falls
+     * back to `subtest`.
+     */
+    skills: jsonb().$type<string[]>(),
     status: text().notNull().default("pending"),
     /**
      * Admin-flagged: this test is a template every user may take.

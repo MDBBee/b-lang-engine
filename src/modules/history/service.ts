@@ -56,8 +56,14 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
         id: testSessions.id,
         lectureId: testSessions.lectureId,
         lectureName: lectures.name,
+        // The test's own name, which is all a scenario test has: it was built from a
+        // situation the student described and there is no lecture to name it after.
+        name: testSessions.name,
         difficulty: testSessions.difficulty,
         subtest: testSessions.subtest,
+        // Selected beside it because this query names its columns: without it every mixed
+        // test in the history reads as "All skills".
+        skills: testSessions.skills,
         status: testSessions.status,
         isDefault: testSessions.isDefault,
         startedAt: testSessions.startedAt,

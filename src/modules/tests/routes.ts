@@ -59,14 +59,7 @@ router.post(
     const input = createTestSchema.parse(req.body)
     const userId = req.user!.id
 
-    const result = await generateTest(
-      userId,
-      input.lectureId,
-      input.subtest,
-      input.difficulty,
-      input.questionCount,
-      input.nameSuffix,
-    )
+    const result = await generateTest(userId, input)
 
     res.json(result)
   },

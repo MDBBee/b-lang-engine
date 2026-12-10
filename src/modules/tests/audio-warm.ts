@@ -20,6 +20,7 @@ import { audioKeyFor, storeFinnishAudio } from "../../core/tts/cache.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import { forgetUnusedAudio } from "./audio-cleanup.js"
+import { isHeardSkill } from "./validation.js"
 
 /** The columns needed to find or make one question's recording. */
 export type AudioQuestion = {
@@ -67,14 +68,16 @@ export async function ensureAudioKey(
 }
 
 /**
- * The questions worth recording: listening ones that have a script.
+ * The questions worth recording: heard ones that have a script.
  *
  * A question carries its own skill only on an "all" test; elsewhere the session names it.
+ * `isHeardSkill` rather than a comparison against "listening", so the listen-then-speak
+ * skill is warmed too — it is the same recording with a spoken answer.
  */
 function listeningScripts<T extends WarmQuestion>(questions: T[], sessionSubtest: string): T[] {
   return questions.filter(
     (question) =>
-      (question.subtest ?? sessionSubtest) === "listening" && Boolean(question.passage?.trim()),
+      isHeardSkill(question.subtest ?? sessionSubtest) && Boolean(question.passage?.trim()),
   )
 }
 

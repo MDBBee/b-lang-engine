@@ -14,7 +14,7 @@
  * Queries sort by `sortOrder` then `value`: the seeded rows share one `createdAt`,
  * so ordering by that would tie and return rows arbitrarily.
  */
-import { asc, eq } from "drizzle-orm"
+import { asc } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { llmModels } from "../database/schema.js"
 import { LLMError } from "./client.js"
@@ -132,9 +132,58 @@ function isFreeModel(model: LlmModel): boolean {
  */
 const FREE_FIRST_TASKS: LlmTask[] = ["tutorial", "evaluation"]
 
+/**
+ * The catalogue in memory.
+ *
+ * Every read in this file funnels through `listModels`, and `apiKeyFor` runs on **every
+ * model call**, so an uncached catalogue puts a database round trip on the hot path of an
+ * app whose whole queue design exists to keep Postgres asleep. That is the reasoning
+ * `core/runtime-flags.ts` already states for the settings row; this is the same move for
+ * the model rows.
+ *
+ * **Cleared on write, not waited out.** Every `llm_models` write calls
+ * `forgetModelCatalogue()`, so an admin's change is visible on their next request rather
+ * than after a delay. The hour is only a backstop for a write this process never saw —
+ * `db:studio`, `db:seed`, or a script. It assumes **one engine instance**, as the rate
+ * limiter's `windows` map and the in-process queue already do; with a second instance an
+ * outside edit reaches it up to an hour late.
+ *
+ * **Rows are shared, not copied.** No caller mutates one today — every one destructures,
+ * maps or filters — so a defensive copy would cost memory for nothing. A caller that
+ * wants to sort rows or edit a field must copy first.
+ */
+const CACHE_MS = 60 * 60 * 1000
+let cached: { models: LlmModel[]; at: number } | null = null
+
+/**
+ * Bumped by every clear.
+ *
+ * A read that began before a write must not store its now-stale rows after it: with an
+ * hour-long window that entry would outlive the change it missed, which is the one way a
+ * long cache turns a saved edit into a silently ignored one.
+ */
+let generation = 0
+
+/** Drop the cached rows. Call after **every** `llm_models` write. */
+export function forgetModelCatalogue(): void {
+  cached = null
+  generation += 1
+}
+
 /** Every model in the catalogue, in fallback-chain order. */
 export async function listModels(): Promise<LlmModel[]> {
-  return db.select().from(llmModels).orderBy(asc(llmModels.sortOrder), asc(llmModels.value))
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.models
+
+  const readAt = generation
+  const models = await db
+    .select()
+    .from(llmModels)
+    .orderBy(asc(llmModels.sortOrder), asc(llmModels.value))
+
+  // Stored only on a clean read: a failed query throws, as it did before, and a write
+  // that landed mid-query leaves these rows unstored rather than cached as fresh.
+  if (generation === readAt) cached = { models, at: Date.now() }
+  return models
 }
 
 /** The models able to do one task and not opted out of it, in fallback-chain order. */
@@ -173,9 +222,15 @@ export async function getToolCallingChatModels(): Promise<string[]> {
     .map((model) => model.value)
 }
 
+/**
+ * One model by its id.
+ *
+ * Reads the same cached rows as everything else rather than querying for one: `apiKeyFor`
+ * calls this on every model call, and `value` is unique, so the lookup is a scan of a few
+ * dozen rows already in memory.
+ */
 export async function findModel(value: string): Promise<LlmModel | null> {
-  const [row] = await db.select().from(llmModels).where(eq(llmModels.value, value)).limit(1)
-  return row ?? null
+  return (await listModels()).find((model) => model.value === value) ?? null
 }
 
 /** True when the model exists, is capable of the task, and is not opted out of it. */

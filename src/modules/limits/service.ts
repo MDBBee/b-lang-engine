@@ -25,6 +25,7 @@ import {
 } from "../../core/limits/activities.js"
 import { ADMIN_TIER_ID } from "../settings/service.js"
 import { LOCAL_TTS_PROVIDER } from "../../core/llm/models.js"
+import { forgetSettingsRows } from "../../core/settings-cache.js"
 import type { RoleLimitInput, RoleLimitsInput, UserLimitsInput } from "./validation.js"
 
 export class LimitError extends Error {
@@ -416,6 +417,7 @@ export async function setAppUploadCapMb(mb: number): Promise<number> {
       maxUploadMb: mb,
     })
   }
+  forgetSettingsRows()
   return mb
 }
 

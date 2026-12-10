@@ -13,6 +13,7 @@ import {
 } from "../shares/access.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 import { TestError } from "./errors.js"
+import { isHeardSkill } from "./validation.js"
 
 export async function getTestWithQuestions(testId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
@@ -260,8 +261,8 @@ export async function updateTestQuestion(
  *
  * The engine reads the passage from the database rather than taking text from the
  * browser: synthesis costs CPU, so letting a client post arbitrary text would hand it a
- * way to spend the engine's time at will. Only a listening question has audio — the
- * other skills either show their passage or have none.
+ * way to spend the engine's time at will. Only a heard question has audio — the other
+ * skills either show their passage or have none.
  */
 export async function questionAudio(testId: string, questionId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
@@ -281,7 +282,7 @@ export async function questionAudio(testId: string, questionId: string, userId: 
   }
 
   const skill = (question.subtest as string | null) ?? test.subtest
-  if (skill !== "listening") {
+  if (!isHeardSkill(skill)) {
     throw new TestError("This question has no audio", "QUESTION_NOT_LISTENING", 400)
   }
 

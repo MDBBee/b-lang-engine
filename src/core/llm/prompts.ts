@@ -1,6 +1,7 @@
-import { TEST_DIFFICULTIES, SUBTESTS } from "../../modules/tests/validation.js"
+import { TEST_DIFFICULTIES, MIXED_SKILLS, SUBTESTS } from "../../modules/tests/validation.js"
 
 export type Subtest = (typeof SUBTESTS)[number]
+export type MixedSkill = (typeof MIXED_SKILLS)[number]
 export type TestDifficulty = (typeof TEST_DIFFICULTIES)[number]
 
 const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
@@ -74,6 +75,12 @@ export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
     'box — "Sano ääneen: lentoasema, lippu, juna" leaves nothing to do but read it back.',
     "Where the task is to say particular words or ask a particular thing, say which in",
     "English and let the student recall the Finnish.",
+  ].join("\n"),
+  "listening-speaking": [
+    "LANGUAGE: Finnish only. The passage, the situation and the question are all Finnish.",
+    "The student hears the Finnish and answers it aloud in Finnish, so an English gloss of",
+    "either the passage or the question does the comprehension half for them. Ask the",
+    "question in Finnish and let them work out what was said.",
   ].join("\n"),
   spelling: [
     "LANGUAGE: a Finnish carrier sentence with one blank, plus a short English cue in",
@@ -196,6 +203,64 @@ OUTPUT FORMAT:
 ]`
 }
 
+/**
+ * A heard passage the student answers out loud.
+ *
+ * The one skill that is not a YKI subtest of its own, and the only one whose answer is
+ * both listened for and spoken. It is shaped like a listening question — a passage the
+ * voice reads and a framing "situation" line — but answered like a speaking one, so the
+ * type is "open_ended" and there are no options.
+ *
+ * `correctAnswer` carries a real reference answer rather than the literal "open_ended"
+ * the other spoken skill uses: there IS a right answer here, because the question is
+ * about what was said, and the examiner needs it to mark a spoken reply as wrong.
+ */
+export function buildListeningSpeakingPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
+  return `You are a Finnish language test generator for YKI exams.
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
+Task: Generate ${questionCount} listen-then-answer-aloud questions based on this Finnish learning content.
+
+CONTENT:
+${content}
+
+${QUESTION_LANGUAGE_RULES["listening-speaking"]}
+
+${SITUATION_FIELD_RULE}
+
+REQUIREMENTS:
+- Each question is a short Finnish discussion or passage the student HEARS, followed by
+  one question they answer by SPEAKING. There are no options and nothing to click.
+- "passage" holds only what is actually said, plus a speaker label on each line of a
+  dialogue ("Aino: ...", one turn per line). The labels are never spoken — they decide
+  which voice reads each turn. Put no stage directions and no "Kuulutus:"-style framing
+  in it; the framing goes in "situation".
+- Keep the passage short enough to hold in the head: 2-5 turns, or 2-4 sentences.
+- The question must be answerable from the passage alone, in one or two spoken Finnish
+  sentences. Ask about what was said, what someone wanted, or what the student would
+  reply — not for an opinion the passage does not support.
+- "type" is always "open_ended" and there are NO "options".
+- "correctAnswer" is a model answer in Finnish: the one or two sentences a good student
+  would say. Never the word "open_ended" — the examiner marks the spoken answer against
+  it, so it must say what a correct reply contains.
+- Difficulty must match ${level} level
+- Return ONLY valid JSON array, no markdown, no explanation
+
+OUTPUT FORMAT:
+[
+  {
+    "type": "open_ended",
+    "situation": "Asiakkaan ja myyjän keskustelu.",
+    "passage": "Myyjä: Hyvää päivää! Kuinka voin auttaa?\\nAsiakas: Etsin talvikenkiä, kokoa 42.\\nMyyjä: Valitettavasti meillä on vain kokoa 41. Ne tulevat ensi viikolla.",
+    "question": "Mitä myyjä lupasi asiakkaalle?",
+    "correctAnswer": "Myyjä lupasi, että kokoa 42 tulee ensi viikolla. Nyt kaupassa on vain kokoa 41."
+  }
+]`
+}
+
 export function buildSpeakingPrompt(
   content: string,
   level: TestDifficulty,
@@ -264,17 +329,24 @@ OUTPUT FORMAT:
 }
 
 /**
- * How many questions each skill gets in an "all" test.
+ * How many questions each of the chosen skills gets in a mixed test.
  *
  * Spread as evenly as the count allows, with the remainder going to the earlier skills
- * in SUBTESTS order. The three counts the UI offers (5, 10, 15) divide exactly by five,
- * so in practice every skill gets the same number.
+ * in the given order. The counts the UI offers (5, 10, 15) divide exactly by five, so a
+ * test across all five YKI subtests still gives every skill the same number.
+ *
+ * Takes the selection rather than assuming MIXED_SKILLS: the student ticks the skills
+ * they want, so a two-skill test splits the count in two. The default keeps the five
+ * YKI subtests for a caller that asks for no particular set.
  */
-export function allocateSkillCounts(questionCount: number): Record<Subtest, number> {
-  const base = Math.floor(questionCount / SUBTESTS.length)
-  let remainder = questionCount % SUBTESTS.length
+export function allocateSkillCounts(
+  questionCount: number,
+  skills: readonly Subtest[] = MIXED_SKILLS,
+): Record<Subtest, number> {
+  const base = Math.floor(questionCount / skills.length)
+  let remainder = questionCount % skills.length
   const counts = {} as Record<Subtest, number>
-  for (const subtest of SUBTESTS) {
+  for (const subtest of skills) {
     counts[subtest] = base + (remainder > 0 ? 1 : 0)
     if (remainder > 0) remainder--
   }
@@ -293,21 +365,32 @@ const MIXED_SKILL_SPECS: Record<Subtest, string> = {
     'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
   spelling:
     'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
+  // Shaped like listening, answered like speaking — so it needs both the passage rules
+  // and a real reference answer. Said here as well as in its own prompt, because a mixed
+  // test that includes it never reaches buildListeningSpeakingPrompt.
+  "listening-speaking":
+    'a short Finnish exchange the student HEARS and then answers OUT LOUD, with a "situation" field framing it. Use "open_ended" and NO options. The passage holds only what is said, with a speaker label per line ("Aino: ...", one turn per line, labels never spoken — they pick the voice) and no "Kuulutus:"-style framing; that goes in "situation". 2-5 turns. Passage, situation, question and answer all in FINNISH ONLY. "correctAnswer" is a real model answer of one or two Finnish sentences — never the word "open_ended" — because the examiner marks the spoken reply against it.',
 }
 
 /**
- * One call that covers all five YKI skills.
+ * One call that covers several skills at once.
  *
  * Every question carries its own `subtest`, because the session's subtest is "all" and
  * nothing downstream could otherwise tell which skill a question belongs to.
+ *
+ * The selection is a parameter: the student ticks the skills they want, and a mixed test
+ * of two is the same one call as a mixed test of six. One call rather than one per skill
+ * because a test the student waits for in a dialog cannot afford that many round trips.
  */
 export function buildMixedPrompt(
   content: string,
   level: TestDifficulty,
   questionCount: number,
+  skills: readonly Subtest[] = MIXED_SKILLS,
 ): string {
-  const counts = allocateSkillCounts(questionCount)
-  const breakdown = SUBTESTS.filter((subtest) => counts[subtest] > 0)
+  const counts = allocateSkillCounts(questionCount, skills)
+  const breakdown = skills
+    .filter((subtest) => counts[subtest] > 0)
     .map(
       (subtest) => `- ${counts[subtest]} x "subtest": "${subtest}" — ${MIXED_SKILL_SPECS[subtest]}`,
     )
@@ -315,7 +398,7 @@ export function buildMixedPrompt(
 
   return `You are a Finnish language test generator for YKI exams.
 Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
-Task: Generate exactly ${questionCount} questions covering all five YKI skills, based on this Finnish learning content.
+Task: Generate exactly ${questionCount} questions covering ${skills.length} skills, based on this Finnish learning content.
 
 CONTENT:
 ${content}
@@ -324,7 +407,7 @@ EXACT MIX REQUIRED (every question must carry its "subtest"):
 ${breakdown}
 
 LANGUAGE — this differs per skill, and the rule for each is part of its line above.
-The single rule behind all five: a question must never contain the thing being tested.
+The single rule behind them all: a question must never contain the thing being tested.
 Reading and listening questions are Finnish only, because understanding the Finnish IS the
 task. Writing and speaking questions are English only, because the student has to produce
 the Finnish. Spelling is a Finnish sentence with an English cue at the blank and no glossary.
@@ -333,6 +416,7 @@ ${SITUATION_FIELD_RULE}
 
 REQUIREMENTS:
 - Difficulty must match ${level} level
+- Use ONLY the skills listed above. Do not add a question of any other skill.
 - Group the questions by skill, in the order listed above
 - For a multiple-choice question, "correctAnswer" must be the full text of the correct option, copied exactly from "options" — not a letter
 - Return ONLY valid JSON array, no markdown, no explanation
@@ -371,8 +455,16 @@ OUTPUT FORMAT:
 ]`
 }
 
+const EXAMINER_ROLES: Partial<Record<Subtest, string>> = {
+  writing: "Finnish writing examiner",
+  // Marks two things at once: whether they understood the recording and whether they
+  // said their answer in usable Finnish. Named so the examiner does not grade the
+  // Finnish of a reply that answered the wrong question.
+  "listening-speaking": "Finnish listening and speaking examiner",
+}
+
 export function buildEvaluationSystemPrompt(subtest: Subtest): string {
-  const role = subtest === "writing" ? "Finnish writing examiner" : "Finnish speaking examiner"
+  const role = EXAMINER_ROLES[subtest] ?? "Finnish speaking examiner"
 
   // Finnish only, no inline English. The student presses Translation on a review the same
   // way they do on a lesson, so an inline gloss here is the translation twice over and
@@ -400,19 +492,49 @@ export function buildReviewSystemPrompt(subtest: Subtest): string {
   ].join("\n")
 }
 
+/**
+ * What the examiner is told about a question beyond its wording.
+ *
+ * Only a heard question needs it: the answer is judged against what was actually said,
+ * and without the passage the examiner is marking a reply to a question it cannot check.
+ * `reference` is the model answer generation wrote, not a string to match on.
+ */
+export type EvaluationReference = {
+  passage?: string | null
+  reference?: string | null
+}
+
 export function buildEvaluationPrompt(
   subtest: Subtest,
   level: TestDifficulty,
   question: string,
   userAnswer: string,
+  context?: EvaluationReference,
 ): string {
-  return `Evaluate this ${subtest} answer at ${level} level.
+  const heard = context?.passage?.trim()
+  const reference = context?.reference?.trim()
+  // "open_ended" is the placeholder the writing and speaking prompts store in
+  // correctAnswer; it is not a model answer and would read as one here.
+  const modelAnswer = reference && reference !== "open_ended" ? reference : null
 
+  const grounding = [
+    heard ? `WHAT THE STUDENT HEARD:\n${heard}` : null,
+    modelAnswer ? `A CORRECT ANSWER WOULD CONTAIN:\n${modelAnswer}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+
+  return `Evaluate this ${subtest} answer at ${level} level.
+${grounding ? `\n${grounding}\n` : ""}
 QUESTION: ${question}
 
 STUDENT ANSWER: ${userAnswer}
 
-Provide feedback covering:
+${
+  grounding
+    ? "Judge first whether the answer matches what was actually said, then how well it was expressed. An answer in fluent Finnish that reports the wrong thing has not understood the recording, and saying so is the useful feedback.\n\n"
+    : ""
+}Provide feedback covering:
 1. What the student did well (if anything)
 2. Specific grammar or vocabulary corrections needed
 3. How to improve for ${level} level
@@ -421,12 +543,16 @@ Respond in Finnish with English translations in parentheses for key corrections.
 }
 
 export function getPromptBuilder(subtest: Subtest) {
-  const builders = {
+  const builders: Record<
+    Subtest,
+    (content: string, level: TestDifficulty, questionCount: number) => string
+  > = {
     reading: buildReadingPrompt,
     writing: buildWritingPrompt,
     listening: buildListeningPrompt,
     speaking: buildSpeakingPrompt,
     spelling: buildSpellingPrompt,
+    "listening-speaking": buildListeningSpeakingPrompt,
   }
   return builders[subtest]
 }

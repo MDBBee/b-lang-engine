@@ -200,6 +200,42 @@ not just the list, so a revoked share makes a stale tab's submit fail rather tha
 hiding a card.
 
 </td></tr>
+
+<tr><td><b>8</b></td><td><b>Rows that an admin owns are read from memory, and cleared on write.</b></td></tr>
+<tr><td></td><td>
+
+Two tables are read on paths that run constantly and written only when an admin changes
+something: `app_settings` (`core/settings-cache.ts`) and `llm_models`
+(`core/llm/catalogue.ts`). Both keep their rows in memory for **one hour**, and **every writer
+clears the cache**, so a saved change is visible on the next request rather than after a delay.
+The hour is a backstop for a write this process never saw — `db:studio`, `db:seed`, a script —
+not the mechanism.
+
+`core/runtime-flags.ts` did this first, for the two testing switches that live as columns on
+the admin `app_settings` row. It keeps its own **5-second** window rather than an hour,
+because those two are consulted on every single request and a second engine instance must
+pick up a change in seconds; the rows cached here are read per page, not per request.
+
+Measured: one `getModelPlacement()` costs **650ms cold and 0ms warm**, and 50 reads of an
+absent settings row cost **0ms** against 194ms for the first. That is the point — the queue
+design exists to let an idle app leave Postgres asleep, and a settings read on every chat,
+generation and synthesis undid it.
+
+Two rules make it safe, and both are load-bearing. **Absence is cached as its own state**: the
+admin row existing with `defaultModel: ""` is not the same as no row, and retention and the
+upload cap can both create it. **A read that began before a write never stores its rows**, which
+a generation counter enforces — with an hour-long window, that one entry would outlive the
+change it missed, and a saved setting would look silently ignored.
+
+It assumes **one engine instance**, as the rate limiter's `windows` map and the in-process queue
+already do. With a second, an outside edit reaches it up to an hour late.
+
+Rows are shared, not copied: nothing mutates one today, so a caller that wants to sort or edit
+one must copy it first. `scripts/tmp-read-caches.ts` proves all of this against a real
+database — neither typecheck nor the unit tests touch a cache, so a green test run says nothing
+about it.
+
+</td></tr>
 </table>
 
 ---
@@ -789,7 +825,7 @@ permissions and runs, vocabulary breakdown, share permissions, and origin resolu
 > The taxi-exam generation orchestrator and the job queue itself have **no tests**. Treat
 > changes there as unprotected and verify by running something real.
 
-`scripts/` holds what the unit tests cannot: seven checks that talk to the real database,
+`scripts/` holds what the unit tests cannot: eight checks that talk to the real database,
 the real provider or the real gate. It was cleared of one-off leftovers on 2026-12-07, so
 treat it as curated rather than scratch space.
 
@@ -797,6 +833,8 @@ treat it as curated rather than scratch space.
 tsx scripts/tmp-live-vs-schema.ts    # MANDATORY before any db:push — prints what it
                                      # would create and what it would DROP
 tsx scripts/tmp-share-revoke.ts      # public-template copies survive un-publishing
+tsx scripts/tmp-read-caches.ts       # the app_settings and llm_models read caches: a hit,
+                                     # a clear on write, and the in-flight guard
 tsx scripts/tmp-role-limits-check.ts # the role-limit chain, end to end on the real
                                      # database; creates and deletes its own pro account
 tsx scripts/tmp-testing-gate.ts      # reads the testing-controls gate without booting
@@ -806,7 +844,7 @@ tsx scripts/check-auth-client-ip.ts  # what Better Auth resolves as the client I
 node scripts/tmp-tts-bench.mjs       # re-measure synthesis timings
 ```
 
-`fetch-tts-voice.sh` is the eighth; it is wired into `package.json` and
+`fetch-tts-voice.sh` is the ninth; it is wired into `package.json` and
 `core/tts/piper.ts` rather than run by hand.
 
 ---

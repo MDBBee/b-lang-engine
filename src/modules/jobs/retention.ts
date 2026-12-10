@@ -13,6 +13,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings } from "../../core/database/schema.js"
+import { forgetSettingsRows } from "../../core/settings-cache.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 import { LOCAL_TTS_PROVIDER } from "../../core/llm/models.js"
 import { ADMIN_TIER_ID } from "../settings/service.js"
@@ -69,6 +70,7 @@ export async function setJobRetentionDays(
       jobRetentionDays: days,
     })
   }
+  forgetSettingsRows()
 
   // Applied now rather than at the next boot, so the admin sees the number they just chose
   // take effect on the list they are looking at.

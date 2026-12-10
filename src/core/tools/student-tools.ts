@@ -17,6 +17,7 @@ import { z } from "zod"
 import type { ToolDefinition } from "./registry.js"
 import { updateTestQuestionSchema } from "../../modules/tests/validation.js"
 import { field, q, query } from "./helpers.js"
+import { SUBTESTS } from "../../modules/tests/validation.js"
 
 const uuid = z.uuid()
 
@@ -244,7 +245,9 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
       "Build a new practice test from one of the student's lectures or an admin default. Spends OpenRouter credits, so ask before using it unprompted.",
     inputSchema: {
       lectureId: uuid,
-      subtest: z.enum(["reading", "writing", "listening", "speaking", "spelling"]),
+      // An array, matching the engine's schema: one skill is a single-skill test and
+      // several is a mixed one, divided evenly across them.
+      skills: z.array(z.enum(SUBTESTS)).min(1),
       level: z.enum(["normal", "hard"]).optional(),
       questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
     },
