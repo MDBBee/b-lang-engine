@@ -36,6 +36,10 @@ opencode.json
 .mcp.json
 .playwright-mcp/
 
+# Knowledge-graph output (graphify). Generated from tracked source and
+# regenerable; manifest.json records absolute home-directory paths.
+graphify-out/
+
 # Python bytecode from kb-builder
 __pycache__/
 *.pyc
