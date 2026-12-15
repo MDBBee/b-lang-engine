@@ -1,7 +1,7 @@
 /**
  * The single catalogue of taxi-bank tools, declared once and used by two front doors:
  *
- *  - the external MCP server (`src/mcp/bank-server.ts`), which calls the engine over
+ *  - the external MCP server (`src/mcp/`), which calls the engine over
  *    HTTP with an admin's bearer token;
  *  - the in-app chatbot (increment 7), which runs inside a logged-in request and calls
  *    the bank service directly.

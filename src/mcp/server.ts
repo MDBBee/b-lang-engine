@@ -12,4 +12,4 @@ console.info = console.error
 console.debug = console.error
 console.warn = console.error
 
-await import("./bank-server.js")
+await import("./main.js")
