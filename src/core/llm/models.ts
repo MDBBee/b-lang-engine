@@ -15,7 +15,7 @@ export const LLM_PROVIDERS = [
   {
     value: "ollama",
     label: "Ollama (Local)",
-    disabledReason: "Ollama is only available in local development (HTTP)",
+    disabledReason: "only available when b-lang runs on your device",
   },
 ] as const
 
