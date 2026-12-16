@@ -52,6 +52,42 @@ const SITUATION_FIELD_RULE = [
   "- Finnish, like the rest of the question. No English gloss.",
 ].join("\n")
 
+/**
+ * What the comprehension text must look like, stated once for both prompts that ask for
+ * one — the skill's own prompt and the mixed prompt.
+ *
+ * Every comprehension question in a test is about the SAME text, so the model writes it
+ * ONCE, on the first question, and `generation.service.ts` copies it across the rest.
+ *
+ * Asked for once rather than repeated per question because the counts the dialog offers go
+ * up to 21: a four-paragraph text restated twenty-one times is most of the output budget
+ * spent on the same paragraphs, and a run that runs out mid-array fails to parse at all.
+ * A model that puts the text on a later question instead is still handled — the engine
+ * takes the first one that carries it.
+ *
+ * The no-labels rule is load-bearing rather than stylistic: `core/tts/turns.ts` reads a
+ * capitalised word followed by a colon at the start of a line as a speaker label, hands
+ * that turn to a second voice and never speaks the label. A paragraph opening "Aalto:"
+ * would therefore lose that word from the audio.
+ */
+const COMPREHENSION_TEXT_RULE = [
+  "THE TEXT — every comprehension question is about the SAME four-paragraph text:",
+  "- EXACTLY four paragraphs, separated by one blank line each. Not three, not five.",
+  "- Continuous Finnish prose: each paragraph 2-4 sentences, and the four read as one",
+  "  piece about a single subject, not four unrelated notes.",
+  "- Built from the CONTENT above: the subject, the facts and the vocabulary come from it.",
+  "- No headings, no numbering, no bullet points, and NO speaker labels. Never begin a line",
+  '  with a capitalised word and a colon ("Aino:", "Kuulutus:") — the voice reads a line',
+  "  like that as somebody speaking and drops the word itself.",
+  '- Put the complete text in the FIRST comprehension question\'s "passage". In every later',
+  '  comprehension question, leave "passage" out entirely: the test reuses the same text,',
+  "  so writing it again only risks a copy that differs from the first.",
+  '- Each question is answered from the text in one or two Finnish sentences, "type" is',
+  '  "open_ended", there are NO options, and "correctAnswer" is a real model answer in',
+  '  Finnish — never the word "open_ended".',
+  "- Ask about different paragraphs across the questions, so the whole text is used.",
+].join("\n")
+
 export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
   reading: [
     "LANGUAGE: Finnish only. The question, the options and the passage are all Finnish.",
@@ -81,6 +117,12 @@ export const QUESTION_LANGUAGE_RULES: Record<Subtest, string> = {
     "The student hears the Finnish and answers it aloud in Finnish, so an English gloss of",
     "either the passage or the question does the comprehension half for them. Ask the",
     "question in Finnish and let them work out what was said.",
+  ].join("\n"),
+  comprehension: [
+    "LANGUAGE: Finnish only. The four-paragraph text and the question are both Finnish.",
+    "The student reads or hears the Finnish and answers in Finnish, so an English gloss of",
+    "either the text or the question does the comprehension for them. Ask in Finnish and let",
+    "them work the text out.",
   ].join("\n"),
   spelling: [
     "LANGUAGE: a Finnish carrier sentence with one blank, plus a short English cue in",
@@ -261,6 +303,49 @@ OUTPUT FORMAT:
 ]`
 }
 
+/**
+ * One four-paragraph text and the questions asked about it.
+ *
+ * The student may read it, hear it whole, or hear one paragraph at a time, and answers by
+ * typing or by speaking — so it is a heard skill with a spoken answer, like
+ * listening-speaking, but with a text long enough that it is shown as a panel above the
+ * question rather than a single Play button.
+ */
+export function buildComprehensionPrompt(
+  content: string,
+  level: TestDifficulty,
+  questionCount: number,
+): string {
+  return `You are a Finnish language test generator for YKI exams.
+Level: ${level} - ${DIFFICULTY_GUIDANCE[level]}
+Task: Write ONE four-paragraph Finnish text based on this Finnish learning content, then ask ${questionCount} question(s) about it.
+
+CONTENT:
+${content}
+
+${QUESTION_LANGUAGE_RULES.comprehension}
+
+${COMPREHENSION_TEXT_RULE}
+
+REQUIREMENTS:
+- Difficulty must match ${level} level, in the text as well as in the questions
+- Every question must be answerable from the text alone. Do not ask for an opinion or for
+  anything the text does not say.
+- Return ONLY valid JSON array, no markdown, no explanation
+
+Note that only the FIRST element carries "passage"; the rest reuse the same text.
+
+OUTPUT FORMAT:
+[
+  {
+    "type": "open_ended",
+    "passage": "Ensimmäinen kappale kertoo aiheesta kahdesta tai kolmesta virkkeestä.\\n\\nToinen kappale jatkaa samaa aihetta ja tuo uutta tietoa.\\n\\nKolmas kappale kertoo, mitä tapahtui seuraavaksi.\\n\\nNeljäs kappale päättää tekstin.",
+    "question": "Mitä tekstin mukaan tapahtui toisessa kappaleessa?",
+    "correctAnswer": "Tekstin mukaan siinä kerrotaan uutta tietoa samasta aiheesta."
+  }
+]`
+}
+
 export function buildSpeakingPrompt(
   content: string,
   level: TestDifficulty,
@@ -332,8 +417,8 @@ OUTPUT FORMAT:
  * How many questions each of the chosen skills gets in a mixed test.
  *
  * Spread as evenly as the count allows, with the remainder going to the earlier skills
- * in the given order. The counts the UI offers (5, 10, 15) divide exactly by five, so a
- * test across all five YKI subtests still gives every skill the same number.
+ * in the given order. The counts the UI offers (7, 14, 21) divide exactly by seven, so a
+ * test across every pickable skill still gives each of them the same number.
  *
  * Takes the selection rather than assuming MIXED_SKILLS: the student ticks the skills
  * they want, so a two-skill test splits the count in two. The default keeps the five
@@ -363,6 +448,11 @@ const MIXED_SKILL_SPECS: Record<Subtest, string> = {
     'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage holds only what is said, with a speaker label per line in a dialogue ("Aino: ...", one turn per line) — labels are never spoken, they pick the voice. No "Kuulutus:"-style framing in the passage; that goes in "situation".',
   speaking:
     'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
+  // The one skill whose questions share a passage. The spec says "repeat it verbatim"
+  // because the model writes one text for several questions; the engine then copies the
+  // first across the rest, so an imperfect repeat costs nothing.
+  comprehension:
+    'a question about a FOUR-PARAGRAPH Finnish text held in "passage" on the FIRST comprehension question only, with "passage" left out of any later comprehension question because the same text is reused — exactly four paragraphs separated by blank lines, continuous prose of 2-4 sentences each, all on one subject drawn from the content, with no headings and NO speaker labels (never start a line with a capitalised word and a colon — the voice would read it as a speaker and drop it). Use "open_ended" with NO options, question and text in FINNISH ONLY, and "correctAnswer" a real model answer of one or two Finnish sentences — never the word "open_ended". Where there is more than one, ask each about a different paragraph.',
   spelling:
     'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
   // Shaped like listening, answered like speaking — so it needs both the passage rules
@@ -461,7 +551,30 @@ const EXAMINER_ROLES: Partial<Record<Subtest, string>> = {
   // said their answer in usable Finnish. Named so the examiner does not grade the
   // Finnish of a reply that answered the wrong question.
   "listening-speaking": "Finnish listening and speaking examiner",
+  comprehension: "Finnish reading comprehension examiner",
 }
+
+/**
+ * What a comprehension review says, which is deliberately not the usual 3-4 sentences.
+ *
+ * Two things and no more: the spelling put right, and one piece of advice worth acting on.
+ * A comprehension answer is typed or dictated in a hurry and is usually a sentence or two,
+ * so a general appraisal of it reads as padding — whereas "kirjoitit *kaupasa*, oikein on
+ * *kaupassa*" is the correction the student can use. The one tip is capped at a sentence
+ * for the same reason: three pieces of advice on a two-sentence answer are remembered as
+ * none.
+ */
+const COMPREHENSION_FEEDBACK_RULE = [
+  "",
+  "This is a comprehension answer, so keep the feedback to two things and nothing else:",
+  "1. SPELLING. Name every misspelled Finnish word and give it correctly, as",
+  '   "kirjoitit *kaupasa*, oikein on *kaupassa*". Go word by word; do not summarise the',
+  "   mistakes as a group. Where nothing is misspelled, say so in a few words and move on.",
+  "2. ONE piece of advice, in a single short sentence — the one thing that would most",
+  "   improve this answer. Not a list, not three suggestions: the most important one only.",
+  "Say first, in one clause, whether the answer matches the text. Then the two things above.",
+  "No general appraisal, no encouragement paragraph, no restating of the question.",
+].join("\n")
 
 export function buildEvaluationSystemPrompt(subtest: Subtest): string {
   const role = EXAMINER_ROLES[subtest] ?? "Finnish speaking examiner"
@@ -469,7 +582,9 @@ export function buildEvaluationSystemPrompt(subtest: Subtest): string {
   // Finnish only, no inline English. The student presses Translation on a review the same
   // way they do on a lesson, so an inline gloss here is the translation twice over and
   // leaves the Translate control with half a job.
-  return `You are a ${role} for YKI exams. Evaluate the student's answer and provide constructive feedback in 3-4 sentences. Write entirely in Finnish: no English words, no translations in parentheses. Be encouraging but precise about grammar and vocabulary issues.`
+  const base = `You are a ${role} for YKI exams. Evaluate the student's answer and provide constructive feedback in 3-4 sentences. Write entirely in Finnish: no English words, no translations in parentheses. Be encouraging but precise about grammar and vocabulary issues.`
+
+  return subtest === "comprehension" ? `${base}\n${COMPREHENSION_FEEDBACK_RULE}` : base
 }
 
 /**
@@ -484,7 +599,11 @@ export function buildReviewSystemPrompt(subtest: Subtest): string {
     buildEvaluationSystemPrompt(subtest),
     "",
     "Return JSON with two fields:",
-    '- "feedback": the 3-4 sentences, in Finnish only.',
+    // Comprehension was told above to write a correction and one tip rather than a
+    // 3-4 sentence appraisal, so naming the length again here would undo it.
+    subtest === "comprehension"
+      ? '- "feedback": the correction and the one piece of advice described above, in Finnish only.'
+      : '- "feedback": the 3-4 sentences, in Finnish only.',
     '- "score": 1 if the answer genuinely addresses the task at this level, 0 if it is empty,',
     "  off-topic, or too far from the task to count. Small grammar and spelling mistakes are",
     "  normal at this level and should still score 1 — judge whether they did the task, not",
@@ -517,12 +636,31 @@ export function buildEvaluationPrompt(
   // correctAnswer; it is not a model answer and would read as one here.
   const modelAnswer = reference && reference !== "open_ended" ? reference : null
 
+  // Comprehension is read as well as heard — it is a text on the page with players
+  // beside it — so the heading says "text" there and "heard" everywhere else.
+  const passageHeading =
+    subtest === "comprehension" ? "THE TEXT THE QUESTION IS ABOUT" : "WHAT THE STUDENT HEARD"
+
   const grounding = [
-    heard ? `WHAT THE STUDENT HEARD:\n${heard}` : null,
+    heard ? `${passageHeading}:\n${heard}` : null,
     modelAnswer ? `A CORRECT ANSWER WOULD CONTAIN:\n${modelAnswer}` : null,
   ]
     .filter(Boolean)
     .join("\n\n")
+
+  // Comprehension asks for a correction and one tip, so the three-point list and the
+  // parenthesised English below would each contradict what the system prompt just said.
+  const closing =
+    subtest === "comprehension"
+      ? `Say in one clause whether the answer matches the text. Then correct every misspelled Finnish word, one by one, giving the right spelling. Then give ONE short sentence of advice — the single most useful thing for a ${level}-level student. Nothing else.
+
+Respond in Finnish only.`
+      : `Provide feedback covering:
+1. What the student did well (if anything)
+2. Specific grammar or vocabulary corrections needed
+3. How to improve for ${level} level
+
+Respond in Finnish with English translations in parentheses for key corrections.`
 
   return `Evaluate this ${subtest} answer at ${level} level.
 ${grounding ? `\n${grounding}\n` : ""}
@@ -534,12 +672,7 @@ ${
   grounding
     ? "Judge first whether the answer matches what was actually said, then how well it was expressed. An answer in fluent Finnish that reports the wrong thing has not understood the recording, and saying so is the useful feedback.\n\n"
     : ""
-}Provide feedback covering:
-1. What the student did well (if anything)
-2. Specific grammar or vocabulary corrections needed
-3. How to improve for ${level} level
-
-Respond in Finnish with English translations in parentheses for key corrections.`
+}${closing}`
 }
 
 export function getPromptBuilder(subtest: Subtest) {
@@ -553,6 +686,7 @@ export function getPromptBuilder(subtest: Subtest) {
     speaking: buildSpeakingPrompt,
     spelling: buildSpellingPrompt,
     "listening-speaking": buildListeningSpeakingPrompt,
+    comprehension: buildComprehensionPrompt,
   }
   return builders[subtest]
 }

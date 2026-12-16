@@ -1,7 +1,7 @@
 import { eq, and, desc, getTableColumns, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { contentShares, lectures, testSessions, testQuestions } from "../../core/database/schema.js"
-import { playbackUrl } from "../../core/tts/cache.js"
+import { playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
 import { ensureAudioKey } from "./audio-warm.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { ttsVoiceFor } from "../settings/service.js"
@@ -13,7 +13,7 @@ import {
 } from "../shares/access.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 import { TestError } from "./errors.js"
-import { isHeardSkill } from "./validation.js"
+import { comprehensionParagraphs, isHeardSkill } from "./validation.js"
 
 export async function getTestWithQuestions(testId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
@@ -264,7 +264,12 @@ export async function updateTestQuestion(
  * way to spend the engine's time at will. Only a heard question has audio — the other
  * skills either show their passage or have none.
  */
-export async function questionAudio(testId: string, questionId: string, userId: string) {
+export async function questionAudio(
+  testId: string,
+  questionId: string,
+  userId: string,
+  paragraph?: number,
+) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
 
   if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
@@ -299,6 +304,22 @@ export async function questionAudio(testId: string, questionId: string, userId: 
   // and then it is only a key comparison and a signature. Synthesis here is the fallback
   // for a question whose warm failed, or whose voice has since changed in Settings.
   const voice = await ttsVoiceFor(userId)
+
+  // A comprehension text has a player on the whole passage and one on each paragraph, so
+  // the browser names which it wants. The paragraph clips are not stored in `audioKey` —
+  // that column holds one key and the whole passage has the claim on it — so they are
+  // asked of the content-addressed cache directly, which answers a repeat from S3 without
+  // synthesising. Out-of-range is a 404 rather than a silent fall back to the whole text:
+  // a paragraph player that quietly reads all four is worse than one that says it cannot.
+  if (paragraph !== undefined) {
+    const paragraphs = comprehensionParagraphs(question.passage)
+    const text = paragraphs[paragraph]
+    if (!text) {
+      throw new TestError("This question has no such paragraph", "PARAGRAPH_NOT_FOUND", 404)
+    }
+    return { url: await playbackUrl(await storeFinnishAudio(text, voice)), cached: false }
+  }
+
   const { key, cached } = await ensureAudioKey(question, voice)
 
   return { url: await playbackUrl(key), cached }

@@ -58,13 +58,29 @@ describe("scenarioTestContent", () => {
 })
 
 describe("skill lists", () => {
-  it('keeps "all" at the five YKI subtests, which divide the offered counts evenly', () => {
+  it("keeps the five YKI subtests apart from the skills a test can be built for", () => {
     expect(MIXED_SKILLS).toHaveLength(5)
-    for (const count of [5, 10, 15]) {
-      const counts = allocateSkillCounts(count)
-      expect(Object.values(counts)).toHaveLength(5)
-      expect(Object.values(counts).every((n) => n === count / 5)).toBe(true)
+    expect(SUBTESTS).toHaveLength(7)
+  })
+
+  it("divides every offered count evenly across every pickable skill", () => {
+    // Why the dialog offers 7, 14 and 21 rather than 5, 10 and 15: a student who ticks
+    // every skill must not find one of them given twice the questions of another.
+    for (const count of [7, 14, 21]) {
+      const counts = allocateSkillCounts(count, SUBTESTS)
+      expect(Object.values(counts)).toHaveLength(SUBTESTS.length)
+      expect(Object.values(counts).every((n) => n === count / SUBTESTS.length)).toBe(true)
     }
+  })
+
+  it("offers comprehension as a skill of its own, outside the YKI five", () => {
+    expect(SUBTESTS).toContain("comprehension")
+    expect(MIXED_SKILLS as readonly string[]).not.toContain("comprehension")
+  })
+
+  it("treats comprehension as both heard and spoken: players on the text, mic on the answer", () => {
+    expect(isHeardSkill("comprehension")).toBe(true)
+    expect(isSpokenSkill("comprehension")).toBe(true)
   })
 
   it("offers listening-speaking as a skill of its own", () => {
@@ -89,7 +105,7 @@ describe("skill lists", () => {
 })
 
 describe("createTestSchema source branches", () => {
-  const base = { skills: ["reading"] as const, questionCount: 5 as const }
+  const base = { skills: ["reading"] as const, questionCount: 7 as const }
 
   it("accepts a lecture test and defaults the source", () => {
     const parsed = createTestSchema.parse({
@@ -145,7 +161,7 @@ describe("createTestSchema source branches", () => {
 
 describe("createTestSchema skills", () => {
   const base = {
-    questionCount: 5 as const,
+    questionCount: 7 as const,
     lectureId: "11111111-1111-4111-8111-111111111111",
   }
 
@@ -167,15 +183,22 @@ describe("createTestSchema skills", () => {
     expect(result.error?.issues[0]?.message).toContain("at least one skill")
   })
 
-  it("refuses more skills than there are questions to cover them", () => {
-    const result = createTestSchema.safeParse({ ...base, skills: SUBTESTS, questionCount: 5 })
-    expect(result.success).toBe(false)
-    expect(result.error?.issues[0]?.message).toContain("cannot cover")
+  it("has no offered count that fails to cover every skill", () => {
+    // The "cannot cover" refusal is unreachable from the dialog as the counts now stand:
+    // the smallest one offered is 7 and there are 7 skills, so ticking every box still
+    // gives each of them a question. It is asserted rather than deleted because it is the
+    // guard that catches the next skill — adding a seventh is what forced 5/10/15 up to
+    // 7/14/21, and an eighth would leave one skill with nothing at a count of 7.
+    for (const questionCount of [7, 14, 21] as const) {
+      const result = createTestSchema.safeParse({ ...base, skills: SUBTESTS, questionCount })
+      expect(result.success).toBe(true)
+    }
+    expect(SUBTESTS.length).toBeLessThanOrEqual(7)
   })
 
   it("accepts every skill once there are questions for each", () => {
     expect(
-      createTestSchema.parse({ ...base, skills: SUBTESTS, questionCount: 10 }).skills,
+      createTestSchema.parse({ ...base, skills: SUBTESTS, questionCount: 14 }).skills,
     ).toHaveLength(SUBTESTS.length)
   })
 

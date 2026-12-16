@@ -5,8 +5,9 @@ export const TEST_DIFFICULTIES = ["normal", "hard"] as const
 /**
  * The five skills a mixed test is spread across.
  *
- * Kept apart from SUBTESTS because "all" means exactly these: they divide the three
- * counts the UI offers (5, 10, 15) evenly, and the dialog promises a spread across five.
+ * Kept apart from SUBTESTS because "all" means exactly these: the five YKI subtests.
+ * The counts the UI offers (7, 14, 21) divide evenly across all seven of SUBTESTS, not
+ * across these five, so an even split is a property of the full list now.
  * A skill added to SUBTESTS is therefore offered on its own without changing what "all"
  * produces — which is why "listening-speaking" is absent here.
  */
@@ -19,8 +20,12 @@ export type MixedSkill = (typeof MIXED_SKILLS)[number]
  * "listening-speaking" is the one that is not a YKI subtest of its own: it is a
  * comprehension passage the student hears and then answers aloud, so it exercises the
  * two together the way a real conversation does.
+ *
+ * "comprehension" is the other: one four-paragraph text the whole test's comprehension
+ * questions are asked about, which the student may read, hear as a whole, or hear one
+ * paragraph at a time. It is not a YKI subtest either, so it stays out of MIXED_SKILLS.
  */
-export const SUBTESTS = [...MIXED_SKILLS, "listening-speaking"] as const
+export const SUBTESTS = [...MIXED_SKILLS, "listening-speaking", "comprehension"] as const
 export type Subtest = (typeof SUBTESTS)[number]
 
 /**
@@ -62,12 +67,38 @@ export function sessionSubtestFor(skills: readonly Subtest[]): TestSkill {
  * silently mute on one of the three.
  */
 export function isHeardSkill(skill: string | null | undefined): boolean {
-  return skill === "listening" || skill === "listening-speaking"
+  return skill === "listening" || skill === "listening-speaking" || isComprehensionSkill(skill)
+}
+
+/**
+ * Whether this skill is the shared four-paragraph comprehension.
+ *
+ * Said here rather than compared inline because four places turn on it: generation copies
+ * one passage across the skill's questions, warming records the whole text and each
+ * paragraph, the audio endpoint accepts a paragraph index, and the browser draws the
+ * paragraph players instead of a single Play button.
+ */
+export function isComprehensionSkill(skill: string | null | undefined): boolean {
+  return skill === "comprehension"
+}
+
+/**
+ * The paragraphs of a comprehension passage, in order.
+ *
+ * Split on blank lines, which is what the prompt asks the model to separate them with.
+ * One function rather than a split at each call site, because the index the browser asks
+ * for has to name the same paragraph the engine synthesised and the same one it shows.
+ */
+export function comprehensionParagraphs(passage: string | null | undefined): string[] {
+  return (passage ?? "")
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
 }
 
 /** Whether this skill is answered by speaking rather than typing. */
 export function isSpokenSkill(skill: string | null | undefined): boolean {
-  return skill === "speaking" || skill === "listening-speaking"
+  return skill === "speaking" || skill === "listening-speaking" || isComprehensionSkill(skill)
 }
 
 /**
@@ -106,7 +137,7 @@ export const createTestSchema = z
     difficulty: z
       .enum(TEST_DIFFICULTIES, { message: "Invalid difficulty. Must be one of: normal, hard" })
       .default("normal"),
-    questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).default(5),
+    questionCount: z.union([z.literal(7), z.literal(14), z.literal(21)]).default(7),
     /**
      * The student's own words, appended to the name the engine composes.
      *
@@ -164,6 +195,17 @@ export const saveAnswersSchema = z.object({
       ]),
     )
     .min(1, "At least one answer or skip is required"),
+})
+
+/**
+ * Which part of a comprehension text to play: the whole thing, or one paragraph.
+ *
+ * An index rather than the text itself, because the engine reads the passage from the
+ * database and never synthesises what a client sent — synthesis costs CPU, so accepting
+ * arbitrary text would hand a caller a way to spend the engine's time at will.
+ */
+export const questionAudioSchema = z.object({
+  paragraph: z.int().min(0).max(19).optional(),
 })
 
 export const historyQuerySchema = z.object({

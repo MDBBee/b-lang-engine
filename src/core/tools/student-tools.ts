@@ -249,7 +249,7 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
       // several is a mixed one, divided evenly across them.
       skills: z.array(z.enum(SUBTESTS)).min(1),
       level: z.enum(["normal", "hard"]).optional(),
-      questionCount: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
+      questionCount: z.union([z.literal(7), z.literal(14), z.literal(21)]).optional(),
     },
     request: (args) => ({ method: "POST", path: "/api/tests", body: args }),
   },

@@ -9,7 +9,7 @@ import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { warmListeningAudio } from "./audio-warm.js"
 import { getPromptBuilder, buildMixedPrompt } from "../../core/llm/prompts.js"
 import type { Subtest } from "../../core/llm/prompts.js"
-import { SUBTESTS, sessionSubtestFor } from "./validation.js"
+import { SUBTESTS, isComprehensionSkill, sessionSubtestFor } from "./validation.js"
 import type { CreateTestInput } from "./validation.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { getUserSettings } from "../settings/service.js"
@@ -76,6 +76,27 @@ function questionSkill(generated: GeneratedQuestion, skills: readonly Subtest[])
         ? "writing"
         : "reading"
   return skills.includes(byShape) ? byShape : (skills[0] as Subtest)
+}
+
+/**
+ * The one comprehension text a test's comprehension questions all share.
+ *
+ * The prompt asks the model to repeat the same four paragraphs in every comprehension
+ * question, and a model repeating a long passage three times drifts — a word here, a
+ * sentence order there. Three nearly-identical texts would be three different recordings
+ * and three different things to read, so the first one wins and is copied across the
+ * rest. Null when the test has no comprehension question, or none that carried a text.
+ */
+function sharedComprehensionPassage(
+  questions: GeneratedQuestion[],
+  skills: readonly Subtest[],
+): string | null {
+  const first = questions.find(
+    (question) =>
+      isComprehensionSkill(questionSkill(question, skills) ?? skills[0]) &&
+      Boolean(question.passage?.trim()),
+  )
+  return first?.passage?.trim() ?? null
 }
 
 export async function getLectureContent(userId: string, lectureId: string): Promise<string> {
@@ -355,6 +376,26 @@ export async function generateTest(
 
   hooks?.onStage?.("saving")
 
+  // Resolved once, before the rows are built, so every comprehension question is stored
+  // with the identical text.
+  const sharedPassage = sharedComprehensionPassage(questions, skills)
+
+  // A comprehension question with no text is unanswerable, and silently so: the panel has
+  // nothing to draw, the card deliberately does not print the passage itself, and the
+  // student is left with a question about a text that was never written. Thrown here
+  // rather than saved, because this is before the insert and before `recordUsage` — so a
+  // run the model got wrong costs the student neither a test row nor their allowance.
+  if (
+    !sharedPassage &&
+    questions.some((q) => isComprehensionSkill(questionSkill(q, skills) ?? skills[0]))
+  ) {
+    throw new TestError(
+      "The generated test is missing its comprehension text. Try again, or pick another model in Settings.",
+      "TEST_COMPREHENSION_NO_TEXT",
+      500,
+    )
+  }
+
   // Create test session
   const [testSession] = await db
     .insert(testSessions)
@@ -375,18 +416,26 @@ export async function generateTest(
   const insertedQuestions = await db
     .insert(testQuestions)
     .values(
-      questions.map((q) => ({
-        sessionId: testSession.id,
-        subtest: questionSkill(q, skills),
-        questionType: q.type,
-        question: q.question,
-        passage: q.passage || null,
-        // Checked rather than trusted: the prompt asks for a framing line that does not
-        // answer the question, and a leaking one would spend the student's single attempt.
-        situation: withoutAnswerLeak(q.situation, q.options, q.correctAnswer),
-        options: q.options || null,
-        correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
-      })),
+      questions.map((q) => {
+        const skill = questionSkill(q, skills)
+        return {
+          sessionId: testSession.id,
+          subtest: skill,
+          questionType: q.type,
+          question: q.question,
+          // Every comprehension question is about the same text, so they are stored with
+          // the same one. Each row keeps its own copy rather than pointing at a sibling:
+          // the passage is already per-question everywhere downstream — warming, the audio
+          // endpoint, the evaluator's grounding — and a reference would have to be taught
+          // to each of them.
+          passage: isComprehensionSkill(skill ?? skills[0]) ? sharedPassage : q.passage || null,
+          // Checked rather than trusted: the prompt asks for a framing line that does not
+          // answer the question, and a leaking one would spend the student's single attempt.
+          situation: withoutAnswerLeak(q.situation, q.options, q.correctAnswer),
+          options: q.options || null,
+          correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
+        }
+      }),
     )
     .returning()
 

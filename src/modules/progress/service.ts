@@ -94,6 +94,11 @@ export const SKILL_LEVEL_COLUMNS = {
   speaking: ["speakingLevel"],
   spelling: ["spellingLevel"],
   "listening-speaking": ["listeningLevel", "speakingLevel"],
+  // Credits the two ways the text can be taken in, because the student chooses: the
+  // paragraphs are on the page to read and have a player each. Nothing records which was
+  // used, so crediting one of them would be a guess — and the skill is named for the
+  // comprehension, not for how the answer was typed.
+  comprehension: ["readingLevel", "listeningLevel"],
 } as const satisfies Record<Subtest, readonly (keyof typeof progressSummary.$inferInsert)[]>
 
 export async function updateSkillLevel(userId: string, subtest: Subtest): Promise<void> {

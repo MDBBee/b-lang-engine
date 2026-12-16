@@ -10,6 +10,7 @@ import {
   saveAnswersSchema,
   historyQuerySchema,
   updateTestQuestionSchema,
+  questionAudioSchema,
 } from "./validation.js"
 import { generateTest } from "./generation.service.js"
 import {
@@ -167,10 +168,12 @@ router.post(
   requireAuth,
   rateLimitModelCalls(),
   async (req: AuthRequest, res: Response) => {
+    const { paragraph } = questionAudioSchema.parse(req.body ?? {})
     const result = await questionAudio(
       req.params.id as string,
       req.params.questionId as string,
       req.user!.id,
+      paragraph,
     )
     res.json(result)
   },

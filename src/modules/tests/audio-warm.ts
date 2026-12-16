@@ -20,7 +20,7 @@ import { audioKeyFor, storeFinnishAudio } from "../../core/tts/cache.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import { forgetUnusedAudio } from "./audio-cleanup.js"
-import { isHeardSkill } from "./validation.js"
+import { comprehensionParagraphs, isComprehensionSkill, isHeardSkill } from "./validation.js"
 
 /** The columns needed to find or make one question's recording. */
 export type AudioQuestion = {
@@ -65,6 +65,26 @@ export async function ensureAudioKey(
   }
 
   return { key, cached: false }
+}
+
+/**
+ * Records each paragraph of a comprehension text as well as the whole thing.
+ *
+ * The text has a player on the whole passage and one per paragraph, and a paragraph clip
+ * is a different recording from the whole — the cache is keyed on the text, so slicing
+ * the long one is not possible. Four short syntheses at generation time is the difference
+ * between a paragraph button that plays and one that spins for ten seconds.
+ *
+ * Deliberately not written to any column: `audioKey` holds one key, which the whole
+ * passage has the claim on. The clips are found again by asking the content-addressed
+ * cache for the same text, exactly as `questionAudio` does. The cost of that is that
+ * `forgetUnusedAudio` can never reclaim them when the voice changes — they are small, and
+ * a leak is better than a column per paragraph.
+ */
+async function warmParagraphs(passage: string | null, voice: Voice): Promise<void> {
+  for (const paragraph of comprehensionParagraphs(passage)) {
+    await storeFinnishAudio(paragraph, voice)
+  }
 }
 
 /**
@@ -114,6 +134,12 @@ export function warmListeningAudio(input: {
       for (const question of scripts) {
         if (signal.aborted) break
         await ensureAudioKey(question, voice)
+        // One test shares a single comprehension text across its comprehension questions,
+        // so every pass after the first finds all four paragraphs already in the cache and
+        // costs a HEAD apiece.
+        if (isComprehensionSkill(question.subtest ?? input.sessionSubtest)) {
+          await warmParagraphs(question.passage, voice)
+        }
         onProgress(++recorded)
       }
 
