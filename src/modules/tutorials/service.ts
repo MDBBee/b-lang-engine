@@ -342,17 +342,27 @@ export async function generateTutorialWithFallback(
         // as "Working…".
         total: 0,
       },
-      async ({ signal }) => {
-        // The tray's Cancel aborts the job, but it is the run's own controller that stops
-        // the model stream, so the two are tied together here. The other direction is in
-        // `runs.cancelRun`, which cancels the job.
-        signal.addEventListener("abort", () => run.abort.abort())
-        // `driveTutorialRun` throws on both failure paths, and charges the allowance
-        // itself just before it closes the stream — see `runModels`.
-        return await driveTutorialRun(run, lecture, userId, options)
-      },
+      // `driveTutorialRun` throws on both failure paths, and charges the allowance
+      // itself just before it closes the stream — see `runModels`.
+      async () => await driveTutorialRun(run, lecture, userId, options),
     )
     jobId = queued.id
+    // The tray's Cancel aborts the job, and `cancelRun` is what makes that a cancel the
+    // student can see: aborting `run.abort` alone stopped the model but left the run in
+    // the Map with its stream open, so the lecture page went on saying "Generating…"
+    // for ever and the only way out was the page's own Stop — the second cancel this
+    // ties together. The other direction is `runs.cancelRun`, which cancels the job;
+    // whichever fires first, the second call finds nothing left to do.
+    //
+    // Attached to the signal the queue hands back rather than inside the work, because a
+    // job cancelled while it waits for a lane slot never runs the work at all.
+    queued.signal.addEventListener("abort", () => {
+      // Only the run this job drives. A finished run is already out of the Map, and by
+      // then the lecture may hold a later one — which cancelling by lecture alone would
+      // reach instead.
+      if (runs.getRun(run.lectureId, run.userId) !== run) return
+      runs.cancelRun(run.lectureId, run.userId)
+    })
   } catch (error) {
     runs.failRun(run, {
       code: "TUTORIAL_NOT_QUEUED",
@@ -431,6 +441,14 @@ async function driveTutorialRun(
     // to keep explaining itself.
     await noteGenerationFailure(lectureId, error)
     throw error
+  }
+
+  // A cancel that lands between two models is the one path out of `runModels` that does
+  // not throw — it returns at either of its two `aborted` guards — and returning normally
+  // here would record the job `done` over work the student stopped. Thrown rather than
+  // reported, because `cancelRun` has already closed the stream.
+  if (run.abort.signal.aborted) {
+    throw new TutorialError("Generation cancelled", "TUTORIAL_CANCELLED")
   }
 
   // `runModels` reports an exhausted model chain by calling `failRun` and returning, so
