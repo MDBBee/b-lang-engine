@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, or, sql } from "drizzle-orm"
+import { and, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   lectures,
@@ -154,12 +154,17 @@ export async function getUserLectures(userId: string) {
       })
       .from(lectures)
       // Three ways a lecture reaches this list: it is theirs, an admin published it to
-      // everybody, or somebody handed it to them privately and they accepted.
+      // everybody, or somebody handed it to them privately and they accepted. The taxi
+      // study lecture is `isDefault` too but is not an ordinary lecture, so it is kept out
+      // — it has its own entry point under /app/taxi-exam.
       .where(
-        or(
-          eq(lectures.userId, userId),
-          eq(lectures.isDefault, true),
-          lectureSharedWith(userId, lectures.id),
+        and(
+          ne(lectures.source, "taxi"),
+          or(
+            eq(lectures.userId, userId),
+            eq(lectures.isDefault, true),
+            lectureSharedWith(userId, lectures.id),
+          ),
         ),
       )
       .orderBy(desc(lectures.createdAt))

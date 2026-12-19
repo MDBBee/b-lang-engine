@@ -25,6 +25,7 @@ import type { Response } from "express"
 import * as runs from "./runs.js"
 import type { RegenerateTutorialInput } from "./validation.js"
 import { verifyLectureAccess } from "../lectures/service.js"
+import { buildTaxiLectureRequest } from "../taxi-exam/services/lecture.service.js"
 import { canManageTutorial } from "./permissions.js"
 
 /** The live generation for this lecture, if the student who owns it has one running. */
@@ -264,6 +265,15 @@ async function buildTutorialRequest(
       }),
       maxTokens: scenarioLectureMaxTokens(pages),
     }
+  }
+
+  // The taxi lecture has no files and no situation: its rules are summarised from the
+  // legal corpus, one exam area at a time. Must come before the upload fallthrough, which
+  // calls `collectLectureContent` and would throw `TUTORIAL_NO_FILES`.
+  if (lecture.source === "taxi") {
+    const request = await buildTaxiLectureRequest()
+    // An admin's regenerate guidance steers the lecture the same way it steers an upload.
+    return { ...request, userContent: request.userContent + studentGuidanceBlock(guidance) }
   }
 
   const content = await collectLectureContent(lecture.id)

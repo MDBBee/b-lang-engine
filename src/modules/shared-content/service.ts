@@ -7,7 +7,7 @@
  * owner-scoped routes deliberately refuse to do while a row is shared. It also exposes a
  * small count for non-admin study statistics.
  */
-import { and, count, eq, inArray, isNotNull } from "drizzle-orm"
+import { and, count, eq, inArray, isNotNull, ne } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
   lectureFiles,
@@ -41,7 +41,9 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
       })
       .from(lectures)
       .leftJoin(user, eq(lectures.userId, user.id))
-      .where(eq(lectures.isDefault, true)),
+      // The taxi study lecture is `isDefault` but is not ordinary public content: keep it
+      // out so an admin cannot unpublish it here and lock every learner out of it.
+      .where(and(eq(lectures.isDefault, true), ne(lectures.source, "taxi"))),
     db
       .select({
         id: testSessions.id,
@@ -113,7 +115,7 @@ export async function countSharedContent() {
   const [lectureRow] = await db
     .select({ c: count() })
     .from(lectures)
-    .where(eq(lectures.isDefault, true))
+    .where(and(eq(lectures.isDefault, true), ne(lectures.source, "taxi")))
   const [testRow] = await db
     .select({ c: count() })
     .from(testSessions)

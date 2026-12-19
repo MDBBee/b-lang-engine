@@ -7,6 +7,7 @@ import * as generation from "../controllers/generation.controller.js"
 import * as attempt from "../controllers/attempt.controller.js"
 import * as bank from "../controllers/bank.controller.js"
 import { getOrGenerateTaxiExamQuestionHelp } from "../services/question-help.service.js"
+import { ensureTaxiLecture, getTaxiLecture } from "../services/lecture.service.js"
 
 const router = Router()
 
@@ -82,6 +83,16 @@ router.post(
     res.json({ help })
   },
 )
+
+// Taxi exam lecture: one shared study lecture read by everyone, prepared by admins. The
+// lesson itself is served, generated, edited and translated through the ordinary
+// /lectures/:id/tutorial routes — this only resolves the single shared row and creates it.
+router.get("/lecture", requireAuth, async (_req: AuthRequest, res) => {
+  res.json(await getTaxiLecture())
+})
+router.post("/lecture", requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  res.json(await ensureTaxiLecture(req.user!.id))
+})
 
 // Learner routes for attempts
 router.post("/bank/exams", requireAuth, enforceRoleLimit("taxi-exam"), (req, res) =>
