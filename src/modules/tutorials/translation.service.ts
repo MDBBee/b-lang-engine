@@ -157,7 +157,7 @@ function batchBlocks(
  * every stored translation stale instead: it costs one re-translation per lesson, and it
  * is the only way a lesson generated earlier picks up a new split without being edited.
  */
-const BLOCK_FORMAT_VERSION = "2-dialogue-turns"
+const BLOCK_FORMAT_VERSION = "3-list-line-breaks"
 
 const contentHash = (content: string) =>
   createHash("sha256").update(`${BLOCK_FORMAT_VERSION}\n${content}`).digest("hex")
@@ -431,6 +431,8 @@ async function translateBatch(
         "",
         "Keep each block's Markdown exactly as it is: the same heading level, the same list",
         "markers, the same emphasis, the same table shape. Translate the text inside it only.",
+        "When a block is a list, keep every item on its own line with a line break between",
+        "items, exactly as in the Finnish — never join list items onto one line.",
         "Leave code inside fences untouched. Return every block you were given, under the index",
         "it was given, and translate only — add no notes, no commentary and no new facts.",
         "If a block has no Finnish to translate, repeat it unchanged in both fields.",
