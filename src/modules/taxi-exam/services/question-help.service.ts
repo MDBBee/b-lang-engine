@@ -80,7 +80,8 @@ export async function getOrGenerateTaxiExamQuestionHelp(
 
   // Which model translates. Two reasons this is not simply `set.model`:
   //
-  //  - A locally generated set has no cloud model at all; Ollama runs in the browser.
+  //  - A locally generated set has no cloud model at all; a local runtime runs in the
+  //    browser.
   //    That fallback used to be hardcoded to `openrouter/free`.
   //  - A set keeps whatever model made it, and that model may no longer be fit for
   //    this job. Translation needs a json_schema, and `openrouter/free` is baseline

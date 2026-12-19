@@ -169,7 +169,7 @@ export const generateTaxiExamSchema = z
     questionCount: questionCountSchema,
     sectionId: taxiExamGenerationSelectionSchema.default("all"),
     difficulty: z.enum(["normal", "hard"]),
-    provider: z.enum(["openrouter", "ollama"]),
+    provider: z.enum(["openrouter", "ollama", "lmstudio"]),
     model: z.string().min(1).max(200),
     customPrompt: z.string().max(1200).default(""),
   })

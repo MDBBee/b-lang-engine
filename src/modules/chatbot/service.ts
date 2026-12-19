@@ -4,7 +4,7 @@ import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
 import { lectureSharedWith } from "../shares/access.js"
 import { LLMError } from "../../core/llm/client.js"
-import { isRateLimitError } from "../../core/llm/models.js"
+import { isLocalProvider, isRateLimitError } from "../../core/llm/models.js"
 import { isQuotaError, LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor, getModelList, getToolCallingChatModels } from "../../core/llm/catalogue.js"
 import {
@@ -442,8 +442,8 @@ function describeModelFailure(model: string, error: Error): { code: string; mess
 
 export async function prepareLocalChat(userId: string, input: SendMessageInput) {
   const settings = await getUserSettings(userId)
-  if (settings.defaultProvider !== "ollama") {
-    throw new ChatbotError("Ollama is not the selected provider", "PROVIDER_NOT_OLLAMA", 409)
+  if (!isLocalProvider(settings.defaultProvider)) {
+    throw new ChatbotError("No local provider is selected", "PROVIDER_NOT_LOCAL", 409)
   }
 
   const context = await buildContext(input, userId)

@@ -192,6 +192,32 @@ export const lectureImages = pgTable(
   (t) => [index("lecture_images_lecture_file_id_idx").on(t.lectureFileId)],
 )
 
+/**
+ * Every S3 object holding this lecture's vocabulary audio, so it can be deleted with the
+ * lecture.
+ *
+ * A ROW IS THE ONLY RECORD THAT THE OBJECT EXISTS. The bucket has no `s3:ListBucket`, so
+ * the keys cannot be discovered by prefix at delete time, and they cannot be recomputed
+ * either: the key hashes the voice, which differs per tier, changes whenever an admin
+ * picks another TTS model, and would leave every earlier recording unreachable. So each
+ * one is written down as it is made.
+ *
+ * `storageKey` is unique rather than (lectureId, text): the key already hashes the text
+ * and the voice, so the same word asked for twice in one lecture lands on one row.
+ */
+export const lectureAudio = pgTable(
+  "lecture_audio",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    lectureId: uuid()
+      .notNull()
+      .references(() => lectures.id, { onDelete: "cascade" }),
+    storageKey: text().notNull().unique(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("lecture_audio_lecture_id_idx").on(t.lectureId)],
+)
+
 export const tutorials = pgTable("tutorials", {
   id: uuid().defaultRandom().primaryKey(),
   lectureId: uuid()
@@ -712,7 +738,15 @@ export const appSettingsRelations = relations(appSettings, ({ one }) => ({
 
 export const lecturesRelations = relations(lectures, ({ many, one }) => ({
   files: many(lectureFiles),
+  audio: many(lectureAudio),
   tutorial: one(tutorials),
+}))
+
+export const lectureAudioRelations = relations(lectureAudio, ({ one }) => ({
+  lecture: one(lectures, {
+    fields: [lectureAudio.lectureId],
+    references: [lectures.id],
+  }),
 }))
 
 export const lectureFilesRelations = relations(lectureFiles, ({ one, many }) => ({

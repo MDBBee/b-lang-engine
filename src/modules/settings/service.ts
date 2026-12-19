@@ -12,7 +12,12 @@ import {
   offeredTo,
 } from "../../core/llm/catalogue.js"
 import type { Voice } from "../../core/tts/voice.js"
-import { LOCAL_TTS_PROVIDER, SERVER_TTS_MODEL, type LlmTask } from "../../core/llm/models.js"
+import {
+  LOCAL_TTS_PROVIDER,
+  SERVER_TTS_MODEL,
+  isLocalProvider,
+  type LlmTask,
+} from "../../core/llm/models.js"
 import type { UpdateSettingsInput } from "./validation.js"
 
 export class SettingsError extends Error {
@@ -64,10 +69,12 @@ async function defaultTtsModel(
  * The voice in force for this user's tier.
  *
  * This is what makes the TTS setting mean something: the provider chosen here decides
- * which synthesiser runs, rather than every call going to Piper regardless. Ollama is
- * refused rather than ignored — it is in `TTS_PROVIDERS` through the `LLM_PROVIDERS`
- * spread and serves no speech, so choosing it has to say so instead of playing Piper
- * and looking as though the choice took effect.
+ * which synthesiser runs, rather than every call going to Piper regardless. The local
+ * providers are refused rather than ignored — they are in `TTS_PROVIDERS` through the
+ * `LLM_PROVIDERS` spread and serve no speech, so choosing one has to say so instead of
+ * playing Piper and looking as though the choice took effect. Neither is named here: the
+ * throw is a fallthrough, so any provider that is not `server` or `openrouter` lands on
+ * it, and a provider added to the list is refused without touching this function.
  */
 /**
  * The wire format to ask a speech model for.
@@ -116,13 +123,13 @@ async function usable(
   role?: string,
 ): Promise<boolean> {
   if (!model) return false
-  return provider === "ollama" || (await isModelOfferedFor(model, task, role))
+  return isLocalProvider(provider) || (await isModelOfferedFor(model, task, role))
 }
 
 async function usableTts(provider: string, model: string, role?: string): Promise<boolean> {
   if (!model) return false
   if (provider === LOCAL_TTS_PROVIDER) return model === SERVER_TTS_MODEL
-  if (provider === "ollama") return true
+  if (isLocalProvider(provider)) return true
   const list = await getModelsForApplication("audio-tts")
   return list.some((m) => m.value === model && offeredTo(m, role))
 }

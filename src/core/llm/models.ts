@@ -17,7 +17,33 @@ export const LLM_PROVIDERS = [
     label: "Ollama (Local)",
     disabledReason: "only available when b-lang runs on your device",
   },
+  {
+    value: "lmstudio",
+    label: "LM Studio (Local)",
+    disabledReason: "only available when b-lang runs on your device",
+  },
 ] as const
+
+/**
+ * The providers that run on the visitor's own machine, not behind an API key.
+ *
+ * Both are reached from the **browser**, never from this engine: they listen on
+ * loopback, so a deployed engine cannot see them. Nothing here holds a model list for
+ * them either — the device is asked what it has installed, so these never appear in
+ * `llm_models`. That is why every eligibility check short-circuits on them: there is no
+ * catalogue row to check against.
+ *
+ * Use this predicate rather than comparing against `"ollama"`. Most of those comparisons
+ * meant "runs in the browser" rather than "is Ollama", and each one left behind is a
+ * place the second local provider is silently treated as a cloud model.
+ */
+export const LOCAL_LLM_PROVIDERS = ["ollama", "lmstudio"] as const
+
+export type LocalLlmProvider = (typeof LOCAL_LLM_PROVIDERS)[number]
+
+export function isLocalProvider(provider: string): provider is LocalLlmProvider {
+  return (LOCAL_LLM_PROVIDERS as readonly string[]).includes(provider)
+}
 
 /**
  * Speech has its own provider list: "server" is this engine's bundled Piper voice, which

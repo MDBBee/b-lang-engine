@@ -39,6 +39,27 @@ export function audioKeyFor(text: string, voice: Voice): string {
 }
 
 /**
+ * The same recording, but owned by one lecture rather than shared with the whole app.
+ *
+ * A lecture's vocabulary audio has to be DELETABLE WITH THE LECTURE, and `audioKeyFor`
+ * above cannot be: it is content-addressed on the text alone, so "kiitos" in a lesson and
+ * "kiitos" in the grammar reference are the same object, and a listening question's stored
+ * `audioKey` may be that object too. Deleting it with one lecture would leave the grammar
+ * reference paying to re-synthesise it and a listening question fetching a 404 - that one
+ * reuses its stored key without a HEAD, so it would fail silently to the device voice.
+ *
+ * So the lecture id goes in the path. The cost is honest and accepted: the same word in
+ * two lectures is two objects and two syntheses. Within one lecture the hash still
+ * de-duplicates, so a word repeated in its table is recorded once.
+ */
+export function lectureAudioKeyFor(lectureId: string, text: string, voice: Voice): string {
+  const hash = createHash("sha256")
+    .update(`${voiceVersion(voice)}|${text.trim()}`)
+    .digest("hex")
+  return `${env.AWS_S3_PREFIX}/tts/lectures/${lectureId}/${hash}.${voiceFormat(voice).extension}`
+}
+
+/**
  * Already stored, as far as can be told without listing the bucket.
  *
  * A HEAD that *succeeds* is unambiguous, and that is the only answer worth acting on.
@@ -75,11 +96,16 @@ const inFlight = new Map<string, Promise<string>>()
 /**
  * Synthesises this text in the given voice, stores it, and returns its key.
  *
- * Concurrent calls for the same text and voice share one synthesis.
+ * Concurrent calls for the same key share one synthesis. `atKey` overrides where it is
+ * stored, for content that owns its audio and must delete it later - see
+ * `lectureAudioKeyFor`.
  */
-export function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
+export function storeFinnishAudio(text: string, voice: Voice, atKey?: string): Promise<string> {
   const trimmed = text.trim()
-  const key = audioKeyFor(trimmed, voice)
+  // `atKey` is for a caller that owns where its audio lives - a lecture, which must be
+  // able to delete its own. The HEAD check and the in-flight sharing below are the whole
+  // reason to pass a key in rather than upload separately.
+  const key = atKey ?? audioKeyFor(trimmed, voice)
 
   const started = inFlight.get(key)
   if (started) {

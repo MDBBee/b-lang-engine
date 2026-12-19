@@ -14,6 +14,9 @@ import {
   MIN_SCENARIO_PAGES,
 } from "./scenarios.js"
 import { assertUploadWithinCap } from "../limits/service.js"
+import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
+// The same schema the app-wide `/api/tts` validates with: one short phrase, trimmed.
+import { speakSchema } from "../tts/validation.js"
 
 const router = Router()
 
@@ -183,6 +186,25 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
 
   res.json(completedFile)
 })
+
+/**
+ * POST /api/lectures/:id/tts - Finnish audio for one word or phrase in this lecture's
+ * vocabulary table.
+ *
+ * POST rather than GET because a miss spends real CPU, or a real bill on a cloud voice -
+ * the same reasoning as `/api/tts`, and it carries that endpoint's rate limit too. What it
+ * does NOT share is the storage: this lands under the lecture's own prefix so it can be
+ * deleted with the lecture. See `core/tts/cache.ts#lectureAudioKeyFor`.
+ */
+router.post(
+  "/:id/tts",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const { text } = speakSchema.parse(req.body)
+    res.json(await service.speakLectureVocabulary(req.user!.id, req.params.id as string, text))
+  },
+)
 
 router.delete("/:id/files/:fileId", requireAuth, async (req: AuthRequest, res: Response) => {
   const deleted = await service.deleteFile(
