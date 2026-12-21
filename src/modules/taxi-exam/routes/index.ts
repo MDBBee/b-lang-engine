@@ -56,12 +56,12 @@ router.get("/bank/sections", requireAuth, (req, res) => attempt.listBankSections
 router.get("/bank/summary", requireAuth, requireAdmin, (req, res) =>
   attempt.listBankSummary(req, res),
 )
-// Queued generation: answers with a job id so the run survives navigation. The streaming
-// "/generate" below is the previous behaviour, kept until this path is confirmed in use.
+// Queued generation: answers with a job id so the run survives navigation. This replaced a
+// streaming "/generate" that held the connection open for the whole run; that route was
+// removed on 2026-12-21 once this one was confirmed to be the only caller's path.
 router.post("/generate/queue", requireAuth, requireAdmin, (req, res) =>
   generation.generateQueued(req, res),
 )
-router.post("/generate", requireAuth, requireAdmin, (req, res) => generation.generate(req, res))
 router.post("/local/plan", requireAuth, requireAdmin, (req, res) => generation.planLocal(req, res))
 router.post("/local/question", requireAuth, requireAdmin, (req, res) =>
   generation.appendLocalQuestion(req, res),
