@@ -6,7 +6,11 @@ import { testSessions, testQuestions } from "../../core/database/schema.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
-import { buildEvaluationPrompt, buildReviewSystemPrompt } from "../../core/llm/prompts.js"
+import {
+  buildEvaluationPrompt,
+  buildReviewSystemPrompt,
+  TRANSLATION_READINGS_RULE,
+} from "../../core/llm/prompts.js"
 import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
 import { getUserSettings } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
@@ -18,10 +22,10 @@ const reviewSchema = z.object({
   score: z.union([z.literal(0), z.literal(1)]),
 })
 
-/** Both English readings of one review. */
+/** Both English readings of one review. `literal` first — see `TRANSLATION_READINGS_RULE`. */
 const feedbackTranslationSchema = z.object({
-  logical: z.string().max(4000),
   literal: z.string().max(4000),
+  logical: z.string().max(4000),
 })
 
 export type FeedbackTranslation = z.infer<typeof feedbackTranslationSchema>
@@ -220,11 +224,8 @@ export async function translateFeedback(testId: string, questionId: string, user
               role: "system",
               content: [
                 "You translate a Finnish tutor's feedback into English for someone learning Finnish.",
-                "Return two translations of the same text:",
-                '- "literal": word for word, following the Finnish word order and keeping what the',
-                "  case endings actually say, even where the English comes out clumsy. This is what",
-                "  shows the learner how the sentence is built, so do not smooth it out.",
-                '- "logical": the natural English a fluent speaker would use for the same meaning.',
+                TRANSLATION_READINGS_RULE,
+                "",
                 "Translate only. Add no notes, no commentary and no new advice.",
               ].join("\n"),
             },

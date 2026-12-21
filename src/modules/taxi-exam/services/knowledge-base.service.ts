@@ -52,6 +52,9 @@ const keywordsBySection: Record<TaxiExamSectionId, string[]> = {
     "matkustaja",
     "turvavyö",
     "henkilökuljetus",
+    "lasten",
+    "lapsen",
+    "vuotias",
   ],
   "special-passenger-needs": [
     "erityisryhmä",
@@ -67,6 +70,11 @@ const keywordsBySection: Record<TaxiExamSectionId, string[]> = {
     "ajolupa",
     "työsopimus",
     "työaika",
+    "tauko",
+    "lepoaika",
+    "vuorokausilepo",
+    "viikkolepo",
+    "moottoriajoneuvo",
   ],
   "transport-traffic-safety": [
     "liikenneturvallisuus",

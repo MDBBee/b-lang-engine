@@ -18,6 +18,7 @@ import { splitMarkdownBlocks } from "../src/core/markdown/blocks.js"
 import { LLMClientFactory } from "../src/core/llm/factory.js"
 import { apiKeyFor } from "../src/core/llm/catalogue.js"
 import { generationModels } from "../src/modules/settings/service.js"
+import { TRANSLATION_READINGS_RULE } from "../src/core/llm/prompts.js"
 import { user } from "../src/core/database/schema.js"
 
 const schema = z.object({
@@ -95,15 +96,14 @@ try {
     messages: [
       {
         role: "system",
-        // Verbatim from `translation.service.ts`. It has to be: a shorter prompt
-        // provokes less reasoning, and reasoning is the whole of what this measures.
+        // The service's own rule, imported rather than copied. It has to be the same
+        // text: a shorter prompt provokes less reasoning, and reasoning is the whole of
+        // what this measures. The copy that used to live here had gone stale.
         content: [
           "You translate a Finnish lesson into English for someone learning Finnish.",
-          "You are given numbered blocks of Markdown. For each block return two translations:",
-          '- "literal": word for word, following the Finnish word order and keeping what the case',
-          "  endings actually say, even where the English comes out clumsy. This is what shows the",
-          "  learner how the sentence is built, so do not smooth it out.",
-          '- "logical": the natural English a fluent speaker would use for the same meaning.',
+          "You are given numbered blocks of Markdown. For each block:",
+          "",
+          TRANSLATION_READINGS_RULE,
           "",
           "Keep each block's Markdown exactly as it is: the same heading level, the same list",
           "markers, the same emphasis, the same table shape. Translate the text inside it only.",

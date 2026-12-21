@@ -6,7 +6,10 @@
  * stored. `res` is a stub that records the SSE frames instead of writing a socket — all the
  * service asks of it is `setHeader`, `flushHeaders`, `write` and `end`.
  *
- *   pnpm tsx scripts/tmp-translate-run.ts <lectureId>
+ * `refresh` discards the stored row and asks the model again, which is the only way to see
+ * a changed prompt — a stored translation is keyed on the lesson's hash, not the prompt's.
+ *
+ *   pnpm tsx scripts/tmp-translate-run.ts <lectureId> [refresh]
  */
 import { eq } from "drizzle-orm"
 import { db } from "../src/core/database/index.js"
@@ -31,7 +34,10 @@ const res = {
 } as never
 
 const startedAt = Date.now()
-await streamTutorialTranslation(lectureId, lecture.userId, res)
+await streamTutorialTranslation(lectureId, lecture.userId, res, {
+  refresh: process.argv[3] === "refresh",
+  isAdmin: true,
+})
 
 const translatedBlocks = new Set<number>()
 for (const { event, payload } of events) {

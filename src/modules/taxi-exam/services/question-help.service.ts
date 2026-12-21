@@ -6,6 +6,7 @@ import { taxiExamQuestionHelp, taxiExamSets } from "../../../core/database/schem
 import { taxiSetSharedWith } from "../../shares/access.js"
 import { LLMClientFactory } from "../../../core/llm/factory.js"
 import { apiKeyFor, isModelEnabledFor } from "../../../core/llm/catalogue.js"
+import { TRANSLATION_READINGS_RULE } from "../../../core/llm/prompts.js"
 import { generationModels } from "../../settings/service.js"
 import { TaxiExamError } from "../errors.js"
 import type { TaxiExamQuestion, TaxiExamQuestionHelp } from "../questions.js"
@@ -151,11 +152,10 @@ export async function generateQuestionHelp(
       role: "system" as const,
       content: [
         "You translate Finnish into English for someone learning Finnish.",
-        "For each Finnish sentence you are given, produce exactly two translations:",
-        '- "literal": word for word, following the Finnish word order and keeping what the case',
-        "  endings actually say, even where the English comes out clumsy. This is what shows the",
-        "  learner how the sentence is built, so do not smooth it out.",
-        '- "logical": the natural English a fluent speaker would use for the same meaning.',
+        "For each Finnish sentence you are given:",
+        "",
+        TRANSLATION_READINGS_RULE,
+        "",
         "Translate only. Do not explain grammar, do not add notes or commentary, do not mention",
         "the exam, and do not invent any law, rule or fact that is not in the sentence.",
       ].join("\n"),

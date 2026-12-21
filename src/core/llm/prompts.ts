@@ -28,6 +28,50 @@ const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
  * the two cannot drift apart.
  */
 /**
+ * What "literal" and "logical" mean, stated once for the three prompts that ask for both.
+ *
+ * Every one of them had its own copy of a two-line description, and that description was
+ * not enough: measured on one real lesson, 21 of 83 pairs came back byte-identical and
+ * most of the rest differed only in an article or a contraction, because "word for word,
+ * even where the English comes out clumsy" is an abstraction a model smooths away. The
+ * rules and the three worked examples are what make the literal an actual gloss.
+ *
+ * Declare `literal` BEFORE `logical` in the response schema wherever this is used.
+ * `zodResponseFormat` emits the properties in declaration order and the model fills them
+ * in that order; with `logical` first it writes natural English and then lightly edits
+ * that into the literal field, which is the other half of why the two read the same.
+ */
+export const TRANSLATION_READINGS_RULE = [
+  "Return two translations, and they must not read the same.",
+  "",
+  'First "literal". It is a gloss showing how the Finnish is built, not English prose.',
+  "Follow these rules exactly:",
+  "- Keep the Finnish word order. Never move a word to where English would put it.",
+  "- Say what each ending says: talossa → in-house, minulla → at-me, huomiseksi →",
+  "  for-tomorrow, kaupungin → city's, bussilla → by-bus, kokeeseen → into-exam.",
+  "- Hyphenate the English words that render one Finnish word, compounds included:",
+  "  koulupäivä → school-day, taksinkuljettaja → taxi-driver.",
+  "- Add no word Finnish does not have — no 'a', no 'the'. Where Finnish leaves the",
+  "  subject in the verb ending, put it in brackets: Menen → (I) go.",
+  "- Clumsy English is right here; that is what the field is for.",
+  "",
+  'Then "logical": the natural English a fluent speaker would use for the same meaning.',
+  "",
+  "Three done both ways, so you can see how far apart the two must be:",
+  '  "Minulla on kaksi koiraa."',
+  "    literal: At-me is two dogs.",
+  "    logical: I have two dogs.",
+  '  "Kyllä, tänään on vuoden viimeinen koulupäivä."',
+  "    literal: Yes, today is year's last school-day.",
+  "    logical: Yes, today is the last school day of the year.",
+  '  "Haluaisin varata ajan huomiseksi."',
+  "    literal: (I) would-want to-reserve time for-tomorrow.",
+  "    logical: I'd like to book an appointment for tomorrow.",
+  "",
+  "If your literal reads like natural English, or like your own logical line, it is wrong.",
+].join("\n")
+
+/**
  * The framing line a listening question carries, stated once for both prompts that make
  * one.
  *

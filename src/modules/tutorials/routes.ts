@@ -85,6 +85,12 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
  * POST rather than GET because a miss spends credits. Errors raised before the stream
  * opens go to `next(err)` as ordinary JSON; anything after arrives as an SSE `error`
  * event, which is why the service draws that line itself.
+ *
+ * `?refresh=1` discards the stored translation and asks the model again, which is how a
+ * change to the prompt below reaches a lesson that already has English. A query flag
+ * rather than a body field because the ordinary Translate call sends no body at all, and
+ * Express 5 leaves `req.body` undefined rather than `{}` — a schema parse would 400 the
+ * common path to serve the rare one.
  */
 router.post(
   "/translation",
@@ -93,7 +99,10 @@ router.post(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const lectureId = req.params.id as string
-      await streamTutorialTranslation(lectureId, req.user!.id, res)
+      await streamTutorialTranslation(lectureId, req.user!.id, res, {
+        refresh: req.query.refresh === "1",
+        isAdmin: req.user!.role === "admin",
+      })
     } catch (err) {
       if (!res.headersSent) {
         next(err)

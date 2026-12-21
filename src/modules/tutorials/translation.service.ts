@@ -17,25 +17,28 @@ import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { tutorials, tutorialTranslations } from "../../core/database/schema.js"
+import { lectures, tutorials, tutorialTranslations } from "../../core/database/schema.js"
 import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
+import { TRANSLATION_READINGS_RULE } from "../../core/llm/prompts.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { LLMError } from "../../core/llm/client.js"
 import { translationModels } from "../settings/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
+import { canManageTutorial } from "./permissions.js"
 import { TutorialError } from "./service.js"
 
 export type TranslatedBlock = { source: string; logical: string; literal: string }
 
+/** `literal` before `logical`, and the order is load-bearing — see the rule's own note. */
 const translationSchema = z.object({
   blocks: z
     .array(
       z.object({
         index: z.number().int(),
-        logical: z.string().max(4000),
         literal: z.string().max(4000),
+        logical: z.string().max(4000),
       }),
     )
     .min(1),
@@ -176,10 +179,27 @@ export type TranslationTarget = {
  * the response is written — access, a missing lesson, no capable model — and those
  * must come back as ordinary JSON errors, not as an error event inside a stream the
  * client has already started reading.
+ *
+ * `refresh` is the admin's way of picking up a change to the translation prompt: it
+ * ignores what is stored and translates the lesson again, overwriting the row. It is
+ * gated on `canManageTutorial` rather than on read access, because one lesson has one
+ * stored translation shared by everyone who can see it — a recipient of a shared lecture
+ * who refreshed would spend the lesson owner's credits and replace their English.
  */
-async function loadTarget(lectureId: string, userId: string): Promise<TranslationTarget> {
-  const accessible = await verifyLectureAccess(userId, lectureId)
-  if (!accessible) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+async function loadTarget(
+  lectureId: string,
+  userId: string,
+  options: { refresh: boolean; isAdmin: boolean },
+): Promise<TranslationTarget> {
+  if (options.refresh) {
+    const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
+    if (!lecture || !canManageTutorial(lecture, userId, options.isAdmin)) {
+      throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+    }
+  } else {
+    const accessible = await verifyLectureAccess(userId, lectureId)
+    if (!accessible) throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
+  }
 
   const [tutorial] = await db
     .select()
@@ -202,7 +222,9 @@ async function loadTarget(lectureId: string, userId: string): Promise<Translatio
     // A row whose hash has moved on describes the lesson as it used to be, so it counts
     // as nothing stored and the lesson is translated again.
     stored:
-      existing && existing.contentHash === hash ? (existing.blocks as TranslatedBlock[]) : null,
+      existing && existing.contentHash === hash && !options.refresh
+        ? (existing.blocks as TranslatedBlock[])
+        : null,
   }
 }
 
@@ -221,8 +243,12 @@ export async function streamTutorialTranslation(
   lectureId: string,
   userId: string,
   res: Response,
+  options: { refresh?: boolean; isAdmin?: boolean } = {},
 ): Promise<void> {
-  const target = await loadTarget(lectureId, userId)
+  const target = await loadTarget(lectureId, userId, {
+    refresh: options.refresh === true,
+    isAdmin: options.isAdmin === true,
+  })
 
   const openStream = () => {
     res.setHeader("Content-Type", "text/event-stream")
@@ -423,11 +449,9 @@ async function translateBatch(
       role: "system" as const,
       content: [
         "You translate a Finnish lesson into English for someone learning Finnish.",
-        "You are given numbered blocks of Markdown. For each block return two translations:",
-        '- "literal": word for word, following the Finnish word order and keeping what the case',
-        "  endings actually say, even where the English comes out clumsy. This is what shows the",
-        "  learner how the sentence is built, so do not smooth it out.",
-        '- "logical": the natural English a fluent speaker would use for the same meaning.',
+        "You are given numbered blocks of Markdown. For each block:",
+        "",
+        TRANSLATION_READINGS_RULE,
         "",
         "Keep each block's Markdown exactly as it is: the same heading level, the same list",
         "markers, the same emphasis, the same table shape. Translate the text inside it only.",

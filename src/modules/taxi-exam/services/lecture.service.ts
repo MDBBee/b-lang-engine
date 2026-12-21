@@ -22,7 +22,7 @@ const TAXI_LECTURE_NAME = "Taksinkuljettajan tutkinto"
 
 /** Passages fed to the model per exam area. Enough to ground the rules, well under the
  *  input ceiling once all five areas are summed (each passage caps at 1200 chars). */
-const PASSAGES_PER_SECTION = 7
+const PASSAGES_PER_SECTION = 10
 
 /**
  * Five exam areas with tables is far longer than an upload lesson (8000), and reasoning
