@@ -183,10 +183,9 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     title: "Save a word",
     access: "owner",
     description:
-      "Add one Finnish word to the student's vocabulary with its translation, optionally filed in a folder. It enters the spaced-repetition schedule immediately.",
+      "Add one Finnish word to the student's vocabulary, optionally filed in a folder. It enters the spaced-repetition schedule immediately. The translation is not given here: it comes from the app's shared breakdown of the word.",
     inputSchema: {
       word: z.string().min(1).max(200),
-      translation: z.string().min(1).max(500),
       context: z.string().max(2000).optional(),
       collectionId: uuid.nullable().optional(),
     },
@@ -195,15 +194,12 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
   },
   {
     name: "update_vocabulary_word",
-    title: "Edit a saved word",
+    title: "Refile a saved word",
     access: "owner",
     description:
-      "Correct one of the student's saved words — its spelling, translation, example sentence or folder. Only the fields given are changed.",
+      "Move one of the student's saved words into a different folder, or out of every folder with a null collectionId. The word, its translation and its breakdown are shared by every user who has that word, so they cannot be edited here.",
     inputSchema: {
       vocabularyId: uuid,
-      word: z.string().min(1).max(200).optional(),
-      translation: z.string().min(1).max(500).optional(),
-      context: z.string().max(2000).optional(),
       collectionId: uuid.nullable().optional(),
     },
     request: ({ vocabularyId, ...edit }) => ({

@@ -47,13 +47,7 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
 router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
   const input = createVocabularySchema.parse(req.body)
-  const entry = await createVocabulary(
-    userId,
-    input.word,
-    input.context,
-    input.translation,
-    input.collectionId,
-  )
+  const entry = await createVocabulary(userId, input.word, input.context, input.collectionId)
   res.status(201).json({ vocabulary: entry })
 })
 
@@ -82,8 +76,8 @@ router.post(
   async (req: AuthRequest, res: Response) => {
     const id = req.params.id as string
     const userId = req.user!.id
-    const { depth } = generateBreakdownSchema.parse(req.body)
-    const entry = await saveVocabularyBreakdown(id, userId, depth)
+    const { depth, force } = generateBreakdownSchema.parse(req.body)
+    const entry = await saveVocabularyBreakdown(id, userId, depth, force)
     res.json({ vocabulary: entry })
   },
 )

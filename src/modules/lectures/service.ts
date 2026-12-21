@@ -22,7 +22,7 @@ import {
   getFileUrl,
 } from "../../core/storage/s3.js"
 import { captionableImages, extractDocument } from "../../core/extract/liteparse.js"
-import { lectureAudioKeyFor, playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
+import { playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import { describeImage } from "../../core/vision/llm.js"
 import type { CreateLectureInput } from "./validation.js"
@@ -230,14 +230,15 @@ export async function verifyLectureAccess(userId: string, lectureId: string) {
  * A playable URL for one Finnish word or phrase from this lecture, synthesised on the
  * first ask and reused on every later one.
  *
- * Stored under the LECTURE's own prefix rather than the app-wide content-addressed cache,
- * and written down in `lecture_audio` so `purgeLecture` can delete it. See
- * `lectureAudioKeyFor` for why sharing the cache would make that deletion unsafe.
+ * Stored in the app-wide content-addressed cache, NOT under the lecture. A word is a word:
+ * "sinä" is the same sound in every lecture and for every user, so it is recorded once and
+ * shared by all of them. That also means a lecture does not own it and `purgeLecture` must
+ * never delete it - the grammar reference and a listening question may be pointing at the
+ * very same object.
  *
  * Read access, not ownership: the vocabulary of a public or privately-shared lecture has
- * to be audible to the person reading it. The audio still belongs to the lecture, so a
- * reader's listening fills the owner's prefix - which is correct, since the owner's
- * deletion is what clears it.
+ * to be audible to the person reading it. The lecture is only the gate on being allowed to
+ * ask; the recording that comes back belongs to the app.
  */
 export async function speakLectureVocabulary(
   userId: string,
@@ -249,20 +250,7 @@ export async function speakLectureVocabulary(
   }
 
   const voice = await ttsVoiceFor(userId)
-  const key = lectureAudioKeyFor(lectureId, text, voice)
-
-  // BEFORE the upload, not after, because the row is the only record the object exists:
-  // the bucket cannot be listed, so an upload whose row never landed is an object nothing
-  // can ever find or delete. Writing first fails the harmless way round - an insert that
-  // is refused (no table yet, or the lecture deleted mid-request) costs no synthesis, and
-  // a synthesis that then fails leaves a row naming a key that was never uploaded, which
-  // `purgeLecture` hands to `forgetFile`, and that logs rather than throwing.
-  //
-  // Conflicts are ignored because the key already hashes the text and the voice, so a
-  // second ask for the same word is the same object and wants no second row.
-  await db.insert(lectureAudio).values({ lectureId, storageKey: key }).onConflictDoNothing()
-
-  await storeFinnishAudio(text, voice, key)
+  const key = await storeFinnishAudio(text, voice)
 
   return { url: await playbackUrl(key) }
 }
@@ -389,9 +377,11 @@ export async function userLectureObjectKeys(userId: string): Promise<string[]> {
 }
 
 export async function purgeLecture(lectureId: string) {
-  // The vocabulary recordings go with it. They are lecture-scoped keys
-  // (`lectureAudioKeyFor`), never the shared content-addressed ones, so nothing else in
-  // the app is pointing at them.
+  // LEGACY ONLY. Vocabulary audio is now shared app-wide and owned by nobody, so nothing
+  // new is written here. These rows are the lecture-scoped recordings made before that
+  // change - safe to delete, because only this lecture ever pointed at them. Never insert
+  // a shared `tts/fi/` key into this table: purging one lecture would then silently 404
+  // the grammar reference and every listening question using the same word.
   const audio = await db
     .select({ storageKey: lectureAudio.storageKey })
     .from(lectureAudio)

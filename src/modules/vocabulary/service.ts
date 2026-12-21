@@ -1,6 +1,6 @@
 import { eq, and, desc, asc, lte, ilike, sql, isNull } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
-import { vocabulary, vocabularyCollections } from "../../core/database/schema.js"
+import { vocabulary, vocabularyCollections, vocabularyWords } from "../../core/database/schema.js"
 import { Card, Scheduler } from "@open-spaced-repetition/sm-2"
 import type { ListVocabularyQuery } from "./validation.js"
 import {
@@ -19,6 +19,45 @@ function isTransientError(error: unknown): boolean {
   return !!status && status >= 500
 }
 
+/**
+ * The provider will not serve this model to us — measured as
+ * `404 This model is unavailable for free. The paid version is available now - use this
+ * slug instead: …`, which is the stale-catalogue failure the project README warns about: a
+ * model verified in the past that the provider has since withdrawn from the free tier.
+ *
+ * Permanent for that model and irrelevant to the next, so it is skipped rather than
+ * thrown. Without this one stale row in `llm_models` ends the whole chain: measured, a
+ * regenerate walked five models over 401s and then failed on `meta/muse-ember-1.1:free`
+ * instead of trying the two models after it.
+ */
+function isModelUnavailableError(error: unknown): boolean {
+  const status =
+    error && typeof error === "object" ? (error as { status?: number }).status : undefined
+  return status === 404
+}
+
+/**
+ * The provider dropped the connection mid-answer, so there is no status at all — measured
+ * as `TypeError: terminated` from undici, and as the SDK's own connection errors.
+ *
+ * It belongs in the skip list for the same reason a 5xx does: it says nothing about the
+ * next model. `executeWithRetry` does not retry it, because it classifies anything without
+ * a status as a client error and fails fast — so without this the chain stops on the first
+ * flaky model. A deep breakdown now carries an example beside every inflected form, which
+ * is long enough that a slow free model drops the socket: measured on
+ * `nvidia/nemotron-3.5-super-vl:free`, which answered for a noun in 151s and terminated on
+ * a verb at 210s.
+ */
+function isConnectionError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return (
+    error.name === "APIConnectionError" ||
+    error.name === "APIConnectionTimeoutError" ||
+    error.message === "terminated" ||
+    error.message === "fetch failed"
+  )
+}
+
 export class VocabularyError extends Error {
   constructor(
     message: string,
@@ -30,27 +69,87 @@ export class VocabularyError extends Error {
   }
 }
 
+/** The word itself, lower-cased and trimmed — the key the shared table is unique on. */
+function normalizeWord(word: string) {
+  return word.trim().toLowerCase()
+}
+
+/**
+ * The shared row for a word, creating it the first time anyone adds that word.
+ *
+ * `onConflictDoUpdate` with a no-op `set` rather than `onConflictDoNothing`: the latter
+ * returns nothing when the row already exists, which would need a second select and
+ * still race two people adding the same word at once.
+ */
+async function ensureVocabularyWord(word: string) {
+  const normalized = normalizeWord(word)
+  const [row] = await db
+    .insert(vocabularyWords)
+    .values({ word: normalized })
+    .onConflictDoUpdate({ target: vocabularyWords.word, set: { word: normalized } })
+    .returning()
+  return row!
+}
+
+/**
+ * The flat row every route answers with: the learner's own row joined to the shared word,
+ * so the view sees one object and does not have to know the split.
+ *
+ * `breakdown` is the shared breakdown at the depth *this* learner chose — both depths are
+ * stored for the whole app, and `vocabulary.breakdownDepth` is which of them they read.
+ */
+const entryColumns = {
+  id: vocabulary.id,
+  userId: vocabulary.userId,
+  collectionId: vocabulary.collectionId,
+  word: vocabularyWords.word,
+  context: vocabulary.context,
+  translation: vocabularyWords.translation,
+  breakdown: sql<
+    string | null
+  >`case when ${vocabulary.breakdownDepth} = 'deep' then ${vocabularyWords.deepBreakdown} else ${vocabularyWords.shallowBreakdown} end`,
+  breakdownDepth: vocabulary.breakdownDepth,
+  repetitions: vocabulary.repetitions,
+  easeFactor: vocabulary.easeFactor,
+  interval: vocabulary.interval,
+  nextReview: vocabulary.nextReview,
+  lastReviewed: vocabulary.lastReviewed,
+  createdAt: vocabulary.createdAt,
+}
+
+function selectEntries() {
+  return db
+    .select(entryColumns)
+    .from(vocabulary)
+    .innerJoin(vocabularyWords, eq(vocabulary.wordId, vocabularyWords.id))
+}
+
 export async function createVocabulary(
   userId: string,
   word: string,
   context: string,
-  translation: string,
   collectionId?: string | null,
 ) {
   if (collectionId) await getVocabularyCollection(collectionId, userId)
-  const [entry] = await db
+  const shared = await ensureVocabularyWord(word)
+
+  const [created] = await db
     .insert(vocabulary)
     .values({
       userId,
       collectionId: collectionId ?? null,
-      word,
+      wordId: shared.id,
+      // `word` and `translation` are the pre-split columns, kept notNull until the
+      // migration that drops them. Nothing reads them — every read goes through
+      // `entryColumns`, which takes both from the shared row.
+      word: shared.word,
+      translation: shared.translation,
       context,
-      translation,
       nextReview: new Date(),
     })
-    .returning()
+    .returning({ id: vocabulary.id })
 
-  return entry
+  return getVocabulary(created!.id, userId)
 }
 
 export async function getUserVocabulary(userId: string, filters: ListVocabularyQuery) {
@@ -58,7 +157,7 @@ export async function getUserVocabulary(userId: string, filters: ListVocabularyQ
 
   if (filters.q) {
     conditions.push(
-      sql`(${ilike(vocabulary.word, `%${filters.q}%`)} OR ${ilike(vocabulary.translation, `%${filters.q}%`)})`,
+      sql`(${ilike(vocabularyWords.word, `%${filters.q}%`)} OR ${ilike(vocabularyWords.translation, `%${filters.q}%`)})`,
     )
   }
 
@@ -75,26 +174,20 @@ export async function getUserVocabulary(userId: string, filters: ListVocabularyQ
 
   const orderCol =
     filters.sort === "word"
-      ? vocabulary.word
+      ? vocabularyWords.word
       : filters.sort === "nextReview"
         ? vocabulary.nextReview
         : vocabulary.createdAt
 
   const orderFn = filters.order === "asc" ? asc : desc
 
-  const entries = await db
-    .select()
-    .from(vocabulary)
+  return selectEntries()
     .where(and(...conditions))
     .orderBy(orderFn(orderCol))
-
-  return entries
 }
 
 export async function getVocabulary(id: string, userId: string) {
-  const [entry] = await db
-    .select()
-    .from(vocabulary)
+  const [entry] = await selectEntries()
     .where(and(eq(vocabulary.id, id), eq(vocabulary.userId, userId)))
     .limit(1)
 
@@ -105,30 +198,68 @@ export async function getVocabulary(id: string, userId: string) {
   return entry
 }
 
+/** The learner's row plus the whole shared word, for the writes that need both halves. */
+async function getEntryWithWord(id: string, userId: string) {
+  const [row] = await db
+    .select({ entry: vocabulary, shared: vocabularyWords })
+    .from(vocabulary)
+    .innerJoin(vocabularyWords, eq(vocabulary.wordId, vocabularyWords.id))
+    .where(and(eq(vocabulary.id, id), eq(vocabulary.userId, userId)))
+    .limit(1)
+
+  if (!row) throw new VocabularyError("Vocabulary entry not found", "VOCAB_NOT_FOUND", 404)
+  return row
+}
+
+/**
+ * Only the folder. The word, its gloss and its breakdown describe the language, not the
+ * learner, and one row now serves every user who has the word — so editing them here
+ * would rewrite another learner's reference. Re-filing is the one thing that is the
+ * learner's own; a wrong breakdown is fixed by regenerating it.
+ */
 export async function updateVocabulary(
   id: string,
   userId: string,
-  updates: { word?: string; context?: string; translation?: string; collectionId?: string | null },
+  updates: { collectionId?: string | null },
 ) {
   const existing = await getVocabulary(id, userId)
   if (updates.collectionId) await getVocabularyCollection(updates.collectionId, userId)
 
-  const [updated] = await db
-    .update(vocabulary)
-    .set({
-      ...(updates.word !== undefined && { word: updates.word }),
-      ...(updates.context !== undefined && { context: updates.context }),
-      ...(updates.translation !== undefined && { translation: updates.translation }),
-      ...(updates.collectionId !== undefined && { collectionId: updates.collectionId }),
-    })
-    .where(eq(vocabulary.id, existing.id))
-    .returning()
+  if (updates.collectionId !== undefined) {
+    await db
+      .update(vocabulary)
+      .set({ collectionId: updates.collectionId })
+      .where(eq(vocabulary.id, existing.id))
+  }
 
-  return updated
+  return getVocabulary(existing.id, userId)
 }
 
-export async function saveVocabularyBreakdown(id: string, userId: string, depth: BreakdownDepth) {
-  const entry = await getVocabulary(id, userId)
+/**
+ * Give the learner the breakdown at `depth`, generating it only if the app does not have
+ * one yet.
+ *
+ * One breakdown per word per depth serves everybody, so the first learner to ask pays for
+ * the model call and every later one is answered from the row — free and instant. `force`
+ * is the explicit regenerate, for when this file's prompt has improved and the stored
+ * breakdown is from the old one; it replaces the shared copy for every user who has the
+ * word, which is why it is a separate action and not what the Shallow/Deep buttons do.
+ */
+export async function saveVocabularyBreakdown(
+  id: string,
+  userId: string,
+  depth: BreakdownDepth,
+  force = false,
+) {
+  const { entry, shared } = await getEntryWithWord(id, userId)
+  const column = depth === "deep" ? "deepBreakdown" : "shallowBreakdown"
+
+  if (shared[column] && !force) {
+    // Already written for the whole app: all this learner is choosing is which of the two
+    // depths they read, so no model is called at all.
+    await db.update(vocabulary).set({ breakdownDepth: depth }).where(eq(vocabulary.id, entry.id))
+    return getVocabulary(entry.id, userId)
+  }
 
   const models = await generationModels(userId, "tutorial")
   if (models.length === 0) {
@@ -146,24 +277,24 @@ export async function saveVocabularyBreakdown(id: string, userId: string, depth:
   let lastError: unknown = null
   for (const model of models) {
     try {
-      result = await generateVocabularyBreakdown({
-        word: entry.word,
-        translation: entry.translation,
-        context: entry.context,
-        depth,
-        model,
-      })
+      result = await generateVocabularyBreakdown({ word: shared.word, depth, model })
       break
     } catch (error) {
       lastError = error
-      if (isEmptyBreakdownError(error) || isRateLimitError(error) || isTransientError(error))
+      if (
+        isEmptyBreakdownError(error) ||
+        isRateLimitError(error) ||
+        isTransientError(error) ||
+        isConnectionError(error) ||
+        isModelUnavailableError(error)
+      )
         continue
       throw error
     }
   }
   if (!result) {
     logDevelopmentEvent("vocabulary.breakdown_failed", {
-      wordId: entry.id,
+      word: shared.word,
       depth,
       models: models.length,
       error: lastError instanceof Error ? lastError.message : String(lastError),
@@ -175,18 +306,22 @@ export async function saveVocabularyBreakdown(id: string, userId: string, depth:
     )
   }
 
-  // The learner adds words they do not know, so the column starts empty and the agent's
-  // gloss fills it — that gloss is what the flashcard reveals. A translation already
-  // there is the learner's own, so regenerating a breakdown never overwrites it.
-  const fillTranslation =
-    !entry.translation.trim() && result.translation ? { translation: result.translation } : {}
+  // The learner adds words they do not know, so the gloss arrives with the breakdown —
+  // that gloss is what the flashcard reveals. A regenerate refreshes it too, since both
+  // come out of the same call and describe the same word.
+  const gloss =
+    result.translation && (force || !shared.translation.trim())
+      ? { translation: result.translation }
+      : {}
 
-  const [updated] = await db
-    .update(vocabulary)
-    .set({ breakdown: result.markdown, breakdownDepth: depth, ...fillTranslation })
-    .where(eq(vocabulary.id, entry.id))
-    .returning()
-  return updated
+  await db
+    .update(vocabularyWords)
+    .set({ [column]: result.markdown, ...gloss })
+    .where(eq(vocabularyWords.id, shared.id))
+
+  await db.update(vocabulary).set({ breakdownDepth: depth }).where(eq(vocabulary.id, entry.id))
+
+  return getVocabulary(entry.id, userId)
 }
 
 export async function getUserVocabularyCollections(userId: string) {
@@ -248,7 +383,7 @@ export async function reviewVocabulary(id: string, userId: string, quality: numb
 
   const result = Scheduler.reviewCard(card, quality)
 
-  const [updated] = await db
+  await db
     .update(vocabulary)
     .set({
       repetitions: result.card.n,
@@ -258,7 +393,6 @@ export async function reviewVocabulary(id: string, userId: string, quality: numb
       lastReviewed: new Date(),
     })
     .where(eq(vocabulary.id, id))
-    .returning()
 
-  return updated
+  return getVocabulary(id, userId)
 }

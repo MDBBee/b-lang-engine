@@ -3,9 +3,6 @@ import { z } from "zod"
 export const createVocabularySchema = z.object({
   word: z.string().min(1, "Word is required").max(200, "Word too long"),
   context: z.string().max(2000, "Context too long").optional().default(""),
-  // The learner adds a word they do not know, so they cannot supply its meaning: the
-  // breakdown agent writes it and `saveVocabularyBreakdown` fills this in afterwards.
-  translation: z.string().max(500, "Translation too long").optional().default(""),
   // A folder is only a logical box ("Taxi vocab"), so it is optional; a word without
   // one shows under Unsorted.
   collectionId: z.uuid().nullable().optional(),
@@ -13,16 +10,16 @@ export const createVocabularySchema = z.object({
 
 export const generateBreakdownSchema = z.object({
   depth: z.enum(["deep", "shallow"]),
+  // The explicit regenerate: replaces the breakdown this app holds for the word, which
+  // every user who has it reads. Absent, an existing breakdown is served as it stands.
+  force: z.boolean().optional().default(false),
 })
 
+/**
+ * The folder only. A word's spelling, gloss and breakdown live on the shared row that
+ * serves every user who has the word, so they are not one learner's to edit.
+ */
 export const updateVocabularySchema = z.object({
-  word: z.string().min(1, "Word is required").max(200, "Word too long").optional(),
-  context: z.string().max(2000, "Context too long").optional(),
-  translation: z
-    .string()
-    .min(1, "Translation is required")
-    .max(500, "Translation too long")
-    .optional(),
   collectionId: z.uuid().nullable().optional(),
 })
 

@@ -378,6 +378,31 @@ export const vocabularyCollections = pgTable(
   (t) => [index("vocabulary_collections_user_id_idx").on(t.userId)],
 )
 
+/**
+ * One row per Finnish word for the whole app, holding everything about the word itself:
+ * the gloss and the two breakdowns. Those are facts about the language, not about a
+ * learner, so the first person to add a word pays for the generation and everyone after
+ * them gets it for nothing.
+ *
+ * `word` is stored normalised (trimmed, lower-cased) and is unique, which is what makes
+ * the lookup work; Finnish vocabulary is lower-case anyway, so no second display column
+ * is kept. One row per spelling, so a homograph (kuusi: six / spruce) is one entry and
+ * the prompt covers both senses under `## Meaning`.
+ *
+ * A breakdown column per depth rather than one column plus a depth marker: user1 asking
+ * for shallow and user2 for deep must not keep overwriting each other's, and holding
+ * both means each depth is generated at most once for the whole app.
+ */
+export const vocabularyWords = pgTable("vocabulary_words", {
+  id: uuid().defaultRandom().primaryKey(),
+  word: text().notNull().unique(),
+  /** The short English gloss, from the breakdown's `## Translation` section. */
+  translation: text().default("").notNull(),
+  shallowBreakdown: text("shallow_breakdown"),
+  deepBreakdown: text("deep_breakdown"),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+})
+
 export const vocabulary = pgTable(
   "vocabulary",
   {
@@ -386,6 +411,11 @@ export const vocabulary = pgTable(
     collectionId: uuid("collection_id").references(() => vocabularyCollections.id, {
       onDelete: "set null",
     }),
+    /**
+     * The shared word this row points at. Nullable only so the migration that introduced
+     * it could be additive; every row written since carries one.
+     */
+    wordId: uuid("word_id").references(() => vocabularyWords.id, { onDelete: "cascade" }),
     word: text().notNull(),
     context: text().notNull(),
     translation: text().notNull(),
@@ -401,6 +431,7 @@ export const vocabulary = pgTable(
   (t) => [
     index("vocabulary_user_id_idx").on(t.userId),
     index("vocabulary_next_review_idx").on(t.nextReview),
+    index("vocabulary_word_id_idx").on(t.wordId),
   ],
 )
 

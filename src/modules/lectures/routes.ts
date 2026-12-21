@@ -192,9 +192,9 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
  * vocabulary table.
  *
  * POST rather than GET because a miss spends real CPU, or a real bill on a cloud voice -
- * the same reasoning as `/api/tts`, and it carries that endpoint's rate limit too. What it
- * does NOT share is the storage: this lands under the lecture's own prefix so it can be
- * deleted with the lecture. See `core/tts/cache.ts#lectureAudioKeyFor`.
+ * the same reasoning as `/api/tts`, and it carries that endpoint's rate limit too. It
+ * shares that endpoint's storage as well: a word is recorded once for the whole app, so
+ * the lecture here is only the access check, not the owner of the audio.
  */
 router.post(
   "/:id/tts",

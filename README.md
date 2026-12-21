@@ -236,6 +236,38 @@ database — neither typecheck nor the unit tests touch a cache, so a green test
 about it.
 
 </td></tr>
+<tr><td width="32"><b>9</b></td><td><b>A vocabulary word belongs to the app, not to the learner who added it.</b></td></tr>
+<tr><td></td><td>
+
+`vocabulary_words` holds one row per normalised spelling for the whole app — the gloss and both
+breakdowns — and `vocabulary` is the learner's own row pointing at it, carrying the folder, the
+saved context note and the SM-2 schedule. The first person to add a word pays for the
+generation; everyone after them is answered from the row, free and instantly. Each learner still
+sees only the words they added, because the list is their own rows.
+
+**What this forbids:** a per-user write to anything on the shared row. `updateVocabulary` takes
+the folder and nothing else, and `updateVocabularySchema` is narrowed to match, because a spelling
+or gloss edit would rewrite every other learner's reference. Deleting removes the learner's row
+only; the shared word stays for everyone else who has it. `generateVocabularyBreakdown` takes the
+**word alone** — the learner's context note and translation guess used to be passed in as hints,
+and under a shared row that puts one person's note into everybody's reference.
+
+**Breakdowns are per depth, not per row:** `shallow_breakdown` and `deep_breakdown` both live on
+the shared word, so shallow and deep are each generated at most once for the whole app and the two
+cannot overwrite each other. `vocabulary.breakdownDepth` is only which of them *this* learner
+reads, and the route serves an existing breakdown without calling a model at all. `force` on
+`POST /:id/breakdown` is the one path that replaces a stored breakdown, for when the prompt in
+`breakdown.ts` has improved on the version a word was written under — it changes what every user
+with that word reads, which is why it is an explicit flag and not what the depth buttons send.
+
+One row per spelling, so a homograph (kuusi: six / spruce) is a single entry and the prompt covers
+both senses under `## Meaning`. `vocabulary.word` and `.translation` still exist and are still
+written on insert because they are `NOT NULL`, and `.breakdown` is nullable and no longer written
+at all; **nothing reads any of the three** — every read goes through the join — and they are there
+only until the migration that drops them. `.breakdownDepth` is not one of them: it is still read,
+as which of the two shared breakdowns this learner sees.
+
+</td></tr>
 </table>
 
 ---
