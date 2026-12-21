@@ -16,15 +16,20 @@ import { db } from "../../core/database/index.js"
 import { testQuestions } from "../../core/database/schema.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
-import { audioKeyFor, storeFinnishAudio } from "../../core/tts/cache.js"
+import { storeFinnishAudio, testAudioKeyFor } from "../../core/tts/cache.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import { forgetUnusedAudio } from "./audio-cleanup.js"
 import { comprehensionParagraphs, isComprehensionSkill, isHeardSkill } from "./validation.js"
 
-/** The columns needed to find or make one question's recording. */
+/** The columns needed to find or make one question's recording.
+ *
+ * `sessionId` is here because a test owns its audio: the key is built under the test's own
+ * prefix so the test can delete it. See `core/tts/cache.ts#testAudioKeyFor`.
+ */
 export type AudioQuestion = {
   id: string
+  sessionId: string
   passage: string | null
   audioKey: string | null
 }
@@ -48,10 +53,10 @@ export async function ensureAudioKey(
   voice: Voice,
 ): Promise<{ key: string; cached: boolean }> {
   const script = question.passage ?? ""
-  const expected = audioKeyFor(script, voice)
+  const expected = testAudioKeyFor(question.sessionId, script, voice)
   if (question.audioKey === expected) return { key: expected, cached: true }
 
-  const key = await storeFinnishAudio(script, voice)
+  const key = await storeFinnishAudio(script, voice, expected)
   await db.update(testQuestions).set({ audioKey: key }).where(eq(testQuestions.id, question.id))
 
   // Switching TTS voice re-records every listening question, which leaves the previous
@@ -76,14 +81,19 @@ export async function ensureAudioKey(
  * between a paragraph button that plays and one that spins for ten seconds.
  *
  * Deliberately not written to any column: `audioKey` holds one key, which the whole
- * passage has the claim on. The clips are found again by asking the content-addressed
- * cache for the same text, exactly as `questionAudio` does. The cost of that is that
- * `forgetUnusedAudio` can never reclaim them when the voice changes — they are small, and
- * a leak is better than a column per paragraph.
+ * passage has the claim on. The clips are found again by rebuilding the same key from the
+ * same text, exactly as `questionAudio` does. The cost of that is that nothing names them,
+ * so a sweep has to recompute them to delete them — `regenerateTestAudio` is the one place
+ * that does, and a voice change simply leaves them behind. They are small, and a leak is
+ * better than a column per paragraph.
  */
-async function warmParagraphs(passage: string | null, voice: Voice): Promise<void> {
+async function warmParagraphs(
+  sessionId: string,
+  passage: string | null,
+  voice: Voice,
+): Promise<void> {
   for (const paragraph of comprehensionParagraphs(passage)) {
-    await storeFinnishAudio(paragraph, voice)
+    await storeFinnishAudio(paragraph, voice, testAudioKeyFor(sessionId, paragraph, voice))
   }
 }
 
@@ -138,7 +148,7 @@ export function warmListeningAudio(input: {
         // so every pass after the first finds all four paragraphs already in the cache and
         // costs a HEAD apiece.
         if (isComprehensionSkill(question.subtest ?? input.sessionSubtest)) {
-          await warmParagraphs(question.passage, voice)
+          await warmParagraphs(question.sessionId, question.passage, voice)
         }
         onProgress(++recorded)
       }

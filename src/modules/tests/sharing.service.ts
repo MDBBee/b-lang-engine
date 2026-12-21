@@ -110,8 +110,17 @@ export async function copyTestForUser(sourceId: string, userId: string) {
           situation: question.situation,
           options: question.options,
           correctAnswer: question.correctAnswer,
-          // Same Finnish passage, so the cached audio is reusable; answers are not copied.
-          audioKey: question.audioKey,
+          // NOT the original's `audioKey`. A test owns its recordings under its own prefix
+          // now (`core/tts/cache.ts#testAudioKeyFor`), so that key names the original's
+          // folder: this copy would never play it anyway - `ensureAudioKey` recomputes the
+          // key from THIS session's id, sees a mismatch and records its own. Carrying it
+          // over would only leave a row naming the original's object, which is exactly what
+          // `forgetUnusedAudio` reads as "still in use" - and that would make the original
+          // owner's Regenerate audio silently do nothing.
+          //
+          // The cost: this copy records its passages once on first play, instead of reusing
+          // the original's. Answers are not copied either.
+          audioKey: null,
         })),
       )
     }

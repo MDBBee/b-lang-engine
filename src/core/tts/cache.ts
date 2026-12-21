@@ -38,6 +38,31 @@ export function audioKeyFor(text: string, voice: Voice): string {
   return `${env.AWS_S3_PREFIX}/tts/fi/${hash}.${voiceFormat(voice).extension}`
 }
 
+/** Where a test's own recordings live, so one test can discard them without touching
+ * anything shared.
+ *
+ * A single word is a word in every lecture and is shared app-wide (`audioKeyFor`). A test's
+ * passages are not: the test owns them, a student may ask for them to be re-recorded, and
+ * that has to be able to DELETE. Deleting out of the shared prefix is unsafe in a way that
+ * cannot be detected, because the grammar reference and lecture vocabulary keep no row
+ * naming what they use - so a test passage that happened to be the same text as a stored
+ * word would take the word with it.
+ *
+ * The cost, accepted: the same passage in two tests is two objects. Within one test the
+ * hash still de-duplicates, and the voice is still in it, so switching voice re-records.
+ */
+export function testAudioKeyFor(sessionId: string, text: string, voice: Voice): string {
+  const hash = createHash("sha256")
+    .update(`${voiceVersion(voice)}|${text.trim()}`)
+    .digest("hex")
+  return `${env.AWS_S3_PREFIX}/tts/tests/${sessionId}/${hash}.${voiceFormat(voice).extension}`
+}
+
+/** True for a key this app may delete: a test's own, never the shared word cache. */
+export function isTestOwnedAudio(key: string): boolean {
+  return key.startsWith(`${env.AWS_S3_PREFIX}/tts/tests/`)
+}
+
 /**
  * Already stored, as far as can be told without listing the bucket.
  *
@@ -75,12 +100,13 @@ const inFlight = new Map<string, Promise<string>>()
 /**
  * Synthesises this text in the given voice, stores it, and returns its key.
  *
- * Concurrent calls for the same key share one synthesis. There is one place audio lives
- * and it is keyed on the text and the voice alone, so every caller shares every recording.
+ * Concurrent calls for the same key share one synthesis. By default the key is the shared
+ * app-wide one, so every caller shares every recording; `atKey` puts it somewhere a single
+ * owner can delete it instead - see `testAudioKeyFor`.
  */
-export function storeFinnishAudio(text: string, voice: Voice): Promise<string> {
+export function storeFinnishAudio(text: string, voice: Voice, atKey?: string): Promise<string> {
   const trimmed = text.trim()
-  const key = audioKeyFor(trimmed, voice)
+  const key = atKey ?? audioKeyFor(trimmed, voice)
 
   const started = inFlight.get(key)
   if (started) {

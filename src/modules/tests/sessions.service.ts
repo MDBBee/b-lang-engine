@@ -1,8 +1,9 @@
 import { eq, and, desc, getTableColumns, or, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { contentShares, lectures, testSessions, testQuestions } from "../../core/database/schema.js"
-import { playbackUrl, storeFinnishAudio } from "../../core/tts/cache.js"
-import { ensureAudioKey } from "./audio-warm.js"
+import { playbackUrl, storeFinnishAudio, testAudioKeyFor } from "../../core/tts/cache.js"
+import { ensureAudioKey, warmListeningAudio } from "./audio-warm.js"
+import { forgetUnusedAudio } from "./audio-cleanup.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import {
@@ -13,7 +14,7 @@ import {
 } from "../shares/access.js"
 import type { UpdateTestQuestionInput } from "./validation.js"
 import { TestError } from "./errors.js"
-import { comprehensionParagraphs, isHeardSkill } from "./validation.js"
+import { comprehensionParagraphs, isComprehensionSkill, isHeardSkill } from "./validation.js"
 
 export async function getTestWithQuestions(testId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
@@ -125,6 +126,68 @@ export async function retakeTest(testId: string, userId: string) {
         feedbackTranslation: null,
       })
       .where(eq(testQuestions.sessionId, testId))
+  })
+
+  return { success: true }
+}
+
+/**
+ * Throws this test's recordings away and records them again.
+ *
+ * For a test whose audio is wrong rather than missing - a garbled synthesis, or a voice
+ * changed in Settings that the student wants applied now rather than on next play. Ordinary
+ * playback never needs this: `ensureAudioKey` already re-records when the voice changes.
+ *
+ * The order is load-bearing and each step fails the other way round:
+ *
+ * 1. Read the keys, then NULL them and commit. `forgetUnusedAudio` refuses to delete a key
+ *    a surviving row still names, so a delete attempted before the commit sees this test's
+ *    own rows and keeps every object.
+ * 2. Delete only then - and paragraph clips with it. Those are in no column (see
+ *    `audio-warm.ts#warmParagraphs`), so they have to be recomputed to be named at all;
+ *    left behind they would keep playing while the whole-passage player changed.
+ * 3. Warm last. Synthesis HEADs before it works, so warming before the delete would find
+ *    the old object and keep it.
+ */
+export async function regenerateTestAudio(testId: string, userId: string) {
+  const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
+
+  if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
+    throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  const questions = await db
+    .select()
+    .from(testQuestions)
+    .where(eq(testQuestions.sessionId, testId))
+
+  const voice = await ttsVoiceFor(userId)
+  const staleKeys = questions.map((question) => question.audioKey)
+  const paragraphKeys = questions
+    .filter((question) => isComprehensionSkill(question.subtest ?? test.subtest))
+    .flatMap((question) =>
+      comprehensionParagraphs(question.passage).map((paragraph) =>
+        testAudioKeyFor(testId, paragraph, voice),
+      ),
+    )
+
+  await db
+    .update(testQuestions)
+    .set({ audioKey: null })
+    .where(eq(testQuestions.sessionId, testId))
+
+  await forgetUnusedAudio([...staleKeys, ...paragraphKeys])
+
+  // `audioKey: null` because these rows were read BEFORE the update above, so they still
+  // carry the keys just deleted. `ensureAudioKey` compares the stored key against the one
+  // it would build, and an unchanged voice builds the same key - it would answer "already
+  // recorded" about an object that is no longer there, and every Play would 404 to the
+  // device voice.
+  warmListeningAudio({
+    userId,
+    testName: test.name,
+    questions: questions.map((question) => ({ ...question, audioKey: null })),
+    sessionSubtest: test.subtest,
   })
 
   return { success: true }
@@ -307,9 +370,9 @@ export async function questionAudio(
 
   // A comprehension text has a player on the whole passage and one on each paragraph, so
   // the browser names which it wants. The paragraph clips are not stored in `audioKey` —
-  // that column holds one key and the whole passage has the claim on it — so they are
-  // asked of the content-addressed cache directly, which answers a repeat from S3 without
-  // synthesising. Out-of-range is a 404 rather than a silent fall back to the whole text:
+  // that column holds one key and the whole passage has the claim on it — so their key is
+  // rebuilt here from the same text, which finds the stored object without synthesising.
+  // Out-of-range is a 404 rather than a silent fall back to the whole text:
   // a paragraph player that quietly reads all four is worse than one that says it cannot.
   if (paragraph !== undefined) {
     const paragraphs = comprehensionParagraphs(question.passage)
@@ -317,7 +380,8 @@ export async function questionAudio(
     if (!text) {
       throw new TestError("This question has no such paragraph", "PARAGRAPH_NOT_FOUND", 404)
     }
-    return { url: await playbackUrl(await storeFinnishAudio(text, voice)), cached: false }
+    const key = testAudioKeyFor(testId, text, voice)
+    return { url: await playbackUrl(await storeFinnishAudio(text, voice, key)), cached: false }
   }
 
   const { key, cached } = await ensureAudioKey(question, voice)

@@ -16,6 +16,7 @@ import { generateTest } from "./generation.service.js"
 import {
   getTestWithQuestions,
   saveAnswers,
+  regenerateTestAudio,
   retakeTest,
   retryTestQuestion,
   updateTestQuestion,
@@ -90,6 +91,24 @@ router.post("/:id/retake", requireAuth, async (req: AuthRequest, res: Response) 
   const result = await retakeTest(req.params.id as string, req.user!.id)
   res.json(result)
 })
+
+/**
+ * POST /api/tests/:id/regenerate-audio - Throw away this test's recordings and make them
+ * again.
+ *
+ * Its own route rather than a flag on `/retake`: retake sends no body today, and this one
+ * spends real CPU or a real bill, so it carries the model-call rate limit the other
+ * synthesis routes carry. Retaking without it stays free.
+ */
+router.post(
+  "/:id/regenerate-audio",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const result = await regenerateTestAudio(req.params.id as string, req.user!.id)
+    res.json(result)
+  },
+)
 
 // GET /api/tests - Get all user tests (optionally filtered by lectureId)
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
