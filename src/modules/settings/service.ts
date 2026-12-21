@@ -116,6 +116,29 @@ export async function ttsVoiceFor(userId: string): Promise<Voice> {
   )
 }
 
+/**
+ * The provider an **engine-run** task reports, which is never a local one.
+ *
+ * Generation and translation are driven by this engine, and it cannot reach a runtime
+ * listening on the visitor's own loopback — only the browser can. A row still holding
+ * `ollama` or `lmstudio` for either is therefore reported as `openrouter`.
+ *
+ * Normalising on **read**, rather than only refusing the next save, is what makes the
+ * paired model fall back too: `usable` short-circuits on a local provider, so a saved
+ * local model id would otherwise round-trip untouched and reach `apiKeyFor` as though it
+ * were an OpenRouter id — which is exactly how `generateTest` came to send
+ * `qwen_qwen3.5-4b` to OpenRouter. It also repairs a row saved before this rule existed,
+ * so nobody has to re-save to get test generation working again.
+ *
+ * Chat and TTS are deliberately not normalised: chat has a real browser-side local path
+ * (`chatbot/service.ts#prepareLocalChat`), and a local TTS provider is refused loudly
+ * with a 501 in `ttsVoiceFor`.
+ */
+function engineProvider(saved: string | null | undefined): string {
+  const provider = saved ?? "openrouter"
+  return isLocalProvider(provider) ? "openrouter" : provider
+}
+
 async function usable(
   provider: string,
   model: string,
@@ -193,6 +216,8 @@ export async function getUserSettings(userId: string) {
   const savedGenerateModel = settings.generateModel ?? ""
   const savedTranslateModel = settings.translateModel ?? ""
   const savedTtsModel = settings.ttsModel ?? ""
+  const generateProvider = engineProvider(settings.generateProvider)
+  const translateProvider = engineProvider(settings.translateProvider)
 
   return {
     ...settings,
@@ -200,20 +225,14 @@ export async function getUserSettings(userId: string) {
     defaultModel: (await usable(settings.defaultProvider, settings.defaultModel, CHAT_TASK, role))
       ? settings.defaultModel
       : await catalogueDefault(CHAT_TASK, role),
-    generateModel: (await usable(
-      settings.generateProvider,
-      savedGenerateModel,
-      GENERATE_TASK,
-      role,
-    ))
+    // Listed after the spread on purpose: `...settings` carries the saved provider, and
+    // leaving it through would hand the view `lmstudio` with a cloud model beside it.
+    generateProvider,
+    translateProvider,
+    generateModel: (await usable(generateProvider, savedGenerateModel, GENERATE_TASK, role))
       ? savedGenerateModel
       : await catalogueDefault(GENERATE_TASK, role),
-    translateModel: (await usable(
-      settings.translateProvider ?? "openrouter",
-      savedTranslateModel,
-      TRANSLATE_TASK,
-      role,
-    ))
+    translateModel: (await usable(translateProvider, savedTranslateModel, TRANSLATE_TASK, role))
       ? savedTranslateModel
       : await catalogueDefault(TRANSLATE_TASK, role),
     ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel, role))
@@ -253,21 +272,20 @@ export async function getModelPlacement(role?: string) {
     const savedGenerateModel = row.generateModel ?? ""
     const savedTranslateModel = row.translateModel ?? ""
     const savedTtsModel = row.ttsModel ?? ""
+    // Same rule as `getUserSettings`: neither of these tasks can run on a local runtime.
+    const generateProvider = engineProvider(row.generateProvider)
+    const translateProvider = engineProvider(row.translateProvider)
     return {
       defaultProvider: row.defaultProvider,
       defaultModel: (await usable(row.defaultProvider, row.defaultModel, CHAT_TASK))
         ? row.defaultModel
         : await catalogueDefault(CHAT_TASK),
-      generateProvider: row.generateProvider,
-      generateModel: (await usable(row.generateProvider, savedGenerateModel, GENERATE_TASK))
+      generateProvider,
+      generateModel: (await usable(generateProvider, savedGenerateModel, GENERATE_TASK))
         ? savedGenerateModel
         : await catalogueDefault(GENERATE_TASK),
-      translateProvider: row.translateProvider ?? "openrouter",
-      translateModel: (await usable(
-        row.translateProvider ?? "openrouter",
-        savedTranslateModel,
-        TRANSLATE_TASK,
-      ))
+      translateProvider,
+      translateModel: (await usable(translateProvider, savedTranslateModel, TRANSLATE_TASK))
         ? savedTranslateModel
         : await catalogueDefault(TRANSLATE_TASK),
       ttsProvider: row.ttsProvider ?? LOCAL_TTS_PROVIDER,

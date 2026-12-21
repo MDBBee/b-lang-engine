@@ -1,11 +1,25 @@
 import { z } from "zod"
 
+/**
+ * Generation and translation run in this engine, which cannot reach a runtime on the
+ * visitor's loopback, so neither accepts a local provider. Refused here rather than only
+ * filtered out of the picker, following the `proLocked` precedent: the picker is the
+ * convenience, the schema is the rule.
+ *
+ * `defaultProvider` (chat) and `ttsProvider` keep the full list: chat has a real
+ * browser-side local path, and a local TTS provider is refused loudly with a 501.
+ *
+ * Taxi-exam question generation *can* run locally and still does — it is chosen on the
+ * generation dialog itself (`taxi-exam/validators/index.ts`), not here.
+ */
+const engineProviderSchema = z.literal("openrouter")
+
 const profileSchema = z.object({
   defaultProvider: z.enum(["openrouter", "ollama", "lmstudio"]),
   defaultModel: z.string().trim().min(1).max(200),
-  generateProvider: z.enum(["openrouter", "ollama", "lmstudio"]).optional(),
+  generateProvider: engineProviderSchema.optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
-  translateProvider: z.enum(["openrouter", "ollama", "lmstudio"]).optional(),
+  translateProvider: engineProviderSchema.optional(),
   // No `min(1)`, unlike every other model field: the translation pool admits only
   // non-reasoning models and may be empty, so the engine legitimately hands the view
   // `translateModel: ""` and the view posts it straight back. Rejecting that would 400
@@ -23,9 +37,9 @@ const profileSchema = z.object({
 
 const pairs = {
   defaultModel: z.string().trim().min(1).max(200),
-  generateProvider: z.enum(["openrouter", "ollama", "lmstudio"]).optional(),
+  generateProvider: engineProviderSchema.optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),
-  translateProvider: z.enum(["openrouter", "ollama", "lmstudio"]).optional(),
+  translateProvider: engineProviderSchema.optional(),
   // No `min(1)`, unlike every other model field: the translation pool admits only
   // non-reasoning models and may be empty, so the engine legitimately hands the view
   // `translateModel: ""` and the view posts it straight back. Rejecting that would 400
