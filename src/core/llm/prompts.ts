@@ -461,7 +461,7 @@ OUTPUT FORMAT:
  * How many questions each of the chosen skills gets in a mixed test.
  *
  * Spread as evenly as the count allows, with the remainder going to the earlier skills
- * in the given order. The counts the UI offers (7, 14, 21) divide exactly by seven, so a
+ * in the given order. The count is any number from 1 to 21, so a
  * test across every pickable skill still gives each of them the same number.
  *
  * Takes the selection rather than assuming MIXED_SKILLS: the student ticks the skills

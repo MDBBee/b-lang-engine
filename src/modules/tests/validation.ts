@@ -6,10 +6,13 @@ export const TEST_DIFFICULTIES = ["normal", "hard"] as const
  * The five skills a mixed test is spread across.
  *
  * Kept apart from SUBTESTS because "all" means exactly these: the five YKI subtests.
- * The counts the UI offers (7, 14, 21) divide evenly across all seven of SUBTESTS, not
- * across these five, so an even split is a property of the full list now.
- * A skill added to SUBTESTS is therefore offered on its own without changing what "all"
+ * A skill added to SUBTESTS is offered on its own without changing what "all"
  * produces — which is why "listening-speaking" is absent here.
+ *
+ * Nothing divides evenly any more: the count is any number from 1 to 21, so
+ * `allocateSkillCounts` hands out the remainder a question at a time. The old three
+ * counts were chosen to divide by seven exactly; that is no longer a property worth
+ * preserving.
  */
 export const MIXED_SKILLS = ["reading", "writing", "listening", "speaking", "spelling"] as const
 export type MixedSkill = (typeof MIXED_SKILLS)[number]
@@ -137,7 +140,21 @@ export const createTestSchema = z
     difficulty: z
       .enum(TEST_DIFFICULTIES, { message: "Invalid difficulty. Must be one of: normal, hard" })
       .default("normal"),
-    questionCount: z.union([z.literal(7), z.literal(14), z.literal(21)]).default(7),
+    /**
+     * Any whole number from 1 to 21, not the three the dialog used to offer.
+     *
+     * A student who wants a single question to practise one thing was refused by the
+     * literal union, which is what this replaced. The ceiling stays at 21 because that
+     * is the largest count ever generated: the whole test is one streamed model call
+     * with no token budget set at the call site, so a higher number is untested rather
+     * than merely bigger.
+     *
+     * The division across skills already handled a remainder — `allocateSkillCounts`
+     * floors and then hands the leftovers out one apiece — so nothing downstream needed
+     * teaching. The one rule that matters is the `superRefine` below: every ticked skill
+     * must get a question.
+     */
+    questionCount: z.number().int().min(1).max(21).default(7),
     /**
      * The student's own words, appended to the name the engine composes.
      *

@@ -63,14 +63,24 @@ describe("skill lists", () => {
     expect(SUBTESTS).toHaveLength(7)
   })
 
-  it("divides every offered count evenly across every pickable skill", () => {
-    // Why the dialog offers 7, 14 and 21 rather than 5, 10 and 15: a student who ticks
-    // every skill must not find one of them given twice the questions of another.
+  it("divides the three preset counts evenly across every pickable skill", () => {
+    // Why the dialog still offers 7, 14 and 21 as its presets rather than 5, 10 and 15:
+    // a student who ticks every skill must not find one of them given twice the
+    // questions of another. Any other number is typeable now, and does not divide.
     for (const count of [7, 14, 21]) {
       const counts = allocateSkillCounts(count, SUBTESTS)
       expect(Object.values(counts)).toHaveLength(SUBTESTS.length)
       expect(Object.values(counts).every((n) => n === count / SUBTESTS.length)).toBe(true)
     }
+  })
+
+  it("hands a typed count's remainder out one question at a time", () => {
+    // The count is any number from 1 to 21 now, so most of them leave a remainder. It
+    // goes out one apiece rather than all to one skill, and the total is still exact.
+    const counts = allocateSkillCounts(10, SUBTESTS)
+    const given = Object.values(counts)
+    expect(given.reduce((sum, n) => sum + n, 0)).toBe(10)
+    expect(Math.max(...given) - Math.min(...given)).toBe(1)
   })
 
   it("offers comprehension as a skill of its own, outside the YKI five", () => {
@@ -183,17 +193,34 @@ describe("createTestSchema skills", () => {
     expect(result.error?.issues[0]?.message).toContain("at least one skill")
   })
 
-  it("has no offered count that fails to cover every skill", () => {
-    // The "cannot cover" refusal is unreachable from the dialog as the counts now stand:
-    // the smallest one offered is 7 and there are 7 skills, so ticking every box still
-    // gives each of them a question. It is asserted rather than deleted because it is the
-    // guard that catches the next skill — adding a seventh is what forced 5/10/15 up to
-    // 7/14/21, and an eighth would leave one skill with nothing at a count of 7.
+  it("has no preset count that fails to cover every skill", () => {
+    // The smallest preset is 7 and there are 7 skills, so ticking every box still gives
+    // each of them a question. The guard matters more than it used to: a typed count
+    // CAN now be smaller than the selection, which the next test is about.
     for (const questionCount of [7, 14, 21] as const) {
       const result = createTestSchema.safeParse({ ...base, skills: SUBTESTS, questionCount })
       expect(result.success).toBe(true)
     }
     expect(SUBTESTS.length).toBeLessThanOrEqual(7)
+  })
+
+  it("refuses a typed count smaller than the number of skills", () => {
+    const result = createTestSchema.safeParse({ ...base, skills: SUBTESTS, questionCount: 3 })
+    expect(result.success).toBe(false)
+  })
+
+  it("accepts any whole count from 1 to 21 and refuses the rest", () => {
+    // What the literal union used to refuse: a student who wants one question to drill
+    // one thing. The ceiling is 21 because that is the largest count ever generated in
+    // one streamed call.
+    for (const questionCount of [1, 2, 5, 13, 21]) {
+      const result = createTestSchema.safeParse({ ...base, skills: ["reading"], questionCount })
+      expect(result.success).toBe(true)
+    }
+    for (const questionCount of [0, -1, 22, 2.5]) {
+      const result = createTestSchema.safeParse({ ...base, skills: ["reading"], questionCount })
+      expect(result.success).toBe(false)
+    }
   })
 
   it("accepts every skill once there are questions for each", () => {
