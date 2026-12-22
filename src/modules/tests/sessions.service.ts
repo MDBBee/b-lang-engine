@@ -285,11 +285,22 @@ export async function updateTestQuestion(
   questionId: string,
   userId: string,
   changes: UpdateTestQuestionInput,
+  isAdmin: boolean,
 ) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
 
   if (!test || test.userId !== userId || (await testSessionRevoked(userId, test))) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
+  }
+
+  // A published template is public content, so only an admin may change its questions —
+  // the same rule `canManageTutorial` applies to a published lecture.
+  if (test.isDefault && !isAdmin) {
+    throw new TestError(
+      "Only an admin can edit a test that is shared with everyone.",
+      "TEST_PUBLIC_ADMIN_ONLY",
+      403,
+    )
   }
 
   if (test.status === "completed") {

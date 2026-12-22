@@ -236,11 +236,28 @@ export async function createBankExam(
     )
   }
 
+  // Numbered per person, so two exams of the same length are told apart. The library
+  // shows this title as the card's heading, and every set built the same way was called
+  // the same thing. An ordinal rather than a clock: the engine runs in UTC, so a
+  // server-formatted time would read wrong for a Finnish user, and the count is what a
+  // person would say themselves.
+  //
+  // `count + 1` is unique only because **nothing deletes a `taxi_exam_sets` row** —
+  // verified: there is no `delete(taxiExamSets)` anywhere in `src`, and history deletion
+  // removes an *attempt*, not the set. So the count only ever grows. **Adding a delete
+  // path breaks this**: deleting set 1 of three makes the next set "Taxi practice 3"
+  // alongside the live one. Take the highest number already used instead, not the count.
+  // Nothing keys on the title, so the damage would be a confusing list, not a fault.
+  const [made] = await db
+    .select({ value: count() })
+    .from(taxiExamSets)
+    .where(eq(taxiExamSets.userId, userId))
+
   const [set] = await db
     .insert(taxiExamSets)
     .values({
       userId,
-      title: `Taxi practice · ${questions.length} questions`,
+      title: `Taxi practice ${(made?.value ?? 0) + 1} · ${questions.length} questions`,
       difficulty: input.difficulty === "hard" ? "hard" : "normal",
       provider: "question_bank",
       model: "question-bank",

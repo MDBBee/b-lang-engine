@@ -147,7 +147,13 @@ router.patch("/:id/questions/:questionId", requireAuth, async (req: AuthRequest,
   const userId = req.user!.id
   const changes = updateTestQuestionSchema.parse(req.body)
 
-  const result = await updateTestQuestion(testId, questionId, userId, changes)
+  const result = await updateTestQuestion(
+    testId,
+    questionId,
+    userId,
+    changes,
+    req.user!.role === "admin",
+  )
   res.json(result)
 })
 

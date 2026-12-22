@@ -17,4 +17,8 @@ describe("tutorial management permissions", () => {
   it("does not allow admins to manage another user's private lecture", () => {
     expect(canManageTutorial({ userId: "owner", isDefault: false }, "admin", true)).toBe(false)
   })
+
+  it("does not allow a non-admin owner to manage their published lecture", () => {
+    expect(canManageTutorial({ userId: "owner", isDefault: true }, "owner", false)).toBe(false)
+  })
 })
