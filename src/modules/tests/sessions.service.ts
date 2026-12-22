@@ -156,10 +156,7 @@ export async function regenerateTestAudio(testId: string, userId: string) {
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  const questions = await db
-    .select()
-    .from(testQuestions)
-    .where(eq(testQuestions.sessionId, testId))
+  const questions = await db.select().from(testQuestions).where(eq(testQuestions.sessionId, testId))
 
   const voice = await ttsVoiceFor(userId)
   const staleKeys = questions.map((question) => question.audioKey)
@@ -171,10 +168,7 @@ export async function regenerateTestAudio(testId: string, userId: string) {
       ),
     )
 
-  await db
-    .update(testQuestions)
-    .set({ audioKey: null })
-    .where(eq(testQuestions.sessionId, testId))
+  await db.update(testQuestions).set({ audioKey: null }).where(eq(testQuestions.sessionId, testId))
 
   await forgetUnusedAudio([...staleKeys, ...paragraphKeys])
 
