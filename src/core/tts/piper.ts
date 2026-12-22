@@ -17,6 +17,7 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { env } from "../config.js"
 import { ttsThreads } from "../runtime-tuning.js"
+import { withVoiceSlot } from "./gate.js"
 
 /** 22050 Hz mono — whatever the model reports is what gets encoded. */
 type GeneratedAudio = { samples: Float32Array; sampleRate: number }
@@ -118,7 +119,12 @@ export async function synthesizeFinnish(text: string): Promise<Buffer> {
   if (!trimmed) throw new TtsError("Nothing to speak", "TTS_EMPTY_TEXT", 400)
 
   const tts = await load()
-  const audio = await tts.generateAsync({ text: trimmed, sid: 0, speed: SPEAKING_RATE })
+  // Gated, not queued: see `gate.ts`. The load above is outside it on purpose — it is
+  // cached for the process, so the first caller would otherwise hold a slot while every
+  // later one waits for a model none of them is synthesising with yet.
+  const audio = await withVoiceSlot(() =>
+    tts.generateAsync({ text: trimmed, sid: 0, speed: SPEAKING_RATE }),
+  )
 
   if (audio.samples.length === 0) {
     throw new TtsError("The voice produced no audio", "TTS_EMPTY_AUDIO")

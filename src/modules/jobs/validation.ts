@@ -57,6 +57,7 @@ export const queueSettingsBodySchema = z
     jobVoiceConcurrency: slot(16, "The speech limit").optional(),
     parserWorkers: slot(8, "Parser workers").optional(),
     ttsThreads: slot(8, "Speech threads").optional(),
+    voiceSlots: slot(16, "Simultaneous speech").optional(),
   })
   // Partial, so the panel saves one field without overwriting the rest — but an empty
   // body is a no-op the caller did not mean, and answering 200 to it would look like a

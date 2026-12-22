@@ -19,6 +19,7 @@ import { env } from "./config.js"
 
 let parserWorkersOverride: number | null = null
 let ttsThreadsOverride: number | null = null
+let voiceSlotsOverride: number | null = null
 
 /** Called once at boot with whatever the admin row holds. Nulls change nothing. */
 export function applyTuning(values: {
@@ -39,7 +40,28 @@ export function ttsThreads(): number {
   return ttsThreadsOverride ?? env.TTS_THREADS
 }
 
+/**
+ * Syntheses that may run at once on the inline speech routes.
+ *
+ * Unlike the two above this one takes effect **immediately**, which is why it has a
+ * setter of its own instead of going through `applyTuning`: the gate asks on every call,
+ * so nothing is built and cached around the old number and there is no restart to owe.
+ * It sits here anyway, so an admin's tuning is all in one place.
+ */
+export function voiceSlots(): number {
+  return voiceSlotsOverride ?? env.TTS_CONCURRENCY
+}
+
+/** Applied at boot and after every save. Null restores the environment variable. */
+export function setVoiceSlots(value: number | null): void {
+  voiceSlotsOverride = value
+}
+
 /** What is in force right now, for the settings panel to show beside what is saved. */
-export function activeTuning(): { parserWorkers: number; ttsThreads: number } {
-  return { parserWorkers: parserWorkers(), ttsThreads: ttsThreads() }
+export function activeTuning(): {
+  parserWorkers: number
+  ttsThreads: number
+  voiceSlots: number
+} {
+  return { parserWorkers: parserWorkers(), ttsThreads: ttsThreads(), voiceSlots: voiceSlots() }
 }

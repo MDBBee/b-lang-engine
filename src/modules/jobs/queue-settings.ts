@@ -26,7 +26,7 @@ import {
   setLaneConcurrency,
   type LaneName,
 } from "../../core/jobs/queue.js"
-import { activeTuning, applyTuning } from "../../core/runtime-tuning.js"
+import { activeTuning, applyTuning, setVoiceSlots } from "../../core/runtime-tuning.js"
 import { ADMIN_TIER_ID } from "../settings/service.js"
 
 /** The stored shape. Every field nullable: null is "use the environment variable". */
@@ -36,6 +36,7 @@ export type QueueSettings = {
   jobVoiceConcurrency: number | null
   parserWorkers: number | null
   ttsThreads: number | null
+  voiceSlots: number | null
 }
 
 const EMPTY: QueueSettings = {
@@ -44,6 +45,7 @@ const EMPTY: QueueSettings = {
   jobVoiceConcurrency: null,
   parserWorkers: null,
   ttsThreads: null,
+  voiceSlots: null,
 }
 
 /** Which stored field drives which lane. */
@@ -61,6 +63,7 @@ export async function getQueueSettings(): Promise<QueueSettings> {
       jobVoiceConcurrency: appSettings.jobVoiceConcurrency,
       parserWorkers: appSettings.parserWorkers,
       ttsThreads: appSettings.ttsThreads,
+      voiceSlots: appSettings.voiceSlots,
     })
     .from(appSettings)
     .where(eq(appSettings.userId, ADMIN_TIER_ID))
@@ -92,6 +95,7 @@ export async function queueSettingsView() {
       jobVoiceConcurrency: LANE_DEFAULTS.voice,
       parserWorkers: env.LITEPARSE_POOL_SIZE,
       ttsThreads: env.TTS_THREADS,
+      voiceSlots: env.TTS_CONCURRENCY,
     },
     /** Named here rather than inferred in the browser, so one place decides. */
     restartRequired: ["parserWorkers", "ttsThreads"] as const,
@@ -147,6 +151,10 @@ export async function applyLaneLimits(): Promise<void> {
   for (const lane of Object.keys(LANE_FIELD) as LaneName[]) {
     setLaneConcurrency(lane, saved[LANE_FIELD[lane]] ?? LANE_DEFAULTS[lane])
   }
+
+  // The inline speech gate belongs here and not in `applyStartupTuning`: it reads the
+  // number on every synthesis, so a save takes effect at once and owes no restart.
+  setVoiceSlots(saved.voiceSlots)
 }
 
 /**

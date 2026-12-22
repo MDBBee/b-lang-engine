@@ -527,12 +527,22 @@ export const appSettings = pgTable("app_settings", {
    * saved value is read at the next boot. `parserWorkers` is also the memory lever for the
    * whole instance — measured at ~440 MiB for one worker against ~705 MiB for two — which
    * is why it is worth an admin being able to see it at all.
+   *
+   * `voiceSlots` sides with the first group, not the second: it caps how many Piper
+   * syntheses run at once (`core/tts/gate.ts`), and the gate asks on every call, so a
+   * save takes effect without a restart. It exists because `/api/tts` and
+   * `/api/tts/chat` answer a waiting caller rather than queueing a job, so the `voice`
+   * lane never saw them — twenty people pressing play together started twenty syntheses
+   * on one or two cores. It covers **all** synthesis, background jobs included, since
+   * the processor is one machine; `jobVoiceConcurrency`'s effective limit is therefore
+   * whichever of the two is lower.
    */
   jobGenerateConcurrency: integer(),
   jobOcrConcurrency: integer(),
   jobVoiceConcurrency: integer(),
   parserWorkers: integer(),
   ttsThreads: integer(),
+  voiceSlots: integer(),
   /**
    * Operational switches for testing, app-wide like `jobRetentionDays` above and
    * read from the admin tier row for the same reason — they are nobody's personal setting.
