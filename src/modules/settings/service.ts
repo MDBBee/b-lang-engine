@@ -157,6 +157,33 @@ async function usableTts(provider: string, model: string, role?: string): Promis
   return list.some((m) => m.value === model && offeredTo(m, role))
 }
 
+/**
+ * The transcription model to fall back to when nothing is saved or the saved one is gone.
+ *
+ * The catalogue's first `audio-stt` row. `modules/transcribe/service.ts` keeps its own
+ * hardcoded last resort for the case where the catalogue holds none at all, so the
+ * feature still works unconfigured.
+ */
+async function defaultSttModel(role?: string): Promise<string> {
+  const [first] = (await getModelsForApplication("audio-stt")).filter((model) =>
+    offeredTo(model, role),
+  )
+  return first?.value ?? ""
+}
+
+/**
+ * Whether a saved transcription model is still offered.
+ *
+ * Checked against the `audio-stt` application, never against task eligibility: `verify.ts`
+ * probes a model with chat inference, which a transcription model fails by being one, so
+ * `isModelOfferedFor` would refuse every STT model there is.
+ */
+async function usableStt(model: string, role?: string): Promise<boolean> {
+  if (!model) return false
+  const list = await getModelsForApplication("audio-stt")
+  return list.some((m) => m.value === model && offeredTo(m, role))
+}
+
 async function userRole(userId: string): Promise<string> {
   const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, userId)).limit(1)
   return row?.role ?? "user"
@@ -210,6 +237,8 @@ export async function getUserSettings(userId: string) {
       ttsModel: await defaultTtsModel(LOCAL_TTS_PROVIDER, role),
       ttsVoice: null,
       ttsVoiceAlt: null,
+      sttProvider: "openrouter",
+      sttModel: await defaultSttModel(role),
     }
   }
 
@@ -238,6 +267,9 @@ export async function getUserSettings(userId: string) {
     ttsModel: (await usableTts(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, savedTtsModel, role))
       ? savedTtsModel
       : await defaultTtsModel(settings.ttsProvider ?? LOCAL_TTS_PROVIDER, role),
+    sttModel: (await usableStt(settings.sttModel ?? "", role))
+      ? (settings.sttModel ?? "")
+      : await defaultSttModel(role),
   }
 }
 
@@ -267,6 +299,8 @@ export async function getModelPlacement(role?: string) {
         ttsModel: await defaultTtsModel(),
         ttsVoice: null,
         ttsVoiceAlt: null,
+        sttProvider: "openrouter",
+        sttModel: await defaultSttModel(),
       }
     }
     const savedGenerateModel = row.generateModel ?? ""
@@ -294,6 +328,8 @@ export async function getModelPlacement(role?: string) {
         : await defaultTtsModel(row.ttsProvider ?? LOCAL_TTS_PROVIDER),
       ttsVoice: row.ttsVoice,
       ttsVoiceAlt: row.ttsVoiceAlt,
+      sttProvider: engineProvider(row.sttProvider),
+      sttModel: (await usableStt(row.sttModel ?? "")) ? row.sttModel! : await defaultSttModel(),
     }
   }
 
@@ -334,6 +370,9 @@ export async function updateModelPlacement(input: {
     ) {
       throw new SettingsError("Choose a supported TTS model", "UNSUPPORTED_TTS_MODEL")
     }
+    if (data.sttModel && !(await usableStt(data.sttModel))) {
+      throw new SettingsError("Choose a supported transcription model", "UNSUPPORTED_STT_MODEL")
+    }
     const generatePair = {
       ...(data.generateProvider ? { generateProvider: data.generateProvider } : {}),
       ...(data.generateModel ? { generateModel: data.generateModel } : {}),
@@ -350,6 +389,10 @@ export async function updateModelPlacement(input: {
       ...(data.ttsVoice !== undefined ? { ttsVoice: data.ttsVoice || null } : {}),
       ...(data.ttsVoiceAlt !== undefined ? { ttsVoiceAlt: data.ttsVoiceAlt || null } : {}),
     }
+    const sttPair = {
+      ...(data.sttProvider ? { sttProvider: data.sttProvider } : {}),
+      ...(data.sttModel ? { sttModel: data.sttModel } : {}),
+    }
     await db
       .insert(appSettings)
       .values({
@@ -359,6 +402,7 @@ export async function updateModelPlacement(input: {
         ...generatePair,
         ...translatePair,
         ...ttsPair,
+        ...sttPair,
       })
       .onConflictDoUpdate({
         target: appSettings.userId,
@@ -368,6 +412,7 @@ export async function updateModelPlacement(input: {
           ...generatePair,
           ...translatePair,
           ...ttsPair,
+          ...sttPair,
           updatedAt: new Date(),
         },
       })

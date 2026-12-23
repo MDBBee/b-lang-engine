@@ -33,6 +33,13 @@ const profileSchema = z.object({
   // provider-specific, so its format is not constrained here.
   ttsVoice: z.string().trim().max(200).nullable().optional(),
   ttsVoiceAlt: z.string().trim().max(200).nullable().optional(),
+  /**
+   * Speech to text. Cloud only, like generation: transcription runs in this engine. No
+   * `min(1)` on the model for the `translateModel` reason — the catalogue may hold no
+   * `audio-stt` row, so the view legitimately round-trips an empty string.
+   */
+  sttProvider: engineProviderSchema.optional(),
+  sttModel: z.string().trim().max(200).optional(),
 })
 
 const pairs = {
@@ -53,6 +60,13 @@ const pairs = {
   // provider-specific, so its format is not constrained here.
   ttsVoice: z.string().trim().max(200).nullable().optional(),
   ttsVoiceAlt: z.string().trim().max(200).nullable().optional(),
+  /**
+   * Speech to text. Cloud only, like generation: transcription runs in this engine. No
+   * `min(1)` on the model for the `translateModel` reason — the catalogue may hold no
+   * `audio-stt` row, so the view legitimately round-trips an empty string.
+   */
+  sttProvider: engineProviderSchema.optional(),
+  sttModel: z.string().trim().max(200).optional(),
 }
 
 export const updateSettingsSchema = z.discriminatedUnion("defaultProvider", [

@@ -487,6 +487,16 @@ export const appSettings = pgTable("app_settings", {
   ttsVoice: text(),
   ttsVoiceAlt: text(),
   /**
+   * The speech-to-text pair, used by `modules/transcribe` for the browsers Apple will not
+   * let recognise speech themselves (Chrome and Firefox on iOS).
+   *
+   * Cloud only, so the provider is always `openrouter`: transcription runs in this engine,
+   * which cannot reach a runtime on the visitor's loopback. Nullable model like
+   * `generateModel`, and for the same reason: null means "resolve from the catalogue".
+   */
+  sttProvider: text().notNull().default("openrouter"),
+  sttModel: text(),
+  /**
    * How many days a finished `jobs` row is kept before cleanup removes it.
    *
    * App-wide rather than per-tier, so it is read from the admin row alone — the one place

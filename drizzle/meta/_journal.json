@@ -120,6 +120,13 @@
       "when": 1797912991433,
       "tag": "0016_black_silverclaw",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797992610750,
+      "tag": "0017_wooden_doctor_spectrum",
+      "breakpoints": true
     }
   ]
 }

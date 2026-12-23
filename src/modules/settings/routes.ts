@@ -93,6 +93,10 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     // Voices per TTS model, keyed by model id: each model has its own set and an id
     // from one is invalid on another, so a single shared list would save a wrong value.
     ttsVoicesByModel: await voicesByModel(ttsModels),
+    // Transcription models (audio-stt application) for the STT model setting. No provider
+    // list of its own: transcription runs in this engine, so the cloud provider is the
+    // only one it can use, and the picker reuses `engineProviders(providers)`.
+    sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
   })
 })
 

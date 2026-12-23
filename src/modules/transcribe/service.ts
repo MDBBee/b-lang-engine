@@ -12,6 +12,7 @@
  * itself keeps doing so, free and with live partial text.
  */
 import { apiKeyFor, getModelsForApplication } from "../../core/llm/catalogue.js"
+import { getUserSettings } from "../settings/service.js"
 
 const TRANSCRIBE_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
 
@@ -61,18 +62,26 @@ export function audioFormat(contentType: string): string | null {
 /**
  * The model that transcribes.
  *
- * Read from the catalogue so an admin can swap it in Settings like any other model, and
- * so its key follows `apiKeyEnv`. Probe state is not consulted: `verify.ts` tests a model
- * with chat inference, which a transcription model fails by being one.
+ * The tier's own choice first (`app_settings.sttModel`, set in Model Placement), then the
+ * catalogue's first `audio-stt` row, then `DEFAULT_MODEL` so the feature works with nothing
+ * configured at all. Probe state is not consulted: `verify.ts` tests a model with chat
+ * inference, which a transcription model fails by being one.
  */
-async function transcribeModel(): Promise<string> {
+async function transcribeModel(userId: string): Promise<string> {
+  const { sttModel } = await getUserSettings(userId)
+  if (sttModel) return sttModel
   const models = await getModelsForApplication("audio-stt")
   return models[0]?.value ?? DEFAULT_MODEL
 }
 
 /** Finnish text for a recording, or one actionable error. */
-export async function transcribeAudio(audio: Buffer, format: string, language: string) {
-  const model = await transcribeModel()
+export async function transcribeAudio(
+  audio: Buffer,
+  format: string,
+  language: string,
+  userId: string,
+) {
+  const model = await transcribeModel(userId)
   const apiKey = await apiKeyFor(model)
 
   let response: Response

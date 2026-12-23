@@ -38,7 +38,7 @@ router.post(
       throw new TranscribeError("The recording was empty.", "TRANSCRIBE_NO_AUDIO", 400)
     }
 
-    res.json(await transcribeAudio(req.body, format, lang))
+    res.json(await transcribeAudio(req.body, format, lang, req.user!.id))
   },
 )
 
