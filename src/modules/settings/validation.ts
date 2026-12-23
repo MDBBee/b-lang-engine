@@ -18,7 +18,7 @@ const engineProviderSchema = z.literal("openrouter")
  * Speech to text has a third option the other tasks do not: the browser itself. It is
  * not in `LLM_PROVIDERS`, so it cannot come through `engineProviderSchema`.
  */
-const sttProviderSchema = z.enum(["openrouter", "device"])
+const sttProviderSchema = z.enum(["openrouter", "device", "server"])
 
 const profileSchema = z.object({
   defaultProvider: z.enum(["openrouter", "ollama", "lmstudio"]),

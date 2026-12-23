@@ -14,6 +14,7 @@ import {
 import type { Voice } from "../../core/tts/voice.js"
 import {
   DEVICE_STT_PROVIDER,
+  isServerSttModel,
   LOCAL_TTS_PROVIDER,
   SERVER_TTS_MODEL,
   isLocalProvider,
@@ -177,10 +178,16 @@ async function defaultSttModel(role?: string): Promise<string> {
  *
  * Checked against the `audio-stt` application, never against task eligibility: `verify.ts`
  * probes a model with chat inference, which a transcription model fails by being one, so
- * `isModelOfferedFor` would refuse every STT model there is.
+ * `isModelOfferedFor` would refuse every STT model there is. The bundled local model is
+ * in neither place and is answered before the catalogue is consulted at all.
  */
 async function usableStt(model: string, role?: string): Promise<boolean> {
   if (!model) return false
+  // The bundled recognizer has no catalogue row and no API key, exactly as Piper has
+  // none — so it is answered here rather than looked up. Without this the saved choice
+  // would be replaced by `defaultSttModel` on every read and refused on every save,
+  // which is a silent revert rather than an error.
+  if (isServerSttModel(model)) return true
   const list = await getModelsForApplication("audio-stt")
   return list.some((m) => m.value === model && offeredTo(m, role))
 }

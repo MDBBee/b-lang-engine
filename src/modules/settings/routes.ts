@@ -7,6 +7,7 @@ import {
   requireSessionAuth,
   type AuthRequest,
 } from "../../core/auth/middleware.js"
+import { whisperInstalled } from "../../core/stt/whisper.js"
 import {
   updateSettingsSchema,
   updatePlacementSchema,
@@ -30,6 +31,7 @@ import {
   LLM_PROVIDERS,
   TTS_PROVIDERS,
   SERVER_TTS_MODELS,
+  SERVER_STT_MODELS,
   STT_PROVIDERS,
 } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
@@ -100,10 +102,11 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     // Voices per TTS model, keyed by model id: each model has its own set and an id
     // from one is invalid on another, so a single shared list would save a wrong value.
     ttsVoicesByModel: await voicesByModel(ttsModels),
-    // Transcription models (audio-stt application) for the STT model setting. No provider
-    // list of its own: transcription runs in this engine, so the cloud provider is the
-    // only one it can use, and the picker reuses `engineProviders(providers)`.
+    // Transcription models (audio-stt application) for the STT model setting.
     sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
+    // The local recognizer's single model, kept apart from the catalogue list for the
+    // reason `serverTtsModels` is: it has no row, no key and no provider of its own.
+    serverSttModels: SERVER_STT_MODELS,
     // Speech to text has its own provider list: the browser itself is one of the two
     // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
     sttProviders: STT_PROVIDERS,
@@ -125,7 +128,11 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
     model: sttModel,
     canManage: req.user!.role === "admin",
     providers: STT_PROVIDERS,
-    models: (await getModelsForApplication("audio-stt")).map(toOption),
+    // One list, the local model first: the gear shows every way speech can be converted,
+    // and the local one is a row there exactly as a cloud model is.
+    models: [...SERVER_STT_MODELS, ...(await getModelsForApplication("audio-stt")).map(toOption)],
+    /** Said by the engine, because only it can see whether the weights are on disk. */
+    serverInstalled: whisperInstalled(),
   })
 })
 

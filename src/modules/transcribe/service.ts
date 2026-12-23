@@ -12,6 +12,9 @@
  * itself keeps doing so, free and with live partial text.
  */
 import { apiKeyFor, getModelsForApplication } from "../../core/llm/catalogue.js"
+import { isServerSttModel } from "../../core/llm/models.js"
+import { readWav } from "../../core/stt/wav.js"
+import { transcribeLocally } from "../../core/stt/whisper.js"
 import { getUserSettings } from "../settings/service.js"
 
 const TRANSCRIBE_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
@@ -38,7 +41,11 @@ export class TranscribeError extends Error {
  *
  * The formats are not negotiable and not guessed: iOS WebKit records `audio/mp4`, Chrome
  * and Firefox record `audio/webm` or `audio/ogg`, and OpenRouter's transcription endpoint
- * accepts all of them, which is why nothing transcodes anywhere.
+ * accepts all of them, which is why nothing transcodes on the way to a cloud model.
+ *
+ * The **local** model is the exception and reads WAV alone, so the browser converts for
+ * that one — the engine has no Opus or AAC decoder and adding ffmpeg to the image to get
+ * one would cost more than the conversion does.
  */
 const FORMATS: Record<string, string> = {
   "audio/mp4": "m4a",
@@ -66,6 +73,11 @@ export function audioFormat(contentType: string): string | null {
  * catalogue's first `audio-stt` row, then `DEFAULT_MODEL` so the feature works with nothing
  * configured at all. Probe state is not consulted: `verify.ts` tests a model with chat
  * inference, which a transcription model fails by being one.
+ *
+ * The answer may be `SERVER_STT_MODEL`, which `transcribeAudio` routes to this engine
+ * instead of to OpenRouter. **The model decides that, not the provider** — the gear's
+ * "Your browser" row keeps whichever model is saved, so a browser that cannot recognise
+ * speech itself falls back to exactly the model an admin chose for it.
  */
 async function transcribeModel(userId: string): Promise<string> {
   const { sttModel } = await getUserSettings(userId)
@@ -82,6 +94,23 @@ export async function transcribeAudio(
   userId: string,
 ) {
   const model = await transcribeModel(userId)
+
+  if (isServerSttModel(model)) {
+    // Opus and AAC cannot reach the recognizer: Node has no decoder for either and sherpa
+    // reads only WAV, so the browser converts before it uploads — see
+    // `b-lang-view/lib/audio-dictation.ts`, which reads the same choice from the same
+    // store. This is the backstop for a client that did not.
+    if (format !== "wav") {
+      throw new TranscribeError(
+        `The local transcriber reads WAV and this recording is ${format}.`,
+        "TRANSCRIBE_FORMAT_UNSUPPORTED",
+        415,
+      )
+    }
+    const { samples, sampleRate } = readWav(audio)
+    return { text: spoken(await transcribeLocally(samples, sampleRate, language)), model }
+  }
+
   const apiKey = await apiKeyFor(model)
 
   let response: Response

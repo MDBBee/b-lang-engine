@@ -87,10 +87,43 @@ export const DEVICE_STT_PROVIDER = "device"
  * How speech becomes text. Device first, because it is free and shows words as they are
  * spoken; the cloud is what the browsers Apple will not let transcribe have to use.
  */
+/**
+ * The provider value meaning "transcribe here, with the bundled Whisper model".
+ *
+ * Named `server` to match `LOCAL_TTS_PROVIDER`, and kept distinct from it because the two
+ * are independent choices: an engine may speak with Piper and still transcribe in the
+ * cloud, or the reverse.
+ */
+export const LOCAL_STT_PROVIDER = "server"
+
 export const STT_PROVIDERS = [
-  { value: DEVICE_STT_PROVIDER, label: "This device (live text)" },
+  { value: DEVICE_STT_PROVIDER, label: "Your browser (live text)" },
+  { value: LOCAL_STT_PROVIDER, label: "Local (this server)" },
   { value: "openrouter", label: "OpenRouter (Cloud)" },
 ] as const
+
+/**
+ * The model id the local recognizer answers to.
+ *
+ * **This value is what routes a transcription**, not the provider — see
+ * `modules/transcribe/service.ts`. The gear's "Your browser" row keeps whichever model is
+ * saved, so a browser that cannot recognise speech falls back to that model; branching on
+ * the provider instead would send a `device` + `whisper` pair to the cloud.
+ */
+export const SERVER_STT_MODEL = "whisper"
+export const SERVER_STT_MODELS = [
+  {
+    value: SERVER_STT_MODEL,
+    label: "Whisper small (Finnish, offline)",
+    provider: "Local",
+    contextWindow: 0,
+  },
+] as const
+
+/** Whether a transcription model is the bundled one rather than a catalogue row. */
+export function isServerSttModel(model: string): boolean {
+  return model === SERVER_STT_MODEL
+}
 
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */
 export const LLM_TASKS = [
