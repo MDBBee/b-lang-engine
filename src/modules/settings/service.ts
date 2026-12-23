@@ -14,6 +14,7 @@ import {
 import type { Voice } from "../../core/tts/voice.js"
 import {
   DEVICE_STT_PROVIDER,
+  isDeviceSttModel,
   isServerSttModel,
   LOCAL_TTS_PROVIDER,
   SERVER_TTS_MODEL,
@@ -187,7 +188,10 @@ async function usableStt(model: string, role?: string): Promise<boolean> {
   // none — so it is answered here rather than looked up. Without this the saved choice
   // would be replaced by `defaultSttModel` on every read and refused on every save,
   // which is a silent revert rather than an error.
-  if (isServerSttModel(model)) return true
+  // `browser` and the bundled recognizer are both choices with no catalogue row and no
+  // API key, so they are answered here. Without this a saved choice would be replaced by
+  // `defaultSttModel` on every read and refused on every save - a silent revert.
+  if (isDeviceSttModel(model) || isServerSttModel(model)) return true
   const list = await getModelsForApplication("audio-stt")
   return list.some((m) => m.value === model && offeredTo(m, role))
 }
@@ -430,7 +434,19 @@ export async function updateModelPlacement(input: {
     forgetSettingsRows()
   }
   await write(ADMIN_TIER_ID, input.admin)
-  await write(PUBLIC_TIER_ID, input.public)
+  // **Speech conversion is app-wide, so the Admin tier's value is written to both.** The
+  // settings page draws one STT field, under the Admin tier, and no Public one — which is
+  // right, because this is the app's mechanism and not a tier's, as the gear beside the
+  // microphone has always presented it. Taking it from `input.admin` is what makes that
+  // single field mean "everybody" rather than "admins only"; leaving the public tier to
+  // its own value would freeze every learner on whatever was last saved, with no control
+  // anywhere to change it. An admin's *personal* override lives in their own row instead
+  // and is untouched by this — see `setPersonalSttChoice`.
+  await write(PUBLIC_TIER_ID, {
+    ...input.public,
+    sttProvider: input.admin.sttProvider,
+    sttModel: input.admin.sttModel,
+  })
   return getModelPlacement()
 }
 
@@ -521,37 +537,70 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
 }
 
 /**
- * The one app-wide answer to "how is speech converted", as the microphone's gear sets it.
+ * One admin's own answer to "how is speech converted", as the gear beside the mic sets it.
  *
- * **Every row, not just the two tiers.** The choice is the app's rather than a person's —
- * only an admin may make it, and everyone else is shown it read-only — so a Pro's own row
- * is moved with the rest instead of quietly keeping the previous mechanism. The two tier
- * rows are upserted first because a tier that has never been saved has no row to update,
- * and `defaultModel` is NOT NULL.
+ * **Personal, and only an admin has one.** The two places this is chosen mean different
+ * things on purpose: `/app/settings` writes the *tier* rows and so sets the app-wide
+ * mechanism for everybody, while the gear sits at the point of use and is a preference —
+ * an admin may transcribe their own chat with a model nobody else is given, and another
+ * admin is unaffected, which the shared `__admin_tier__` row cannot express. Pro and
+ * ordinary accounts see the gear read-only, so they never reach here.
+ *
+ * Upserted rather than updated because an admin who has never chosen has no row of their
+ * own, and `defaultModel` is NOT NULL.
  */
-export async function setSttChoice(input: { provider: string; model: string }) {
+export async function setPersonalSttChoice(
+  userId: string,
+  input: { provider: string; model: string },
+) {
   if (input.provider === "openrouter" && !(await usableStt(input.model))) {
     throw new SettingsError("Choose a supported transcription model", "UNSUPPORTED_STT_MODEL")
   }
   const choice = { sttProvider: input.provider, sttModel: input.model || null }
 
-  for (const tierId of [ADMIN_TIER_ID, PUBLIC_TIER_ID]) {
-    await db
-      .insert(appSettings)
-      .values({
-        userId: tierId,
-        defaultProvider: "openrouter",
-        defaultModel: await catalogueDefault(CHAT_TASK),
-        ...choice,
-      })
-      .onConflictDoUpdate({
-        target: appSettings.userId,
-        set: { ...choice, updatedAt: new Date() },
-      })
-  }
-  await db.update(appSettings).set({ ...choice, updatedAt: new Date() })
+  await db
+    .insert(appSettings)
+    .values({
+      userId,
+      defaultProvider: "openrouter",
+      defaultModel: await catalogueDefault(CHAT_TASK),
+      ...choice,
+    })
+    .onConflictDoUpdate({
+      target: appSettings.userId,
+      set: { ...choice, updatedAt: new Date() },
+    })
   forgetSettingsRows()
   return choice
+}
+
+/**
+ * How *this* person's speech is converted: their own choice if they have one, else the app's.
+ *
+ * The single resolver for the gear's read and for the transcription itself, so the row the
+ * menu ticks is always the row that does the work. An admin is the only role that can hold
+ * a personal choice — for everyone else `getUserSettings` already resolves the tier, which
+ * is the app-wide answer. Read before `getUserSettings` rather than merged after it, because
+ * for an admin that function reads the **shared** `__admin_tier__` row and would therefore
+ * hand back another admin's setting as if it were theirs.
+ */
+export async function getSttChoice(userId: string) {
+  const role = await userRole(userId)
+  if (role === "admin") {
+    const own = await settingsRow(userId)
+    if (own?.sttModel) return { sttProvider: own.sttProvider, sttModel: own.sttModel }
+  }
+
+  // Everyone else reads the **tier** row rather than their own, and a Pro is why. A Pro's
+  // own row holds their personal chat and generation models, so `getUserSettings` would
+  // answer from there — but speech conversion is not theirs to choose, and their row's
+  // copy of it is only ever whatever was written before this was app-wide. Reading the
+  // tier is what makes an admin's save in Model Placement actually reach them.
+  const tier = await settingsRow(tierIdForRole(role))
+  if (tier?.sttModel) return { sttProvider: tier.sttProvider, sttModel: tier.sttModel }
+
+  const { sttProvider, sttModel } = await getUserSettings(userId)
+  return { sttProvider, sttModel }
 }
 
 export async function generationModels(userId: string, task: LlmTask): Promise<string[]> {

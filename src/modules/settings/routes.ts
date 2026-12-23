@@ -7,6 +7,7 @@ import {
   requireSessionAuth,
   type AuthRequest,
 } from "../../core/auth/middleware.js"
+import { isProOrAdmin } from "../../core/auth/roles.js"
 import { whisperInstalled } from "../../core/stt/whisper.js"
 import {
   updateSettingsSchema,
@@ -22,7 +23,8 @@ import {
   updateUserSettings,
   getModelPlacement,
   updateModelPlacement,
-  setSttChoice,
+  setPersonalSttChoice,
+  getSttChoice,
   CHAT_TASK,
   GENERATE_TASK,
   TRANSLATE_TASK,
@@ -31,6 +33,7 @@ import {
   LLM_PROVIDERS,
   TTS_PROVIDERS,
   SERVER_TTS_MODELS,
+  DEVICE_STT_MODELS,
   SERVER_STT_MODELS,
   STT_PROVIDERS,
 } from "../../core/llm/models.js"
@@ -104,9 +107,11 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     ttsVoicesByModel: await voicesByModel(ttsModels),
     // Transcription models (audio-stt application) for the STT model setting.
     sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
-    // The local recognizer's single model, kept apart from the catalogue list for the
-    // reason `serverTtsModels` is: it has no row, no key and no provider of its own.
+    // The two choices that are not catalogue rows: the browser itself and the bundled
+    // recognizer. Kept apart from `sttModels` for the reason `serverTtsModels` is — no
+    // row, no key, no provider of their own.
     serverSttModels: SERVER_STT_MODELS,
+    deviceSttModels: DEVICE_STT_MODELS,
     // Speech to text has its own provider list: the browser itself is one of the two
     // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
     sttProviders: STT_PROVIDERS,
@@ -122,23 +127,40 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
  * it worked out for itself.
  */
 router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
-  const { sttProvider, sttModel } = await getUserSettings(req.user!.id)
+  const { sttProvider, sttModel } = await getSttChoice(req.user!.id)
   res.json({
     provider: sttProvider,
     model: sttModel,
     canManage: req.user!.role === "admin",
+    /**
+     * Who may let the microphone detect the language instead of being told it.
+     *
+     * Said by the engine for the same reason `canManage` is: the browser must never
+     * decide a permission from a role it worked out for itself. It is a **separate**
+     * question from `canManage` — the gear is one app-wide setting an admin owns, while
+     * this is a preference a person expresses where they are speaking, so a pro has the
+     * second without the first.
+     */
+    canAuto: isProOrAdmin(req.user!.role),
     providers: STT_PROVIDERS,
-    // One list, the local model first: the gear shows every way speech can be converted,
-    // and the local one is a row there exactly as a cloud model is.
-    models: [...SERVER_STT_MODELS, ...(await getModelsForApplication("audio-stt")).map(toOption)],
+    // **One flat list, in the order a person would try them**: the browser first because
+    // it is free, live and the default, then this server, then the cloud. Model Placement
+    // renders the same three groups, so neither surface can offer a choice the other
+    // cannot express.
+    models: [
+      ...DEVICE_STT_MODELS,
+      ...SERVER_STT_MODELS,
+      ...(await getModelsForApplication("audio-stt")).map(toOption),
+    ],
     /** Said by the engine, because only it can see whether the weights are on disk. */
     serverInstalled: whisperInstalled(),
   })
 })
 
-// PATCH /api/settings/stt - admin only, and app-wide: see setSttChoice.
+// PATCH /api/settings/stt - admin only, and personal to that admin: see
+// setPersonalSttChoice. The app-wide mechanism is set per tier on /app/settings instead.
 router.patch("/stt", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
-  res.json(await setSttChoice(updateSttChoiceSchema.parse(req.body)))
+  res.json(await setPersonalSttChoice(req.user!.id, updateSttChoiceSchema.parse(req.body)))
 })
 
 // GET /api/settings - Get user settings

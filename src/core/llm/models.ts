@@ -125,6 +125,39 @@ export function isServerSttModel(model: string): boolean {
   return model === SERVER_STT_MODEL
 }
 
+/**
+ * The model id meaning "the browser recognises the speech itself".
+ *
+ * The browser is not a model and needs no row, but it is **a choice in the same list** as
+ * the models — that is how both surfaces offer one flat question, "what converts speech",
+ * rather than a provider and a model that must agree. See `sttProviderForModel`.
+ */
+export const DEVICE_STT_MODEL = "browser"
+export const DEVICE_STT_MODELS = [
+  {
+    value: DEVICE_STT_MODEL,
+    label: "Your browser (live text)",
+    provider: "This device",
+    contextWindow: 0,
+  },
+] as const
+
+export function isDeviceSttModel(model: string): boolean {
+  return model === DEVICE_STT_MODEL
+}
+
+/**
+ * The provider a transcription model belongs to.
+ *
+ * The pair is derived rather than chosen twice: a saved `device` + `whisper` would be two
+ * answers to one question, and every reader would have to decide which of them wins.
+ */
+export function sttProviderForModel(model: string): string {
+  if (isDeviceSttModel(model)) return DEVICE_STT_PROVIDER
+  if (isServerSttModel(model)) return LOCAL_STT_PROVIDER
+  return "openrouter"
+}
+
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */
 export const LLM_TASKS = [
   "tutorial",

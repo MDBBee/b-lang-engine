@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { audioFormat, spoken } from "./service.js"
+import { transcribeQuerySchema } from "./validation.js"
 
 describe("audioFormat", () => {
   it("maps what iOS WebKit records", () => {
@@ -33,5 +34,21 @@ describe("spoken", () => {
 
   it("leaves ordinary text alone", () => {
     expect(spoken("  Minä asun Helsingissä.  ")).toBe("Minä asun Helsingissä.")
+  })
+})
+
+describe("transcribeQuerySchema", () => {
+  it("takes auto, which is a request to detect rather than a language", () => {
+    expect(transcribeQuerySchema.parse({ lang: "auto" }).lang).toBe("auto")
+  })
+
+  it("defaults to Finnish when nothing is asked for", () => {
+    expect(transcribeQuerySchema.parse({}).lang).toBe("fi")
+  })
+
+  it("refuses a code that is neither two letters nor auto", () => {
+    // `au` is what slicing "auto" to two characters produces, and it parses — which is why
+    // `transcribeRecording` sends the word whole. A nonsense code must still be refused.
+    expect(() => transcribeQuerySchema.parse({ lang: "automatic" })).toThrow()
   })
 })

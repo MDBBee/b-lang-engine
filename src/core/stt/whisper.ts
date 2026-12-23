@@ -30,10 +30,30 @@ import { ttsThreads } from "../runtime-tuning.js"
 /** Whisper's own window. Longer audio is silently truncated, so callers must not send it. */
 export const MAX_SECONDS = 30
 
+/**
+ * The language value meaning "work it out from the audio".
+ *
+ * Whisper's own detection, reached by configuring **no** language at all. It is the one
+ * mechanism in the app that can do this: the browser's `SpeechRecognition` takes a single
+ * BCP-47 tag and reports nothing about what it heard, so AUTO always records and sends
+ * the audio here however the app-wide gear is set.
+ */
+export const AUTO_LANGUAGE = "auto"
+
+/**
+ * What AUTO is allowed to come back as.
+ *
+ * The app teaches Finnish to English speakers and offers nothing else, so a third
+ * language is a mis-detection rather than a discovery — a short or accented clip is read
+ * as Estonian or Swedish often enough to matter. Anything outside this list is read again
+ * as Finnish, which is the default everywhere else too.
+ */
+const AUTO_LANGUAGES = ["fi", "en"]
+
 type Recognizer = {
   createStream(): Stream
   setConfig(config: unknown): void
-  decodeAsync(stream: Stream): Promise<{ text?: string }>
+  decodeAsync(stream: Stream): Promise<{ text?: string; lang?: string }>
 }
 
 type Stream = { acceptWaveform(audio: { samples: Float32Array; sampleRate: number }): void }
@@ -116,7 +136,15 @@ function configFor(forLanguage: string) {
   return {
     featConfig: { sampleRate: 16000, featureDim: 80 },
     modelConfig: {
-      whisper: { encoder, decoder, language: forLanguage, task: "transcribe" },
+      // An empty language is what turns detection on — measured, with
+      // `scripts/tmp-whisper-auto.ts`: Piper's Finnish came back `lang: "fi"` and the
+      // model's English sample `lang: "en"`, both transcribed correctly.
+      whisper: {
+        encoder,
+        decoder,
+        language: forLanguage === AUTO_LANGUAGE ? "" : forLanguage,
+        task: "transcribe",
+      },
       tokens,
       // Shared with Piper deliberately: both are CPU-bound native work on the same box,
       // and one number is easier to reason about than two that must not add up past the
@@ -180,14 +208,25 @@ export async function transcribeLocally(
   const recognizer = await load(wantedLanguage)
 
   return serially(async () => {
-    if (language !== wantedLanguage) {
-      recognizer.setConfig(configFor(wantedLanguage))
-      language = wantedLanguage
+    const decode = async (forLanguage: string) => {
+      if (language !== forLanguage) {
+        recognizer.setConfig(configFor(forLanguage))
+        language = forLanguage
+      }
+      const stream = recognizer.createStream()
+      stream.acceptWaveform({ samples, sampleRate })
+      return await recognizer.decodeAsync(stream)
     }
 
-    const stream = recognizer.createStream()
-    stream.acceptWaveform({ samples, sampleRate })
-    const { text } = await recognizer.decodeAsync(stream)
-    return (text ?? "").trim()
+    const result = await decode(wantedLanguage)
+    if (wantedLanguage !== AUTO_LANGUAGE || AUTO_LANGUAGES.includes(result.lang ?? "")) {
+      return (result.text ?? "").trim()
+    }
+
+    // Read again rather than returned as it stands: a clip detected as some third
+    // language was decoded *as* that language, so its text is the wrong words, not
+    // merely the right words under a wrong label. The second pass is inside the same
+    // serial block, so the config swap cannot race another request.
+    return ((await decode("fi")).text ?? "").trim()
   })
 }

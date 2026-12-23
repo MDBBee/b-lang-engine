@@ -12,10 +12,10 @@
  * itself keeps doing so, free and with live partial text.
  */
 import { apiKeyFor, getModelsForApplication } from "../../core/llm/catalogue.js"
-import { isServerSttModel } from "../../core/llm/models.js"
+import { isDeviceSttModel, isServerSttModel, SERVER_STT_MODEL } from "../../core/llm/models.js"
 import { readWav } from "../../core/stt/wav.js"
-import { transcribeLocally } from "../../core/stt/whisper.js"
-import { getUserSettings } from "../settings/service.js"
+import { AUTO_LANGUAGE, transcribeLocally } from "../../core/stt/whisper.js"
+import { getSttChoice } from "../settings/service.js"
 
 const TRANSCRIBE_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
 
@@ -69,10 +69,14 @@ export function audioFormat(contentType: string): string | null {
 /**
  * The model that transcribes.
  *
- * The tier's own choice first (`app_settings.sttModel`, set in Model Placement), then the
- * catalogue's first `audio-stt` row, then `DEFAULT_MODEL` so the feature works with nothing
- * configured at all. Probe state is not consulted: `verify.ts` tests a model with chat
- * inference, which a transcription model fails by being one.
+ * `getSttChoice` first — an admin's own pick from the gear if they made one, otherwise the
+ * tier's (`app_settings.sttModel`, set in Model Placement) — then the catalogue's first
+ * `audio-stt` row, then `DEFAULT_MODEL` so the feature works with nothing configured at
+ * all. Probe state is not consulted: `verify.ts` tests a model with chat inference, which
+ * a transcription model fails by being one.
+ *
+ * Resolved through that one function rather than `getUserSettings`, so the model the gear
+ * shows as ticked is always the model that transcribes.
  *
  * The answer may be `SERVER_STT_MODEL`, which `transcribeAudio` routes to this engine
  * instead of to OpenRouter. **The model decides that, not the provider** — the gear's
@@ -80,8 +84,12 @@ export function audioFormat(contentType: string): string | null {
  * speech itself falls back to exactly the model an admin chose for it.
  */
 async function transcribeModel(userId: string): Promise<string> {
-  const { sttModel } = await getUserSettings(userId)
-  if (sttModel) return sttModel
+  const { sttModel } = await getSttChoice(userId)
+  // `browser` is a choice, not a model: it says the browser recognises speech itself, and
+  // this route is only ever reached when it could not. So it falls through to the
+  // catalogue exactly as an unset choice does — which is what keeps a browser that cannot
+  // transcribe working rather than answering with a model id no provider knows.
+  if (sttModel && !isDeviceSttModel(sttModel)) return sttModel
   const models = await getModelsForApplication("audio-stt")
   return models[0]?.value ?? DEFAULT_MODEL
 }
@@ -93,7 +101,12 @@ export async function transcribeAudio(
   language: string,
   userId: string,
 ) {
-  const model = await transcribeModel(userId)
+  // **Detection overrides the app-wide choice, and only for this one recording.** The
+  // gear is a setting for everybody; AUTO is a preference the speaker expressed where
+  // they were speaking, and the engine's own Whisper is the only thing that can honour
+  // it. So a pro who picks it is transcribed locally even where the app is set to the
+  // browser or to a cloud model, and nobody else's dictation changes.
+  const model = language === AUTO_LANGUAGE ? SERVER_STT_MODEL : await transcribeModel(userId)
 
   if (isServerSttModel(model)) {
     // Opus and AAC cannot reach the recognizer: Node has no decoder for either and sherpa
