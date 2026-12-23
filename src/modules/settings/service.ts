@@ -13,6 +13,7 @@ import {
 } from "../../core/llm/catalogue.js"
 import type { Voice } from "../../core/tts/voice.js"
 import {
+  DEVICE_STT_PROVIDER,
   LOCAL_TTS_PROVIDER,
   SERVER_TTS_MODEL,
   isLocalProvider,
@@ -237,7 +238,7 @@ export async function getUserSettings(userId: string) {
       ttsModel: await defaultTtsModel(LOCAL_TTS_PROVIDER, role),
       ttsVoice: null,
       ttsVoiceAlt: null,
-      sttProvider: "openrouter",
+      sttProvider: DEVICE_STT_PROVIDER,
       sttModel: await defaultSttModel(role),
     }
   }
@@ -299,7 +300,7 @@ export async function getModelPlacement(role?: string) {
         ttsModel: await defaultTtsModel(),
         ttsVoice: null,
         ttsVoiceAlt: null,
-        sttProvider: "openrouter",
+        sttProvider: DEVICE_STT_PROVIDER,
         sttModel: await defaultSttModel(),
       }
     }
@@ -512,6 +513,40 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
   return row
 }
 
+/**
+ * The one app-wide answer to "how is speech converted", as the microphone's gear sets it.
+ *
+ * **Every row, not just the two tiers.** The choice is the app's rather than a person's —
+ * only an admin may make it, and everyone else is shown it read-only — so a Pro's own row
+ * is moved with the rest instead of quietly keeping the previous mechanism. The two tier
+ * rows are upserted first because a tier that has never been saved has no row to update,
+ * and `defaultModel` is NOT NULL.
+ */
+export async function setSttChoice(input: { provider: string; model: string }) {
+  if (input.provider === "openrouter" && !(await usableStt(input.model))) {
+    throw new SettingsError("Choose a supported transcription model", "UNSUPPORTED_STT_MODEL")
+  }
+  const choice = { sttProvider: input.provider, sttModel: input.model || null }
+
+  for (const tierId of [ADMIN_TIER_ID, PUBLIC_TIER_ID]) {
+    await db
+      .insert(appSettings)
+      .values({
+        userId: tierId,
+        defaultProvider: "openrouter",
+        defaultModel: await catalogueDefault(CHAT_TASK),
+        ...choice,
+      })
+      .onConflictDoUpdate({
+        target: appSettings.userId,
+        set: { ...choice, updatedAt: new Date() },
+      })
+  }
+  await db.update(appSettings).set({ ...choice, updatedAt: new Date() })
+  forgetSettingsRows()
+  return choice
+}
+
 export async function generationModels(userId: string, task: LlmTask): Promise<string[]> {
   const chain = await getModelList(task)
   const { generateModel } = await getUserSettings(userId)
@@ -533,4 +568,18 @@ export async function translationModels(userId: string): Promise<string[]> {
   const { translateModel } = await getUserSettings(userId)
   if (!translateModel || !chain.includes(translateModel)) return chain
   return [translateModel, ...chain.filter((model) => model !== translateModel)]
+}
+
+/**
+ * The chat model saved for this user, before `getUserSettings` substitutes a usable one.
+ *
+ * `getUserSettings` silently replaces a saved model that is no longer offered for the
+ * task — withdrawn from the catalogue, opted out of chat, or Pro-locked. The chatbot
+ * compares the two so it can say which model is actually answering.
+ */
+export async function savedChatModel(userId: string, role: string): Promise<string | null> {
+  const row =
+    (await settingsRow(settingsRowFor(role, userId))) ??
+    (role === "pro" ? await settingsRow(PUBLIC_TIER_ID) : undefined)
+  return row?.defaultModel ?? null
 }

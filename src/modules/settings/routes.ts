@@ -11,6 +11,7 @@ import {
   updateSettingsSchema,
   updatePlacementSchema,
   updateRuntimeFlagsSchema,
+  updateSttChoiceSchema,
 } from "./validation.js"
 import { runtimeFlagsView, setRuntimeFlags } from "../../core/runtime-flags.js"
 import { resetRateLimits } from "../../core/http/rate-limit.js"
@@ -20,11 +21,17 @@ import {
   updateUserSettings,
   getModelPlacement,
   updateModelPlacement,
+  setSttChoice,
   CHAT_TASK,
   GENERATE_TASK,
   TRANSLATE_TASK,
 } from "./service.js"
-import { LLM_PROVIDERS, TTS_PROVIDERS, SERVER_TTS_MODELS } from "../../core/llm/models.js"
+import {
+  LLM_PROVIDERS,
+  TTS_PROVIDERS,
+  SERVER_TTS_MODELS,
+  STT_PROVIDERS,
+} from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
 import { getModelsForTask, getModelsForApplication, offeredTo } from "../../core/llm/catalogue.js"
 
@@ -97,7 +104,34 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     // list of its own: transcription runs in this engine, so the cloud provider is the
     // only one it can use, and the picker reuses `engineProviders(providers)`.
     sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
+    // Speech to text has its own provider list: the browser itself is one of the two
+    // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
+    sttProviders: STT_PROVIDERS,
   })
+})
+
+/**
+ * GET /api/settings/stt - how speech is converted, and the ways it could be.
+ *
+ * Open to every signed-in user, because the gear beside the microphone shows the choice
+ * to everyone; `canManage` is what says who may change it, the `scope` shape
+ * `/api/jobs/history` already uses. The client is never trusted to infer that from a role
+ * it worked out for itself.
+ */
+router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
+  const { sttProvider, sttModel } = await getUserSettings(req.user!.id)
+  res.json({
+    provider: sttProvider,
+    model: sttModel,
+    canManage: req.user!.role === "admin",
+    providers: STT_PROVIDERS,
+    models: (await getModelsForApplication("audio-stt")).map(toOption),
+  })
+})
+
+// PATCH /api/settings/stt - admin only, and app-wide: see setSttChoice.
+router.patch("/stt", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  res.json(await setSttChoice(updateSttChoiceSchema.parse(req.body)))
 })
 
 // GET /api/settings - Get user settings

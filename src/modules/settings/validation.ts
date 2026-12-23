@@ -14,6 +14,12 @@ import { z } from "zod"
  */
 const engineProviderSchema = z.literal("openrouter")
 
+/**
+ * Speech to text has a third option the other tasks do not: the browser itself. It is
+ * not in `LLM_PROVIDERS`, so it cannot come through `engineProviderSchema`.
+ */
+const sttProviderSchema = z.enum(["openrouter", "device"])
+
 const profileSchema = z.object({
   defaultProvider: z.enum(["openrouter", "ollama", "lmstudio"]),
   defaultModel: z.string().trim().min(1).max(200),
@@ -38,7 +44,7 @@ const profileSchema = z.object({
    * `min(1)` on the model for the `translateModel` reason — the catalogue may hold no
    * `audio-stt` row, so the view legitimately round-trips an empty string.
    */
-  sttProvider: engineProviderSchema.optional(),
+  sttProvider: sttProviderSchema.optional(),
   sttModel: z.string().trim().max(200).optional(),
 })
 
@@ -65,7 +71,7 @@ const pairs = {
    * `min(1)` on the model for the `translateModel` reason — the catalogue may hold no
    * `audio-stt` row, so the view legitimately round-trips an empty string.
    */
-  sttProvider: engineProviderSchema.optional(),
+  sttProvider: sttProviderSchema.optional(),
   sttModel: z.string().trim().max(200).optional(),
 }
 
@@ -74,6 +80,16 @@ export const updateSettingsSchema = z.discriminatedUnion("defaultProvider", [
   z.object({ defaultProvider: z.literal("ollama"), ...pairs }),
   z.object({ defaultProvider: z.literal("lmstudio"), ...pairs }),
 ])
+
+/**
+ * The microphone's own conversion picker. Narrower than a placement save on purpose: it
+ * is one app-wide choice, so it carries no tier and no other model.
+ */
+export const updateSttChoiceSchema = z.object({
+  provider: sttProviderSchema,
+  // Kept even when the device is converting, because it is still what the fallback uses.
+  model: z.string().trim().max(200).default(""),
+})
 
 export const updatePlacementSchema = z.object({
   admin: profileSchema,

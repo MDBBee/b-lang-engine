@@ -23,7 +23,7 @@ import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/pr
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
-import { getUserSettings } from "../settings/service.js"
+import { getUserSettings, savedChatModel } from "../settings/service.js"
 
 /**
  * The status belongs here, not on the route.
@@ -171,6 +171,13 @@ export async function streamChatMessage(
     ? settings.defaultModel
     : availableModels[0]
 
+  // What the user saved, which is not always what answers: `getUserSettings` replaces a
+  // model the catalogue no longer offers them, and the line above replaces one missing
+  // from the chat list. Both were silent, so a withdrawn or Pro-locked model looked like
+  // the chat simply behaving differently.
+  const requested = await savedChatModel(user.id, user.role)
+  const switched = requested !== null && requested !== model ? requested : null
+
   // Tools go only to models whose tool-calling probe passed, and only the ones this
   // user's role allows — a non-admin is never offered an admin tool. Mutating tools
   // are declared so the model can *propose* one; they are never run without a Confirm.
@@ -222,13 +229,22 @@ export async function streamChatMessage(
       enabled: toolsEnabled,
       names: toolsEnabled ? offeredTools.map((tool) => tool.name) : [],
     })
-    if (declarations.length > 0 && !toolsEnabled) {
-      send("warning", {
-        message:
-          `${model} cannot call tools, so the question bank and your own data are ` +
-          `out of reach in this chat. Switch to a tool-capable model in Settings.`,
-      })
-    }
+    // One warning, not two: the view holds a single notice, so a second `send` would
+    // overwrite the first and hide whichever mattered more.
+    const notices = [
+      switched
+        ? `${switched} is no longer available, so ${model} answered instead.` +
+          // A plain user chooses no model at all — theirs is the admin's public-tier
+          // choice — so pointing them at Settings would send them to a control they
+          // cannot use.
+          (user.role === "user" ? "" : " Pick another model in Settings.")
+        : null,
+      declarations.length > 0 && !toolsEnabled
+        ? `${model} cannot call tools, so the question bank and your own data are ` +
+          `out of reach in this chat. Switch to a tool-capable model in Settings.`
+        : null,
+    ].filter((line): line is string => line !== null)
+    if (notices.length > 0) send("warning", { message: notices.join(" ") })
 
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: "system", content: systemPrompt },

@@ -12,7 +12,7 @@ import {
   TRANSLATION_READINGS_RULE,
 } from "../../core/llm/prompts.js"
 import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
-import { getUserSettings } from "../settings/service.js"
+import { getUserSettings, translationModels } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
 import { TestError } from "./errors.js"
 import { isHeardSkill } from "./validation.js"
@@ -29,6 +29,28 @@ const feedbackTranslationSchema = z.object({
 })
 
 export type FeedbackTranslation = z.infer<typeof feedbackTranslationSchema>
+
+/**
+ * The budget for one review or one translation of it.
+ *
+ * Both answers are small — three or four sentences, or two English readings of them,
+ * perhaps 400 tokens. 1000 and 1200 were set against that figure and were the wrong
+ * numbers for the same reason `tutorials/translation.service.ts` documents in detail:
+ * OpenRouter counts reasoning tokens against `max_tokens`, and every model eligible for
+ * this task reasons at length, because no free OpenRouter model is both non-reasoning
+ * and JSON-schema capable. Measured there on real content, the reasoning ran from 924 to
+ * 11116 tokens for 560-1026 tokens of answer, and the same input measured at both 6236
+ * and 12142 — so a cap near the expected cost is a coin flip, which is exactly how this
+ * surfaced: one review translated, the next did not.
+ *
+ * The cap is also missed in the worst way. `.parse()` raises `LengthFinishReasonError`
+ * while the model is still reasoning, before a single character of the answer exists, so
+ * nothing arrives truncated — it arrives as a 500 the error handler masks as "Something
+ * went wrong on our side". A ceiling is not a bill: the reasoning is charged whether or
+ * not the cap lets it finish, so the old number only bought a failure that still cost
+ * money. 8000 is ~20x the answer and under every eligible model's own completion limit.
+ */
+const MAX_REVIEW_TOKENS = 8000
 
 /** Only an open-ended answer needs a tutor's judgement; the rest compare to a string. */
 export function isReviewable(questionType: string): boolean {
@@ -107,7 +129,7 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
         client.chat.completions.parse({
           model,
           response_format: zodResponseFormat(reviewSchema, "test_question_review"),
-          max_tokens: 1000,
+          max_tokens: MAX_REVIEW_TOKENS,
           messages: [
             { role: "system", content: buildReviewSystemPrompt(skill) },
             {
@@ -197,12 +219,16 @@ export async function translateFeedback(testId: string, questionId: string, user
   }
 
   const cached = question.feedbackTranslation as FeedbackTranslation | null
-  if (cached) return { translation: cached, cached: true }
+  if (cached) return { translation: cached, cached: true, fallback: null }
 
-  const model = (await getUserSettings(userId)).generateModel
-  if (!model) {
+  // The `translation` task's own pool, not the generate model: a review's English may
+  // come from a different model than the questions do, which is what
+  // `app_settings.translateModel` exists for. The user's choice is first in the list.
+  const models = await translationModels(userId)
+  if (models.length === 0) {
     throw new TestError(
-      "No model in the catalogue can translate. Pick a generate model in Settings under AI tutor.",
+      "No model in the catalogue can translate. Translation needs a model that returns " +
+        "JSON schema; an admin can add one under Settings \u2192 LLM models.",
       "NO_MODEL_AVAILABLE",
       409,
     )
@@ -210,38 +236,74 @@ export async function translateFeedback(testId: string, questionId: string, user
 
   const operation = "tests.translate_feedback"
   const factory = LLMClientFactory.getInstance()
-  const client = factory.getClient(await apiKeyFor(model))
+  let lastError: unknown = null
 
-  const completion = await factory
-    .executeWithRetry(
-      () =>
-        client.chat.completions.parse({
+  for (const model of models) {
+    const parsed = await translateOnce(factory, model, feedback, operation).catch(
+      (error: unknown) => {
+        logDevelopmentEvent("llm.request_failed", {
+          operation,
           model,
-          response_format: zodResponseFormat(feedbackTranslationSchema, "feedback_translation"),
-          max_tokens: 1200,
-          messages: [
-            {
-              role: "system",
-              content: [
-                "You translate a Finnish tutor's feedback into English for someone learning Finnish.",
-                TRANSLATION_READINGS_RULE,
-                "",
-                "Translate only. Add no notes, no commentary and no new advice.",
-              ].join("\n"),
-            },
-            { role: "user", content: feedback },
-          ],
-        }),
-      { model, operation },
+          error: error instanceof Error ? error.message : String(error),
+        })
+        lastError = error
+        return null
+      },
     )
-    .catch((error: unknown) => {
-      logDevelopmentEvent("llm.request_failed", {
-        operation,
+    if (!parsed) continue
+
+    await db
+      .update(testQuestions)
+      .set({ feedbackTranslation: parsed })
+      .where(eq(testQuestions.id, questionId))
+
+    // Named only when the student's own choice was not the one that answered. The view
+    // says so rather than letting a silent substitution look like the chosen model's work.
+    const fallback = model === models[0] ? null : { chosen: models[0], used: model }
+    return { translation: parsed, cached: false, fallback }
+  }
+
+  logDevelopmentEvent("llm.chain_exhausted", {
+    operation,
+    tried: models.length,
+    error: lastError instanceof Error ? lastError.message : String(lastError),
+  })
+  throw new TestError(
+    `No model could translate this review — ${models.length} were tried.`,
+    "TRANSLATION_FAILED",
+    502,
+  )
+}
+
+/** One model's attempt. Null when it answered with nothing the schema accepts. */
+async function translateOnce(
+  factory: LLMClientFactory,
+  model: string,
+  feedback: string,
+  operation: string,
+): Promise<FeedbackTranslation | null> {
+  const client = factory.getClient(await apiKeyFor(model))
+  const completion = await factory.executeWithRetry(
+    () =>
+      client.chat.completions.parse({
         model,
-        error: error instanceof Error ? error.message : String(error),
-      })
-      throw error
-    })
+        response_format: zodResponseFormat(feedbackTranslationSchema, "feedback_translation"),
+        max_tokens: MAX_REVIEW_TOKENS,
+        messages: [
+          {
+            role: "system",
+            content: [
+              "You translate a Finnish tutor's feedback into English for someone learning Finnish.",
+              TRANSLATION_READINGS_RULE,
+              "",
+              "Translate only. Add no notes, no commentary and no new advice.",
+            ].join("\n"),
+          },
+          { role: "user", content: feedback },
+        ],
+      }),
+    { model, operation },
+  )
 
   const parsed = completion.choices[0]?.message?.parsed
   logLLMResponse({
@@ -252,15 +314,5 @@ export async function translateFeedback(testId: string, questionId: string, user
     usage: completion.usage,
     content: parsed ? JSON.stringify(parsed) : null,
   })
-
-  if (!parsed) {
-    throw new TestError("The model could not translate this review.", "TRANSLATION_FAILED", 502)
-  }
-
-  await db
-    .update(testQuestions)
-    .set({ feedbackTranslation: parsed })
-    .where(eq(testQuestions.id, questionId))
-
-  return { translation: parsed, cached: false }
+  return parsed ?? null
 }

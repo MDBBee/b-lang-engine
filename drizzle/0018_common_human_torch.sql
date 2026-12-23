@@ -1,0 +1,1 @@
+ALTER TABLE "app_settings" ALTER COLUMN "sttProvider" SET DEFAULT 'device';

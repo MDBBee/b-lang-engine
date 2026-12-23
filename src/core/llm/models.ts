@@ -74,6 +74,24 @@ export const SERVER_TTS_MODELS = [
   },
 ] as const
 
+/**
+ * The provider value meaning "the browser recognises the speech itself".
+ *
+ * No model and no key: the Web Speech API runs on the visitor's device, free and with
+ * live text. Kept out of `LLM_PROVIDERS` for the reason `server` is — no chat or
+ * generation call can use it.
+ */
+export const DEVICE_STT_PROVIDER = "device"
+
+/**
+ * How speech becomes text. Device first, because it is free and shows words as they are
+ * spoken; the cloud is what the browsers Apple will not let transcribe have to use.
+ */
+export const STT_PROVIDERS = [
+  { value: DEVICE_STT_PROVIDER, label: "This device (live text)" },
+  { value: "openrouter", label: "OpenRouter (Cloud)" },
+] as const
+
 /** Where a catalogue model can be used. Eligibility per task lives in catalogue.ts. */
 export const LLM_TASKS = [
   "tutorial",

@@ -127,6 +127,20 @@
       "when": 1797992610750,
       "tag": "0017_wooden_doctor_spectrum",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797996752757,
+      "tag": "0018_common_human_torch",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797996758285,
+      "tag": "0019_backfill_stt_device",
+      "breakpoints": true
     }
   ]
 }

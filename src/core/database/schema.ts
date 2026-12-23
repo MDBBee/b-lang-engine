@@ -490,11 +490,14 @@ export const appSettings = pgTable("app_settings", {
    * The speech-to-text pair, used by `modules/transcribe` for the browsers Apple will not
    * let recognise speech themselves (Chrome and Firefox on iOS).
    *
-   * Cloud only, so the provider is always `openrouter`: transcription runs in this engine,
-   * which cannot reach a runtime on the visitor's loopback. Nullable model like
-   * `generateModel`, and for the same reason: null means "resolve from the catalogue".
+   * Two mechanisms, not one: `device` means the browser recognises the speech itself and
+   * the cloud is only its fallback, `openrouter` means always transcribe in the cloud.
+   * **`device` is the default and that is load-bearing** — it is the free path with live
+   * text, and a row that defaulted to `openrouter` would send every browser that can
+   * recognise speech to a paid model instead. Nullable model like `generateModel`: null
+   * means "resolve from the catalogue".
    */
-  sttProvider: text().notNull().default("openrouter"),
+  sttProvider: text().notNull().default("device"),
   sttModel: text(),
   /**
    * How many days a finished `jobs` row is kept before cleanup removes it.
