@@ -66,6 +66,9 @@ export async function getUserHistory(userId: string, source: HistorySource = "mi
         skills: testSessions.skills,
         status: testSessions.status,
         isDefault: testSessions.isDefault,
+        // Whether this row is the student's copy of a template. Carried so a surface can
+        // tell an original from a copy, which `notShareable` refuses as NOT_ORIGINAL.
+        templateId: testSessions.templateId,
         startedAt: testSessions.startedAt,
         completedAt: testSessions.completedAt,
         score: testSessions.score,

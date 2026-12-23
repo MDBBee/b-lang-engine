@@ -22,6 +22,7 @@ import historyRoutes from "./modules/history/routes.js"
 import userRoutes from "./modules/users/routes.js"
 import jobRoutes from "./modules/jobs/routes.js"
 import limitRoutes from "./modules/limits/routes.js"
+import transcribeRoutes from "./modules/transcribe/routes.js"
 import shareRoutes from "./modules/shares/routes.js"
 import authMethodRoutes from "./modules/auth-methods/routes.js"
 
@@ -116,6 +117,7 @@ export function createApp() {
   app.use("/api/lectures/:id/tutorial", tutorialRoutes)
   app.use("/api/tests", testRoutes)
   app.use("/api/tts", ttsRoutes)
+  app.use("/api/transcribe", transcribeRoutes)
   app.use("/api/settings", settingsRoutes)
   app.use("/api/vocabulary", vocabularyRoutes)
   app.use("/api/chatbot/conversations", chatbotRoutes)

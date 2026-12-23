@@ -27,6 +27,15 @@ import {
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 const OPENROUTER_TTS_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modality=speech"
 const OPENROUTER_TTS_DEDICATED_URL = "https://openrouter.ai/api/v1/audio/speech/models"
+/**
+ * The only listing that names transcription models.
+ *
+ * Measured 2026-12-23: the main `/models` list holds 488 entries and **none** of them is a
+ * transcription model, under any `input_modality` or `output_modality` filter, while this
+ * one holds 40. So an `audio-stt` row declared against the main list is refused as
+ * `MODEL_NOT_LISTED`, which is what kept the category out of the admin panel.
+ */
+const OPENROUTER_STT_MODELS_URL = "https://openrouter.ai/api/v1/audio/transcriptions/models"
 
 type Modality = string | { type?: string }
 
@@ -116,7 +125,9 @@ export async function fetchOpenRouterModels(
   const urls =
     application === "audio-tts"
       ? [OPENROUTER_TTS_MODELS_URL, OPENROUTER_TTS_DEDICATED_URL]
-      : [OPENROUTER_MODELS_URL]
+      : application === "audio-stt"
+        ? [OPENROUTER_STT_MODELS_URL]
+        : [OPENROUTER_MODELS_URL]
   for (const url of urls) {
     try {
       const response = await fetch(url)
@@ -348,6 +359,20 @@ export async function probeModel(
   declared?: DeclaredCapabilities,
 ): Promise<ProbeResult> {
   const notes: Record<string, string> = {}
+  // A transcription model is never probed. Every probe here is a chat call, which such a
+  // model fails by being one — and a "fail" on a model that transcribes perfectly well is
+  // worse than no verdict, because it reads as a broken model rather than an untested one.
+  if (application === "audio-stt") {
+    notes.transcription = "Transcription models are not probed; test one by dictating."
+    return {
+      probedToolCalling: "inconclusive",
+      probedStructuredOutputs: "inconclusive",
+      probedVision: "inconclusive",
+      probedStreaming: "inconclusive",
+      probedTts: "inconclusive",
+      notes,
+    }
+  }
   if (application === "audio-tts") {
     const ttsVerdict = await probeTts(value, declared ?? null, notes)
     return {

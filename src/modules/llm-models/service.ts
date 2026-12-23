@@ -62,38 +62,61 @@ export async function createModel(input: CreateLlmModelInput): Promise<LlmModelV
 
   // Auto-detect the application from OpenRouter's catalogs so a TTS model is not
   // rejected just because the form left the default "Text & Vision" selected.
-  const [textModels, ttsModels] = await Promise.all([
+  const [textModels, ttsModels, sttModels] = await Promise.all([
     fetchOpenRouterModels("text-vision"),
     fetchOpenRouterModels("audio-tts"),
+    fetchOpenRouterModels("audio-stt"),
   ])
   const inTts = ttsModels.some((model) => model.id === input.value)
+  const inStt = sttModels.some((model) => model.id === input.value)
   const inText = textModels.some((model) => model.id === input.value)
   const application = inTts
     ? "audio-tts"
-    : inText
-      ? "text-vision"
-      : (input.application ?? "text-vision")
-  const declared = await declareModel(input.value, application as any)
+    : inStt
+      ? "audio-stt"
+      : inText
+        ? "text-vision"
+        : (input.application ?? "text-vision")
+
+  /**
+   * A transcription model OpenRouter does not list is stored anyway, undeclared.
+   *
+   * Measured 2026-12-23: `fish-audio/transcribe-2-pro:free` transcribes Finnish correctly
+   * but appears in no OpenRouter listing — the transcription endpoint offers
+   * `fish-audio/transcribe-1-pro` and `fish-audio/transcribe-1` only. Refusing it would
+   * make a working model unaddable, so the row is kept with `declaredAt` left null and the
+   * panel marks it unverified. Only this application takes that path: for a chat or speech
+   * model an unlisted id is still a typo.
+   */
+  const unlisted = application === "audio-stt" && !inStt
+  const declared = unlisted ? null : await declareModel(input.value, application as any)
   const [{ next }] = await db
     .select({ next: sql<number>`coalesce(max(${llmModels.sortOrder}), 0) + 1` })
     .from(llmModels)
 
-  await db.insert(llmModels).values({
-    value: input.value,
-    provider: input.provider,
-    application,
-    apiKeyEnv: input.apiKeyEnv,
-    label: declared.label,
-    vendor: declared.vendor,
-    contextWindow: declared.contextWindow ?? 0,
-    sortOrder: Number(next),
-  })
+  const [inserted] = await db
+    .insert(llmModels)
+    .values({
+      value: input.value,
+      provider: input.provider,
+      application,
+      apiKeyEnv: input.apiKeyEnv,
+      label: declared?.label ?? input.value,
+      vendor: declared?.vendor ?? input.provider,
+      contextWindow: declared?.contextWindow ?? 0,
+      sortOrder: Number(next),
+    })
+    .returning()
 
   // Before `verifyModel`, not after it. Verify probes through `apiKeyFor`, which reads
   // the cached rows — and the admin's panel load has just filled that cache without this
   // row in it. Left stale, `apiKeyFor` would miss the new model, fall back to
   // OPENROUTER_API_KEY and store verdicts probed on the wrong key.
   forgetModelCatalogue()
+
+  // Nothing to verify against: `verifyModel` declares first, and declaring is the step
+  // that has no answer for this id.
+  if (unlisted) return { ...inserted!, capableFor: capableTasks(inserted!) }
 
   const verified = await verifyModel(input.value)
   return { ...verified, capableFor: capableTasks(verified) }

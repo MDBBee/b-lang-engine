@@ -83,7 +83,7 @@ export const LLM_TASKS = [
   "translation",
   "vision",
 ] as const
-export const LLM_APPLICATIONS = ["text-vision", "audio-tts"] as const
+export const LLM_APPLICATIONS = ["text-vision", "audio-tts", "audio-stt"] as const
 export type LlmApplication = (typeof LLM_APPLICATIONS)[number]
 export type LlmTask = (typeof LLM_TASKS)[number]
 

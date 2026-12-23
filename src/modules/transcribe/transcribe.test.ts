@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest"
+import { audioFormat, spoken } from "./service.js"
+
+describe("audioFormat", () => {
+  it("maps what iOS WebKit records", () => {
+    expect(audioFormat("audio/mp4")).toBe("m4a")
+    expect(audioFormat("audio/mp4;codecs=mp4a.40.2")).toBe("m4a")
+  })
+
+  it("maps what Chrome and Firefox record", () => {
+    expect(audioFormat("audio/webm;codecs=opus")).toBe("webm")
+    expect(audioFormat("audio/ogg; codecs=opus")).toBe("ogg")
+  })
+
+  it("ignores case and surrounding space", () => {
+    expect(audioFormat(" AUDIO/WAV ")).toBe("wav")
+  })
+
+  it("refuses anything that is not audio it can name", () => {
+    expect(audioFormat("text/plain")).toBeNull()
+    expect(audioFormat("")).toBeNull()
+  })
+})
+
+describe("spoken", () => {
+  it("drops the speaker tag the model prefixes", () => {
+    expect(spoken("<|speaker:0|> Hyvää päivää.")).toBe("Hyvää päivää.")
+  })
+
+  it("drops a tag that appears mid-transcript", () => {
+    expect(spoken("Moi. <|speaker:1|> Terve.")).toBe("Moi. Terve.")
+  })
+
+  it("leaves ordinary text alone", () => {
+    expect(spoken("  Minä asun Helsingissä.  ")).toBe("Minä asun Helsingissä.")
+  })
+})

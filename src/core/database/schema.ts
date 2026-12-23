@@ -578,7 +578,10 @@ export const llmModels = pgTable("llm_models", {
   id: uuid().defaultRandom().primaryKey(),
   provider: text().notNull(),
   value: text().notNull().unique(),
-  /** Which kind of workload this model serves: chat/vision ("text-vision") or text-to-speech ("audio-tts"). */
+  /**
+   * Which kind of workload this model serves: chat/vision ("text-vision"),
+   * text-to-speech ("audio-tts") or speech-to-text ("audio-stt").
+   */
   application: text().notNull().default("text-vision"),
   label: text().notNull(),
   contextWindow: integer().notNull(),
