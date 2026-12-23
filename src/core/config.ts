@@ -58,9 +58,6 @@ const envSchema = z.object({
    */
   LITEPARSE_POOL_SIZE: z.coerce.number().int().min(1).max(8).default(1),
   TTS_MODEL_DIR: z.string().default("models/vits-piper-fi_FI-harri-medium-int8"),
-  // The bundled Whisper weights. Only read when an admin selects the local transcriber,
-  // which is what keeps a deployment without them working normally.
-  STT_MODEL_DIR: z.string().default("models/sherpa-onnx-whisper-small"),
   TTS_THREADS: z.coerce.number().int().min(1).max(8).default(2),
   TTS_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
   JOB_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(12),

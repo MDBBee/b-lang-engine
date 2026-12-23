@@ -7,8 +7,6 @@ import {
   requireSessionAuth,
   type AuthRequest,
 } from "../../core/auth/middleware.js"
-import { isProOrAdmin } from "../../core/auth/roles.js"
-import { whisperInstalled } from "../../core/stt/whisper.js"
 import {
   updateSettingsSchema,
   updatePlacementSchema,
@@ -34,7 +32,6 @@ import {
   TTS_PROVIDERS,
   SERVER_TTS_MODELS,
   DEVICE_STT_MODELS,
-  SERVER_STT_MODELS,
   STT_PROVIDERS,
 } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
@@ -107,10 +104,8 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     ttsVoicesByModel: await voicesByModel(ttsModels),
     // Transcription models (audio-stt application) for the STT model setting.
     sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
-    // The two choices that are not catalogue rows: the browser itself and the bundled
-    // recognizer. Kept apart from `sttModels` for the reason `serverTtsModels` is — no
-    // row, no key, no provider of their own.
-    serverSttModels: SERVER_STT_MODELS,
+    // The one choice that is not a catalogue row: the browser itself. Kept apart from
+    // `sttModels` for the reason `serverTtsModels` is — no row, no key, no provider.
     deviceSttModels: DEVICE_STT_MODELS,
     // Speech to text has its own provider list: the browser itself is one of the two
     // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
@@ -132,28 +127,11 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
     provider: sttProvider,
     model: sttModel,
     canManage: req.user!.role === "admin",
-    /**
-     * Who may let the microphone detect the language instead of being told it.
-     *
-     * Said by the engine for the same reason `canManage` is: the browser must never
-     * decide a permission from a role it worked out for itself. It is a **separate**
-     * question from `canManage` — the gear is one app-wide setting an admin owns, while
-     * this is a preference a person expresses where they are speaking, so a pro has the
-     * second without the first.
-     */
-    canAuto: isProOrAdmin(req.user!.role),
     providers: STT_PROVIDERS,
     // **One flat list, in the order a person would try them**: the browser first because
-    // it is free, live and the default, then this server, then the cloud. Model Placement
-    // renders the same three groups, so neither surface can offer a choice the other
-    // cannot express.
-    models: [
-      ...DEVICE_STT_MODELS,
-      ...SERVER_STT_MODELS,
-      ...(await getModelsForApplication("audio-stt")).map(toOption),
-    ],
-    /** Said by the engine, because only it can see whether the weights are on disk. */
-    serverInstalled: whisperInstalled(),
+    // it is free, live and the default, then the cloud. Model Placement renders the same
+    // two groups, so neither surface can offer a choice the other cannot express.
+    models: [...DEVICE_STT_MODELS, ...(await getModelsForApplication("audio-stt")).map(toOption)],
   })
 })
 

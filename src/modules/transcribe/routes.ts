@@ -1,9 +1,7 @@
 import express, { Router } from "express"
 import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { isProOrAdmin } from "../../core/auth/roles.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
-import { AUTO_LANGUAGE } from "../../core/stt/whisper.js"
 import { audioFormat, TranscribeError, transcribeAudio } from "./service.js"
 import { transcribeQuerySchema } from "./validation.js"
 
@@ -28,16 +26,6 @@ router.post(
   audioBody,
   async (req: AuthRequest, res: Response) => {
     const { lang } = transcribeQuerySchema.parse(req.query)
-    // Detection is the one dictation choice a role gates. Refused here rather than in the
-    // service, because the service is given a user id and this is a question about the
-    // caller — and a refusal must cost no model time.
-    if (lang === AUTO_LANGUAGE && !isProOrAdmin(req.user!.role)) {
-      throw new TranscribeError(
-        "Detecting the language automatically is a Pro feature. Choose FI or EN.",
-        "TRANSCRIBE_AUTO_FORBIDDEN",
-        403,
-      )
-    }
     const format = audioFormat(req.headers["content-type"] ?? "")
     if (!format) {
       throw new TranscribeError(

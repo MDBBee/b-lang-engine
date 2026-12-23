@@ -38,8 +38,10 @@ describe("spoken", () => {
 })
 
 describe("transcribeQuerySchema", () => {
-  it("takes auto, which is a request to detect rather than a language", () => {
-    expect(transcribeQuerySchema.parse({ lang: "auto" }).lang).toBe("auto")
+  // `auto` asked the bundled Whisper model to detect the language. Both went on
+  // 2026-12-23, so it is now an ordinary invalid code rather than a special one.
+  it("refuses auto, which is no longer a language the app can be asked for", () => {
+    expect(() => transcribeQuerySchema.parse({ lang: "auto" })).toThrow()
   })
 
   it("defaults to Finnish when nothing is asked for", () => {
