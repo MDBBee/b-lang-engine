@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { cachedSettingsRow, forgetSettingsRows } from "../../core/settings-cache.js"
+import { STT_SERVICE_OFF_REASON, sttServiceEnabled } from "../../core/services.js"
 import { appSettings, user } from "../../core/database/schema.js"
 import {
   getModelList,
@@ -310,6 +311,24 @@ async function assertChoosable(
 }
 
 /**
+ * Refuses a **move to** the bundled transcriber while an admin has it switched off.
+ *
+ * Deliberately not a refusal of the value itself. Model Selection sends the whole selection
+ * on every save and an admin's row is never reduced to "no choice", so refusing `server`
+ * outright would leave anyone who already had it stored unable to save their chat model,
+ * their voice or anything else on the page — the switch would lock them out of the form it
+ * is set from. Comparing against what is stored narrows it to the one thing worth stopping:
+ * choosing a service that cannot run.
+ */
+async function assertSttServiceOn(sttModel: string, rowId: string): Promise<void> {
+  if (!isServerSttModel(sttModel)) return
+  if (await sttServiceEnabled()) return
+  const stored = await settingsRow(rowId)
+  if (stored?.sttModel === sttModel) return
+  throw new SettingsError(STT_SERVICE_OFF_REASON, "STT_SERVICE_DISABLED", 409)
+}
+
+/**
  * Save model choices: an admin's for the whole app, anyone else's for themselves.
  *
  * A non-admin's pair that matches what they would inherit is stored as *no choice*. That is
@@ -382,6 +401,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
       "transcription",
       "UNSUPPORTED_STT_MODEL",
     )
+    await assertSttServiceOn(sttModel, settingsRowFor(role, userId))
   }
 
   // `undefined` is left out of the write by Drizzle, so a field the request did not carry
@@ -429,6 +449,10 @@ export async function setPersonalSttChoice(
   if (input.provider === "openrouter" && !(await usableStt(input.model, "admin"))) {
     throw new SettingsError("Choose a supported transcription model", "UNSUPPORTED_STT_MODEL")
   }
+  // The gear beside the microphone sends one field, so an unchanged value never reaches
+  // here — but the same helper is used, so the two surfaces answer a switched-off service
+  // with one sentence rather than two.
+  if (input.model) await assertSttServiceOn(input.model, userId)
   const choice = { sttProvider: input.provider, sttModel: input.model || null }
 
   await db

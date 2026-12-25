@@ -580,6 +580,21 @@ export const appSettings = pgTable("app_settings", {
    */
   rateLimitEnabled: boolean(),
   authBypassEnabled: boolean(),
+  /**
+   * Whether the bundled Finnish transcriber may run at all, app-wide, read from the admin
+   * tier row like `jobRetentionDays` above.
+   *
+   * Nullable, and **null means on** — the opposite default to the two switches above, and
+   * for the opposite reason. Those relax a protection, so a missing value must read as the
+   * strict one; this one only says whether a feature is offered, and every existing row
+   * predates it on an engine where the feature was available. Reading null as off would
+   * silently withdraw it from every deployment that already has the weights.
+   *
+   * Unlike `sttSlots`, which caps how many may run at once, this decides whether **any**
+   * may: `core/stt/orukeet.ts` refuses before it loads the ~700 MB model, so off means the
+   * weights stay on disk and are never read. Browser and cloud transcription are untouched.
+   */
+  sttServiceEnabled: boolean(),
   updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 

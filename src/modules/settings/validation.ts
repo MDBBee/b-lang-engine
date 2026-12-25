@@ -78,4 +78,9 @@ export const updateRuntimeFlagsSchema = z
     { message: "Choose at least one switch to change." },
   )
 
+/** Which optional services are offered. One switch today; shaped for more. */
+export const updateServiceFlagsSchema = z.object({
+  sttServiceEnabled: z.boolean().optional(),
+})
+
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>

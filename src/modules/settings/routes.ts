@@ -10,10 +10,17 @@ import {
   updateSettingsSchema,
   updateRuntimeFlagsSchema,
   updateSttChoiceSchema,
+  updateServiceFlagsSchema,
 } from "./validation.js"
 import { runtimeFlagsView, setRuntimeFlags } from "../../core/runtime-flags.js"
+import {
+  STT_SERVICE_OFF_REASON,
+  serviceFlags,
+  setServiceFlags,
+  sttServiceEnabled,
+} from "../../core/services.js"
 import { resetRateLimits } from "../../core/http/rate-limit.js"
-import { sttInstalled } from "../../core/stt/orukeet.js"
+import { forgetSttModel, sttInstalled } from "../../core/stt/orukeet.js"
 import { testingControlsAvailable } from "../../core/config.js"
 import {
   getUserSettings,
@@ -107,7 +114,13 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     // The two choices that are not catalogue rows: the browser itself and the bundled
     // recognizer. Kept apart from `sttModels` for the reason `serverTtsModels` is — no
     // row, no key, no provider of their own.
-    serverSttModels: SERVER_STT_MODELS,
+    // Carries its own reason when the service is switched off, rather than `locked`, which
+    // says "your account may not choose this" — a different fact with a different remedy.
+    // Shown disabled, never filtered out: `useProviderModelFields` replaces a model absent
+    // from its list, which would overwrite the admin's saved choice on load.
+    serverSttModels: (await sttServiceEnabled())
+      ? SERVER_STT_MODELS
+      : SERVER_STT_MODELS.map((model) => ({ ...model, lockedReason: STT_SERVICE_OFF_REASON })),
     deviceSttModels: DEVICE_STT_MODELS,
     // Speech to text has its own provider list: the browser itself is one of the two
     // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
@@ -143,7 +156,34 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
     ],
     /** Said by the engine, because only it can see whether the weights are on disk. */
     serverInstalled: sttInstalled(),
+    /**
+     * Whether an admin has left the bundled transcriber switched on. Reported beside
+     * `serverInstalled` and kept apart from it, because the two are different problems:
+     * absent weights need a download, a switched-off service needs one click in Settings →
+     * Services, and a row labelled "not installed" would send an admin hunting for a file
+     * that is already there.
+     */
+    serverEnabled: await sttServiceEnabled(),
   })
+})
+
+/**
+ * GET /api/settings/services - which optional services this engine offers.
+ *
+ * Admin-only in both directions, unlike `/stt` above: this is not a preference shown at the
+ * point of use, it is whether the feature exists for everybody.
+ */
+router.get("/services", requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  res.json({ ...(await serviceFlags()), sttInstalled: sttInstalled() })
+})
+
+// PATCH /api/settings/services - and drop the loaded recognizer on the way out, so a
+// switched-off service stops holding its ~700 MB reference rather than only refusing the
+// next request.
+router.patch("/services", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const flags = await setServiceFlags(updateServiceFlagsSchema.parse(req.body))
+  if (!flags.sttServiceEnabled) forgetSttModel()
+  res.json({ ...flags, sttInstalled: sttInstalled() })
 })
 
 // PATCH /api/settings/stt - admin only, and personal to that admin: see

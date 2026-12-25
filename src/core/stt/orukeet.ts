@@ -40,6 +40,7 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { env } from "../config.js"
 import { ttsThreads } from "../runtime-tuning.js"
+import { STT_SERVICE_OFF_REASON, sttServiceEnabled } from "../services.js"
 import { withSttSlot } from "./gate.js"
 
 /**
@@ -89,6 +90,17 @@ function paths() {
 /** True when the weights are present, without loading ~700 MB to find out. */
 export function sttInstalled(): boolean {
   return existsSync(paths().encoder)
+}
+
+/**
+ * Drops the loaded recognizer, so a switched-off service stops holding its memory.
+ *
+ * Called by the admin switch rather than from `load()`. It releases the **reference**; when
+ * the ~700 MB is actually returned is the garbage collector's business and a restart is the
+ * only way to be sure, so nothing here promises otherwise.
+ */
+export function forgetSttModel(): void {
+  loading = null
 }
 
 /**
@@ -155,6 +167,18 @@ export async function transcribeLocally(
 ): Promise<string> {
   if (samples.length === 0) {
     throw new SttError("The recording was empty.", "TRANSCRIBE_NO_AUDIO", 400)
+  }
+
+  // Before `load()`, so a switched-off service never reads the weights — which is the whole
+  // point of the switch. Here rather than in the route because this function is the only
+  // caller of `load()`, so one check covers every way in. A recording already past this
+  // line finishes; the switch stops the next one rather than interrupting work in progress.
+  //
+  // 409 rather than 503: `core/http/error-handler.ts` replaces any 5xx body with one
+  // generic line, so a 503 would reach the student as "something went wrong" and the
+  // admin's actual reason would be lost.
+  if (!(await sttServiceEnabled())) {
+    throw new SttError(STT_SERVICE_OFF_REASON, "STT_SERVICE_DISABLED", 409)
   }
 
   const seconds = samples.length / sampleRate
