@@ -549,6 +549,12 @@ export const appSettings = pgTable("app_settings", {
    * on one or two cores. It covers **all** synthesis, background jobs included, since
    * the processor is one machine; `jobVoiceConcurrency`'s effective limit is therefore
    * whichever of the two is lower.
+   *
+   * `sttSlots` is the same kind of thing for the bundled transcriber (`core/stt/gate.ts`):
+   * `/api/transcribe` also answers a waiting caller rather than queueing a job, and a
+   * second simultaneous decode was measured at +766 MB on a near-full-length recording, so
+   * this is the memory lever for dictation in the way `parserWorkers` is for extraction.
+   * Live like `voiceSlots`, and null means the built-in 2.
    */
   jobGenerateConcurrency: integer(),
   jobOcrConcurrency: integer(),
@@ -556,6 +562,7 @@ export const appSettings = pgTable("app_settings", {
   parserWorkers: integer(),
   ttsThreads: integer(),
   voiceSlots: integer(),
+  sttSlots: integer(),
   /**
    * Operational switches for testing, app-wide like `jobRetentionDays` above and
    * read from the admin tier row for the same reason — they are nobody's personal setting.

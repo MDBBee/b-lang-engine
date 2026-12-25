@@ -27,6 +27,7 @@ import {
   type LaneName,
 } from "../../core/jobs/queue.js"
 import { activeTuning, applyTuning, setVoiceSlots } from "../../core/runtime-tuning.js"
+import { setSttSlots, STT_SLOTS_DEFAULT } from "../../core/stt/gate.js"
 import { ADMIN_TIER_ID } from "../settings/service.js"
 
 /** The stored shape. Every field nullable: null is "use the environment variable". */
@@ -37,6 +38,7 @@ export type QueueSettings = {
   parserWorkers: number | null
   ttsThreads: number | null
   voiceSlots: number | null
+  sttSlots: number | null
 }
 
 const EMPTY: QueueSettings = {
@@ -46,6 +48,7 @@ const EMPTY: QueueSettings = {
   parserWorkers: null,
   ttsThreads: null,
   voiceSlots: null,
+  sttSlots: null,
 }
 
 /** Which stored field drives which lane. */
@@ -64,6 +67,7 @@ export async function getQueueSettings(): Promise<QueueSettings> {
       parserWorkers: appSettings.parserWorkers,
       ttsThreads: appSettings.ttsThreads,
       voiceSlots: appSettings.voiceSlots,
+      sttSlots: appSettings.sttSlots,
     })
     .from(appSettings)
     .where(eq(appSettings.userId, ADMIN_TIER_ID))
@@ -96,6 +100,9 @@ export async function queueSettingsView() {
       parserWorkers: env.LITEPARSE_POOL_SIZE,
       ttsThreads: env.TTS_THREADS,
       voiceSlots: env.TTS_CONCURRENCY,
+      // No environment variable, like the two lanes above: this one is only ever chosen
+      // here, and the gate holds the default.
+      sttSlots: STT_SLOTS_DEFAULT,
     },
     /** Named here rather than inferred in the browser, so one place decides. */
     restartRequired: ["parserWorkers", "ttsThreads"] as const,
@@ -155,6 +162,9 @@ export async function applyLaneLimits(): Promise<void> {
   // The inline speech gate belongs here and not in `applyStartupTuning`: it reads the
   // number on every synthesis, so a save takes effect at once and owes no restart.
   setVoiceSlots(saved.voiceSlots)
+  // The transcription gate for the same reason: a `PQueue`, read live, so a lowered
+  // limit holds back the next decode rather than waiting for a restart.
+  setSttSlots(saved.sttSlots)
 }
 
 /**

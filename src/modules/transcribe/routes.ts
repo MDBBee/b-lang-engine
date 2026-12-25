@@ -2,6 +2,7 @@ import express, { Router } from "express"
 import type { Response } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
+import { sttGateState } from "../../core/stt/gate.js"
 import { audioFormat, TranscribeError, transcribeAudio } from "./service.js"
 import { transcribeQuerySchema } from "./validation.js"
 
@@ -41,5 +42,26 @@ router.post(
     res.json(await transcribeAudio(req.body, format, lang, req.user!.id))
   },
 )
+
+/**
+ * Whether the bundled transcriber is busy, asked **before** a recording is made.
+ *
+ * It exists because the browser cannot transcribe a recording after the fact: the Web
+ * Speech API listens to a live microphone, not to a blob. So a student who would rather
+ * not wait for a full queue has to be offered their browser's own recognition *before*
+ * they speak, which means the question has to be answerable without uploading anything.
+ *
+ * Advisory, not a reservation. A slot may free or fill between this answer and the upload,
+ * and nothing is held: the gate is still what decides, and a caller that waits is never
+ * refused.
+ *
+ * `requireAuth` and no rate limit of its own — beyond the session check it reads two
+ * numbers off a queue, querying nothing and loading no model (`stt/gate.ts` imports
+ * nothing but `p-queue`).
+ */
+router.get("/queue", requireAuth, (_req: AuthRequest, res: Response) => {
+  const { limit, active, waiting } = sttGateState()
+  res.json({ limit, active, waiting, busy: active >= limit })
+})
 
 export default router

@@ -58,6 +58,9 @@ export const queueSettingsBodySchema = z
     parserWorkers: slot(8, "Parser workers").optional(),
     ttsThreads: slot(8, "Speech threads").optional(),
     voiceSlots: slot(16, "Simultaneous speech").optional(),
+    // 4 rather than 16: one decode claims ~660 MB of arena on top of the ~700 MB the
+    // weights hold, so this ceiling is memory in the same way `parserWorkers` is.
+    sttSlots: slot(4, "Simultaneous transcription").optional(),
   })
   // Partial, so the panel saves one field without overwriting the rest — but an empty
   // body is a no-op the caller did not mean, and answering 200 to it would look like a

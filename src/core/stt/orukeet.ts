@@ -23,7 +23,8 @@
  * Measured 2026-12-25 on a 12-core machine with 2 threads (`scripts/tmp-stt-check.ts`):
  *
  * - **~1.4 GB RSS** once a decode has run — about 700 MB to load and another ~660 MB of
- *   arena on the first decode. **This is the whole cost of the feature.**
+ *   arena on the first decode. **This is the whole cost of the feature**, and `stt/gate.ts`
+ *   is what bounds how many times over it is paid.
  * - ~7s to transcribe a 60s recording and ~4s for a 7s one, so most of it is fixed cost
  *   rather than per-second. The worst event-loop delay over both was **34ms**, which is
  *   what `decodeAsync` buys — the synchronous `decode` would stall the API instead.
@@ -39,6 +40,7 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { env } from "../config.js"
 import { ttsThreads } from "../runtime-tuning.js"
+import { withSttSlot } from "./gate.js"
 
 /**
  * The longest recording accepted, a little over the 60 seconds `MAX_MS` lets the browser
@@ -142,26 +144,6 @@ function load(): Promise<Recognizer> {
 }
 
 /**
- * One transcription at a time, for the whole process.
- *
- * **Memory**: a second concurrent decode would claim another arena on an instance already
- * holding 1.4 GB. The Whisper model this replaced had a second reason — its language was
- * a property of the recognizer, so concurrent callers raced over one setting — which is
- * gone here, since this model is multilingual and takes no language at all.
- *
- * A chain rather than a counting gate: with one slot the queue *is* the chain, and the
- * `tts/gate.ts` hand-off dance buys nothing at a limit of one.
- */
-let queue: Promise<unknown> = Promise.resolve()
-
-function serially<T>(work: () => Promise<T>): Promise<T> {
-  // Chained off a swallowed copy, so one rejection does not fail every later caller.
-  const result = queue.then(work, work)
-  queue = result.catch(() => {})
-  return result
-}
-
-/**
  * Finnish text for a recording's samples.
  *
  * `sampleRate` is whatever the browser decoded at: sherpa resamples to 16 kHz itself, and
@@ -186,7 +168,7 @@ export async function transcribeLocally(
 
   const recognizer = await load()
 
-  return serially(async () => {
+  return withSttSlot(async () => {
     const stream = recognizer.createStream()
     stream.acceptWaveform({ samples, sampleRate })
     const { text } = await recognizer.decodeAsync(stream)
