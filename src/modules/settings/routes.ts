@@ -15,6 +15,7 @@ import {
 } from "./validation.js"
 import { runtimeFlagsView, setRuntimeFlags } from "../../core/runtime-flags.js"
 import { resetRateLimits } from "../../core/http/rate-limit.js"
+import { sttInstalled } from "../../core/stt/orukeet.js"
 import { testingControlsAvailable } from "../../core/config.js"
 import {
   getUserSettings,
@@ -32,6 +33,7 @@ import {
   TTS_PROVIDERS,
   SERVER_TTS_MODELS,
   DEVICE_STT_MODELS,
+  SERVER_STT_MODELS,
   STT_PROVIDERS,
 } from "../../core/llm/models.js"
 import { finnishVoices, type FishVoice as TtsVoiceOption } from "../../core/tts/fish-voices.js"
@@ -104,8 +106,10 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     ttsVoicesByModel: await voicesByModel(ttsModels),
     // Transcription models (audio-stt application) for the STT model setting.
     sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
-    // The one choice that is not a catalogue row: the browser itself. Kept apart from
-    // `sttModels` for the reason `serverTtsModels` is — no row, no key, no provider.
+    // The two choices that are not catalogue rows: the browser itself and the bundled
+    // recognizer. Kept apart from `sttModels` for the reason `serverTtsModels` is — no
+    // row, no key, no provider of their own.
+    serverSttModels: SERVER_STT_MODELS,
     deviceSttModels: DEVICE_STT_MODELS,
     // Speech to text has its own provider list: the browser itself is one of the two
     // ways, and it is in neither LLM_PROVIDERS nor the catalogue.
@@ -129,9 +133,16 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
     canManage: req.user!.role === "admin",
     providers: STT_PROVIDERS,
     // **One flat list, in the order a person would try them**: the browser first because
-    // it is free, live and the default, then the cloud. Model Placement renders the same
-    // two groups, so neither surface can offer a choice the other cannot express.
-    models: [...DEVICE_STT_MODELS, ...(await getModelsForApplication("audio-stt")).map(toOption)],
+    // it is free, live and the default, then this server, then the cloud. Model Placement
+    // renders the same three groups, so neither surface can offer a choice the other
+    // cannot express.
+    models: [
+      ...DEVICE_STT_MODELS,
+      ...SERVER_STT_MODELS,
+      ...(await getModelsForApplication("audio-stt")).map(toOption),
+    ],
+    /** Said by the engine, because only it can see whether the weights are on disk. */
+    serverInstalled: sttInstalled(),
   })
 })
 

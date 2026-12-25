@@ -2,6 +2,7 @@ import { createApp } from "./app.js"
 import { testingControlsAvailable, env } from "./core/config.js"
 import { modelInstalled } from "./core/extract/liteparse.js"
 import { declareUndeclaredModels } from "./core/llm/verify.js"
+import { sttInstalled } from "./core/stt/orukeet.js"
 import { laneSnapshots, onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
 import { applyLaneLimits, applyStartupTuning } from "./modules/jobs/queue-settings.js"
@@ -60,6 +61,16 @@ app.listen(env.PORT, () => {
   if (!modelInstalled()) {
     console.warn(
       "[extract] the ocria-nano OCR model is not installed, so lecture file extraction will fail. Run `lit models pull ocria-nano`, or set LITEPARSE_MODEL_DIR to the directory containing it.",
+    )
+  }
+
+  // Only worth saying when an admin has actually selected it: the weights are optional,
+  // so their absence is the normal case and a warning on every boot would be noise. The
+  // transcribe path raises STT_MODEL_MISSING either way, so dictation fails and says why
+  // while the rest of the engine serves - the OCR precedent above.
+  if (!sttInstalled()) {
+    console.log(
+      "[stt] the local Orukeet model is not installed. Speech conversion can still use the browser or OpenRouter; run `pnpm stt:model` to add it.",
     )
   }
 
