@@ -637,13 +637,14 @@ export const llmModels = pgTable("llm_models", {
   /** Admin opt-out: tasks this model is capable of but must not be offered for. */
   disabledFor: text().array().notNull().default([]),
   /**
-   * Locked away from Pro accounts: the model is still used wherever the app chooses one
-   * itself, but a `pro` user is never offered it in a picker.
+   * Locked against Pro and ordinary accounts: they see the model in every picker, dimmed,
+   * and cannot choose it. The app still uses it wherever it picks a model itself.
    *
-   * Default false, so adding a model opens it to everyone who may choose — the lock is a
-   * deliberate act, like `disabledFor`. Admins see every model regardless.
+   * Default true, so a new model is closed to both until an admin opens it. Admins may
+   * choose any model regardless.
    */
-  proLocked: boolean().notNull().default(false),
+  proLocked: boolean().notNull().default(true),
+  userLocked: boolean().notNull().default(true),
   taxiExamBaseline: text().notNull().default("unmeasured"),
   /** Fallback-chain position. Every query also sorts by `value` as a tiebreaker. */
   sortOrder: integer().notNull().default(0),

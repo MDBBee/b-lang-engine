@@ -24,8 +24,9 @@ export const createLlmModelSchema = z.object({
 export const updateLlmModelSchema = z
   .object({
     disabledFor: z.array(z.enum(LLM_TASKS)).max(LLM_TASKS.length).optional(),
-    /** Hide this model from Pro pickers. The app itself still uses it. */
+    /** Lock this model against one account type. The app itself still uses it. */
     proLocked: z.boolean().optional(),
+    userLocked: z.boolean().optional(),
     apiKeyEnv: apiKeyEnvSchema.optional(),
     sortOrder: z.number().int().min(0).max(1000).optional(),
   })

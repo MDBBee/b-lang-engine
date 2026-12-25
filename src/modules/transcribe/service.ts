@@ -69,8 +69,8 @@ export function audioFormat(contentType: string): string | null {
 /**
  * The model that transcribes.
  *
- * `getSttChoice` first — an admin's own pick from the gear if they made one, otherwise the
- * tier's (`app_settings.sttModel`, set in Model Placement) — then the catalogue's first
+ * `getSttChoice` first — the person's own pick if they made one, otherwise the app's
+ * (`app_settings.sttModel`, set in Model Selection) — then the catalogue's first
  * `audio-stt` row, then `DEFAULT_MODEL` so the feature works with nothing configured at
  * all. Probe state is not consulted: `verify.ts` tests a model with chat inference, which
  * a transcription model fails by being one.

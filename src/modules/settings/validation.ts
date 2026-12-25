@@ -20,34 +20,6 @@ const engineProviderSchema = z.literal("openrouter")
  */
 const sttProviderSchema = z.enum(["openrouter", "device", "server"])
 
-const profileSchema = z.object({
-  defaultProvider: z.enum(["openrouter", "ollama", "lmstudio"]),
-  defaultModel: z.string().trim().min(1).max(200),
-  generateProvider: engineProviderSchema.optional(),
-  generateModel: z.string().trim().min(1).max(200).optional(),
-  translateProvider: engineProviderSchema.optional(),
-  // No `min(1)`, unlike every other model field: the translation pool admits only
-  // non-reasoning models and may be empty, so the engine legitimately hands the view
-  // `translateModel: ""` and the view posts it straight back. Rejecting that would 400
-  // every save — including one that only changed a chat model. Empty means "nothing
-  // chosen": `translatePair` and the eligibility check below both test truthiness.
-  translateModel: z.string().trim().max(200).optional(),
-  ttsProvider: z.enum(["openrouter", "ollama", "lmstudio", "server"]).optional(),
-  ttsModel: z.string().trim().min(1).max(200).optional(),
-  // Allowed to be empty or null, unlike the model: both mean "let the provider pick",
-  // and the view round-trips a saved null straight back. A voice id is
-  // provider-specific, so its format is not constrained here.
-  ttsVoice: z.string().trim().max(200).nullable().optional(),
-  ttsVoiceAlt: z.string().trim().max(200).nullable().optional(),
-  /**
-   * Speech to text. Cloud only, like generation: transcription runs in this engine. No
-   * `min(1)` on the model for the `translateModel` reason — the catalogue may hold no
-   * `audio-stt` row, so the view legitimately round-trips an empty string.
-   */
-  sttProvider: sttProviderSchema.optional(),
-  sttModel: z.string().trim().max(200).optional(),
-})
-
 const pairs = {
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: engineProviderSchema.optional(),
@@ -89,11 +61,6 @@ export const updateSttChoiceSchema = z.object({
   provider: sttProviderSchema,
   // Kept even when the device is converting, because it is still what the fallback uses.
   model: z.string().trim().max(200).default(""),
-})
-
-export const updatePlacementSchema = z.object({
-  admin: profileSchema,
-  public: profileSchema,
 })
 
 /**

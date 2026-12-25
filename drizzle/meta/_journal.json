@@ -148,6 +148,13 @@
       "when": 1798171541504,
       "tag": "0020_far_vision",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798175766294,
+      "tag": "0021_fat_shocker",
+      "breakpoints": true
     }
   ]
 }

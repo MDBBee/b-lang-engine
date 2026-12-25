@@ -86,19 +86,19 @@ function isEligible(model: LlmModel, task: LlmTask): boolean {
   return TASK_REQUIREMENTS[task](model) && !model.disabledFor.includes(task)
 }
 
+/** The two locks an admin sets on a model, one per account type. */
+export type ModelLocks = { proLocked: boolean; userLocked: boolean }
+
 /**
- * Whether a role may be *offered* this model.
+ * Whether a role may *choose* this model.
  *
  * Separate from `isEligible`, which is about capability: a locked model stays eligible
- * and keeps serving every fallback chain the app drives itself. This only governs what a
- * person is shown and allowed to save.
- *
- * **Only `pro` is restricted.** An admin may choose anything, and a plain `user` chooses
- * nothing at all — their models are whatever an admin set for the public tier, which must
- * not silently fall back just because that model is locked away from Pro pickers.
+ * and keeps serving the app's own selection and every fallback chain. An admin may choose
+ * anything; any role that is not `admin` or `pro` is held to the user lock.
  */
-export function offeredTo(model: { proLocked: boolean }, role: string | null | undefined): boolean {
-  return role !== "pro" || !model.proLocked
+export function offeredTo(model: ModelLocks, role: string | null | undefined): boolean {
+  if (role === "admin") return true
+  return role === "pro" ? !model.proLocked : !model.userLocked
 }
 
 /** Capable of the task, not opted out of it, and offerable to this role. */

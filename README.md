@@ -216,7 +216,7 @@ the admin `app_settings` row. It keeps its own **5-second** window rather than a
 because those two are consulted on every single request and a second engine instance must
 pick up a change in seconds; the rows cached here are read per page, not per request.
 
-Measured: one `getModelPlacement()` costs **650ms cold and 0ms warm**, and 50 reads of an
+Measured: one settings read costs **650ms cold and 0ms warm**, and 50 reads of an
 absent settings row cost **0ms** against 194ms for the first. That is the point — the queue
 design exists to let an idle app leave Postgres asleep, and a settings read on every chat,
 generation and synthesis undid it.
@@ -355,32 +355,29 @@ failure raises a 502 naming the provider's own reason.
 ## Roles
 
 Three, a ladder: `user`, `pro`, `admin`, declared once in `core/auth/roles.ts` and enforced by
-`users/validation.ts`. `requireAdmin` is unchanged and still guards everything administrative;
-`requireProOrAdmin` is the new guard for what a paying learner may do.
+`users/validation.ts`. `requireAdmin` guards everything administrative.
 
-What `pro` adds over `user`:
+What `pro` adds over `user`: **a larger allowance** if an admin sets one (see
+[Role limits](#role-limits)), and **its own model lock**, below.
 
-- **Their own models.** `app_settings` is keyed per *tier* — `__admin_tier__` and
-  `__public_tier__` — but a `pro` row is keyed by the **real user id**, so one pro's choice is
-  not every pro's. A pro with no row yet inherits the public tier, and their first save is
-  **seeded from it** rather than from the column defaults: without that, saving a chat model in
-  the tutor panel moved their voice from free local Piper to a cloud model billed per
-  character. `PATCH /api/settings` is `requireProOrAdmin` for this; a plain user is refused
-  because their models are whatever an admin set for everybody.
-- **No sight of the admin tiers.** `GET /api/settings/placement` is **scoped by role**: a pro
-  is sent `admin: null`. Their own models replaced the tier panel in the UI, so the admin tier
-  is neither theirs to read nor to write, and scoping the read is what makes that a rule rather
-  than a convention. A plain user still gets the public tier they are on; an admin gets both.
-- **A larger allowance**, if an admin sets one. See [Role limits](#role-limits).
+**One model selection.** `app_settings` holds one app-wide row, `__admin_tier__`, which an
+admin's `PATCH /api/settings` writes and everybody inherits. Anyone else's save writes a row
+keyed by their **real user id**, and `getUserSettings` lays it over the app's, pair by pair.
 
-**Locked models.** `llm_models.proLocked` hides a model from Pro pickers alone. It is not
-`disabledFor`: a locked model stays fully eligible and keeps serving every fallback chain the
-app drives itself — only who may *choose* it changes. `catalogue.ts#offeredTo` is the single
-rule, and it restricts **`pro` only**: an admin may choose anything, and a plain `user` chooses
-nothing, so filtering their tier would make an admin's own choice silently fall back. Enforced
-on the write as well as the read (`isModelOfferedFor` in `updateUserSettings`), so posting a
-locked id is refused rather than merely hidden. Admins toggle it with the padlock in the LLM
-models panel.
+- A non-admin's pair equal to what they would inherit is stored as **no choice** (null, or `""`
+  for `defaultModel`, which is NOT NULL). That is what lets them save one change while the rest
+  of the form shows locked models, and keeps those fields following the admin.
+- The app's **local chat provider is not inherited**: it runs on the admin's own machine.
+- The old `__public_tier__` row and `/api/settings/placement` are gone; the row may still exist
+  in a database, but nothing reads it.
+
+**Locked models.** `llm_models.proLocked` and `userLocked`, both **true by default**, so a new
+model is closed to both account types until an admin opens it. `catalogue.ts#offeredTo` is the
+single rule; an admin may choose anything. A lock governs who may **choose** a model: a locked
+one stays eligible, still serves the app's selection and every fallback chain, and is still
+sent by `GET /api/settings/chatbot-options` with `locked: true` so pickers can show it dimmed.
+Saving one is refused with 403 `MODEL_LOCKED`. Admins set both in **Locked models**, beside
+Save in Model Selection.
 
 ---
 

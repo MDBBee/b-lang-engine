@@ -173,7 +173,7 @@ export async function streamChatMessage(
 
   // What the user saved, which is not always what answers: `getUserSettings` replaces a
   // model the catalogue no longer offers them, and the line above replaces one missing
-  // from the chat list. Both were silent, so a withdrawn or Pro-locked model looked like
+  // from the chat list. Both were silent, so a withdrawn or locked model looked like
   // the chat simply behaving differently.
   const requested = await savedChatModel(user.id, user.role)
   const switched = requested !== null && requested !== model ? requested : null
@@ -234,10 +234,7 @@ export async function streamChatMessage(
     const notices = [
       switched
         ? `${switched} is no longer available, so ${model} answered instead.` +
-          // A plain user chooses no model at all — theirs is the admin's public-tier
-          // choice — so pointing them at Settings would send them to a control they
-          // cannot use.
-          (user.role === "user" ? "" : " Pick another model in Settings.")
+          " Pick another model in Settings."
         : null,
       declarations.length > 0 && !toolsEnabled
         ? `${model} cannot call tools, so the question bank and your own data are ` +

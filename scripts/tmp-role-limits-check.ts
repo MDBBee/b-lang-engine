@@ -29,8 +29,7 @@ import {
 import {
   getUserSettings,
   updateUserSettings,
-  getModelPlacement,
-  PUBLIC_TIER_ID,
+  ADMIN_TIER_ID,
 } from "../src/modules/settings/service.js"
 import { updateSettingsSchema } from "../src/modules/settings/validation.js"
 import { offeredTo, getModelsForTask } from "../src/core/llm/catalogue.js"
@@ -129,15 +128,15 @@ try {
 
   // ---- a pro's own model settings ----
   const inherited = await getUserSettings(TEMP_PRO_ID)
-  const [publicRow] = await db
+  const [appRow] = await db
     .select()
     .from(appSettings)
-    .where(eq(appSettings.userId, PUBLIC_TIER_ID))
+    .where(eq(appSettings.userId, ADMIN_TIER_ID))
     .limit(1)
   ok(
-    "a pro with no row inherits the public tier",
-    !publicRow || inherited.ttsProvider === publicRow.ttsProvider,
-    `${inherited.ttsProvider} vs ${publicRow?.ttsProvider}`,
+    "a pro with no row inherits the app's selection",
+    !appRow || inherited.ttsProvider === appRow.ttsProvider,
+    `${inherited.ttsProvider} vs ${appRow?.ttsProvider}`,
   )
   ok("the row it reports is the pro's own id", inherited.userId === TEMP_PRO_ID)
 
@@ -190,22 +189,17 @@ try {
   )
   ok("the cleared one is unlimited again", (await limitState(TEMP_PRO_ID, "taxi-exam")) === null)
 
-  // A pro may neither read nor write an admin's placement.
-  const asPro = await getModelPlacement("pro")
-  ok("a pro is not sent the admin tier", asPro.admin === null)
-  ok("a pro is still sent the public tier", asPro.public !== null)
-  const asUser = await getModelPlacement("user")
-  ok("a plain user still sees the public tier", asUser.admin !== null && asUser.public !== null)
-  const asAdmin = await getModelPlacement("admin")
-  ok("an admin sees both tiers", asAdmin.admin !== null && asAdmin.public !== null)
-
   // ---- the lock ----
-  ok("an open model is offered to a pro", offeredTo({ proLocked: false }, "pro"))
-  ok("a locked model is not offered to a pro", !offeredTo({ proLocked: true }, "pro"))
-  ok("a locked model is still offered to an admin", offeredTo({ proLocked: true }, "admin"))
-  ok("a locked model leaves a plain user's tier alone", offeredTo({ proLocked: true }, "user"))
+  const locks = (proLocked: boolean, userLocked: boolean) => ({ proLocked, userLocked })
+  ok("a model open to pro is offered to a pro", offeredTo(locks(false, true), "pro"))
+  ok("and not to a user it is locked against", !offeredTo(locks(false, true), "user"))
+  ok("a model locked against pro is not offered to a pro", !offeredTo(locks(true, false), "pro"))
+  ok("a locked model is still offered to an admin", offeredTo(locks(true, true), "admin"))
 
-  const [chatModel] = await getModelsForTask("chatbot")
+  // Not the app's own selection: saving that is "no choice" and is always allowed.
+  const chatModel = (await getModelsForTask("chatbot")).find(
+    (model) => model.value !== appRow?.defaultModel,
+  )
   if (!chatModel) {
     console.log("SKIP  no chat model in the catalogue, so the live lock was not exercised")
   } else {
@@ -223,7 +217,7 @@ try {
       }
       ok(
         "a pro cannot save a locked model",
-        (refused as { code?: string } | null)?.code === "UNSUPPORTED_MODEL",
+        (refused as { code?: string } | null)?.code === "MODEL_LOCKED",
         String((refused as { code?: string } | null)?.code),
       )
     } finally {

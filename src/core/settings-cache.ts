@@ -1,7 +1,7 @@
 /**
  * The `app_settings` rows in memory.
  *
- * `getUserSettings` and `getModelPlacement` read a row on every settings page load, every
+ * `getUserSettings` reads up to two rows on every settings page load, every
  * chat, every generation and every synthesis — `ttsVoiceFor` goes through
  * `getUserSettings` — so an uncached read puts a database round trip on the hot path of an
  * app whose whole queue design exists to keep Postgres asleep. This is the same move
@@ -19,7 +19,7 @@
  * instance**, as the rate limiter's `windows` map and the in-process queue already do.
  *
  * **Absence is cached as its own state**, not as "nothing stored yet". Whether the row
- * exists changes what `getModelPlacement` answers: retention and the upload cap can insert
+ * exists changes what `getUserSettings` answers: retention and the upload cap can insert
  * the admin row with `defaultModel: ""`, which is not the same as having no row at all. An
  * entry holding `undefined` records "looked, and there is none".
  *
@@ -36,9 +36,9 @@ export type AppSettingsRow = typeof appSettings.$inferSelect
 const CACHE_MS = 60 * 60 * 1000
 
 /**
- * Keyed by the row's `userId`, which is a tier id or a pro's own user id. It is never
- * evicted by key, so it holds at most one entry per tier plus one per pro account that has
- * saved a setting — a handful, each a single row.
+ * Keyed by the row's `userId`, which is the app-wide row's id or a person's own user id. It is
+ * never evicted by key, so it holds at most one entry per account that has been active —
+ * each a single row — until the next save clears them all.
  */
 const rows = new Map<string, { row: AppSettingsRow | undefined; at: number }>()
 

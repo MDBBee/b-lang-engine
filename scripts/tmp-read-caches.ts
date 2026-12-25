@@ -4,7 +4,7 @@
  *
  * Neither `pnpm typecheck` nor the 174 unit tests reach either one — nothing there touches
  * a database — so this is the only check that a read hits the cache, that a write clears
- * it, and that the rewritten readers (`findModel`, `settingsRow`, `getModelPlacement`)
+ * it, and that the rewritten readers (`findModel`, `settingsRow`)
  * still answer correctly now that they read cached rows.
  *
  * Read-only. It calls the two `forget…` functions, which drop rows from memory and write
@@ -19,11 +19,7 @@ import {
   listModels,
 } from "../src/core/llm/catalogue.js"
 import { cachedSettingsRow, forgetSettingsRows } from "../src/core/settings-cache.js"
-import {
-  ADMIN_TIER_ID,
-  getModelPlacement,
-  getUserSettings,
-} from "../src/modules/settings/service.js"
+import { ADMIN_TIER_ID, getUserSettings } from "../src/modules/settings/service.js"
 import { db } from "../src/core/database/index.js"
 import { user } from "../src/core/database/schema.js"
 
@@ -117,15 +113,6 @@ check(
   "absence is cached, not re-queried",
   absent === undefined && warmMs < 50,
   `first read ${coldMs}ms, then 50 reads in ${warmMs}ms`,
-)
-
-// The rewritten readers still answer. `getModelPlacement` now shares `settingsRow`
-// instead of running its own two queries.
-const placement = await getModelPlacement()
-check(
-  "getModelPlacement still resolves",
-  typeof placement.admin?.defaultModel === "string",
-  `admin tier default model: ${placement.admin?.defaultModel || "(from the catalogue)"}`,
 )
 
 const [someone] = await db.select({ id: user.id, email: user.email }).from(user).limit(1)

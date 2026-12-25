@@ -3,13 +3,11 @@ import type { Response } from "express"
 import {
   requireAuth,
   requireAdmin,
-  requireProOrAdmin,
   requireSessionAuth,
   type AuthRequest,
 } from "../../core/auth/middleware.js"
 import {
   updateSettingsSchema,
-  updatePlacementSchema,
   updateRuntimeFlagsSchema,
   updateSttChoiceSchema,
 } from "./validation.js"
@@ -20,8 +18,6 @@ import { testingControlsAvailable } from "../../core/config.js"
 import {
   getUserSettings,
   updateUserSettings,
-  getModelPlacement,
-  updateModelPlacement,
   setPersonalSttChoice,
   getSttChoice,
   CHAT_TASK,
@@ -70,42 +66,44 @@ async function voicesByModel(
   return Object.fromEntries(entries)
 }
 
-// Projected on purpose: the view needs these four, not the probe bookkeeping.
-const toOption = (model: Awaited<ReturnType<typeof getModelsForTask>>[number]) => ({
+// Projected on purpose: the view needs these, not the probe bookkeeping. A locked model is
+// sent rather than filtered out: the picker shows it dimmed, and the save refuses it.
+const toOption = (
+  model: Awaited<ReturnType<typeof getModelsForTask>>[number],
+  role: string | null | undefined,
+) => ({
   value: model.value,
   label: model.label,
   // The option lists show who made the model; `provider` is now the API service.
   provider: model.vendor,
   contextWindow: model.contextWindow,
+  locked: !offeredTo(model, role),
 })
 
 router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Response) => {
-  // Every list is filtered by role: a locked model is still used by the app's own
-  // fallback chains, so it must be removed where a person chooses, not in the catalogue.
-  const role = req.user?.role
-  const offered = <T extends { proLocked: boolean }>(models: T[]) =>
-    models.filter((model) => offeredTo(model, role))
+  const options = (models: Awaited<ReturnType<typeof getModelsForTask>>) =>
+    models.map((model) => toOption(model, req.user?.role))
 
-  const ttsModels = offered(await getModelsForApplication("audio-tts"))
+  const ttsModels = await getModelsForApplication("audio-tts")
 
   res.json({
     providers: LLM_PROVIDERS,
-    models: offered(await getModelsForTask(CHAT_TASK)).map(toOption),
+    models: options(await getModelsForTask(CHAT_TASK)),
     // The generation pair's own list: fewer models qualify, so it cannot reuse `models`.
-    generateModels: offered(await getModelsForTask(GENERATE_TASK)).map(toOption),
+    generateModels: options(await getModelsForTask(GENERATE_TASK)),
     // Translation's own list: the same JSON-schema requirement as generation, minus the
     // taxi baseline, so it is usually the generation list plus any model that failed that.
-    translateModels: offered(await getModelsForTask(TRANSLATE_TASK)).map(toOption),
+    translateModels: options(await getModelsForTask(TRANSLATE_TASK)),
     // Speech has its own provider list, and the server provider its own single voice.
     ttsProviders: TTS_PROVIDERS,
     serverTtsModels: SERVER_TTS_MODELS,
     // TTS models (audio-tts application) for the TTS model setting.
-    ttsModels: ttsModels.map(toOption),
+    ttsModels: options(ttsModels),
     // Voices per TTS model, keyed by model id: each model has its own set and an id
     // from one is invalid on another, so a single shared list would save a wrong value.
     ttsVoicesByModel: await voicesByModel(ttsModels),
     // Transcription models (audio-stt application) for the STT model setting.
-    sttModels: offered(await getModelsForApplication("audio-stt")).map(toOption),
+    sttModels: options(await getModelsForApplication("audio-stt")),
     // The two choices that are not catalogue rows: the browser itself and the bundled
     // recognizer. Kept apart from `sttModels` for the reason `serverTtsModels` is — no
     // row, no key, no provider of their own.
@@ -133,13 +131,15 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
     canManage: req.user!.role === "admin",
     providers: STT_PROVIDERS,
     // **One flat list, in the order a person would try them**: the browser first because
-    // it is free, live and the default, then this server, then the cloud. Model Placement
+    // it is free, live and the default, then this server, then the cloud. Model Selection
     // renders the same three groups, so neither surface can offer a choice the other
     // cannot express.
     models: [
       ...DEVICE_STT_MODELS,
       ...SERVER_STT_MODELS,
-      ...(await getModelsForApplication("audio-stt")).map(toOption),
+      ...(await getModelsForApplication("audio-stt")).map((model) =>
+        toOption(model, req.user!.role),
+      ),
     ],
     /** Said by the engine, because only it can see whether the weights are on disk. */
     serverInstalled: sttInstalled(),
@@ -147,7 +147,7 @@ router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 // PATCH /api/settings/stt - admin only, and personal to that admin: see
-// setPersonalSttChoice. The app-wide mechanism is set per tier on /app/settings instead.
+// setPersonalSttChoice. The app-wide mechanism is set on /app/settings instead.
 router.patch("/stt", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   res.json(await setPersonalSttChoice(req.user!.id, updateSttChoiceSchema.parse(req.body)))
 })
@@ -160,37 +160,18 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 /**
- * PATCH /api/settings - save the caller's own model choices.
+ * PATCH /api/settings - save a model selection.
  *
- * Pro as well as admin: choosing a model is what the Pro tier is for. An admin's save
- * still writes the admin tier row; a pro's writes a row of their own. A plain user is
- * refused, because their models are the public tier an admin set.
+ * Open to every role: an admin's save sets the app's selection for everybody, anyone else's
+ * is theirs alone. What each may choose is the model's lock, checked in the service.
  */
-router.patch("/", requireAuth, requireProOrAdmin, async (req: AuthRequest, res: Response) => {
+router.patch("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
   const input = updateSettingsSchema.parse(req.body)
 
   const settings = await updateUserSettings(userId, input)
 
   res.json(settings)
-})
-
-/**
- * GET /api/settings/placement - the tiers (write is admin only, below).
- *
- * Scoped by role rather than refused outright: a plain user is shown the public tier
- * they are on, while a **pro** gets `admin: null` — they have their own models now, so
- * the admin tier is not theirs to read. The view does not even ask for this as a pro,
- * and this is what makes that a rule rather than a convention.
- */
-router.get("/placement", requireAuth, async (req: AuthRequest, res: Response) => {
-  res.json(await getModelPlacement(req.user?.role ?? undefined))
-})
-
-// PATCH /api/settings/placement - admin only
-router.patch("/placement", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
-  const input = updatePlacementSchema.parse(req.body)
-  res.json(await updateModelPlacement(input))
 })
 
 /**
