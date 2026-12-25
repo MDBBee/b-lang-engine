@@ -13,6 +13,7 @@ import {
 } from "../../core/llm/catalogue.js"
 import type { Voice } from "../../core/tts/voice.js"
 import {
+  DEVICE_STT_MODEL,
   DEVICE_STT_PROVIDER,
   isDeviceSttModel,
   isServerSttModel,
@@ -157,13 +158,20 @@ async function usableTts(provider: string, model: string, role: string): Promise
 /**
  * The transcription model to fall back to when nothing is saved or the saved one is gone.
  *
- * The catalogue's first `audio-stt` row. `modules/transcribe/service.ts` keeps its own
- * hardcoded last resort for the case where the catalogue holds none at all, so the
- * feature still works unconfigured.
+ * **The browser, deliberately, and not the catalogue's first `audio-stt` row** — which is
+ * what this used to answer. That meant anybody who had never opened the gear was silently
+ * pointed at a cloud model: billed per recording, for the one part of the app where the
+ * free option is also the better one, since the browser shows words as they are spoken.
+ * Measured on this database before the change: two accounts that had chosen nothing were
+ * resolved to `fish-audio/transcribe-2-pro:free`.
+ *
+ * So the default is now free, local to the visitor, and nobody's bill. A cloud model is
+ * still reached when somebody picks one, and `modules/transcribe/service.ts` still falls
+ * through to one for a browser that cannot recognise speech itself — which is the case this
+ * default could not have served anyway.
  */
 async function defaultSttModel(): Promise<string> {
-  const [first] = await getModelsForApplication("audio-stt")
-  return first?.value ?? ""
+  return DEVICE_STT_MODEL
 }
 
 /**
@@ -432,21 +440,33 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
 }
 
 /**
- * One admin's own answer to "how is speech converted", as the gear beside the mic sets it.
+ * One person's own answer to "how is my speech converted", as the menu beside the mic sets it.
  *
  * **Personal, unlike an admin's save in `/app/settings`**, which writes the app-wide row for
- * everybody. The gear sits at the point of use and is a preference: an admin may transcribe
- * their own chat with a model nobody else is given. Everyone else sees the gear read-only
- * and makes this choice in Model Selection instead.
+ * everybody. This writes the caller's own row, so it is a preference rather than a policy:
+ * anyone may transcribe their own dictation with any model their account is allowed, and an
+ * admin's pick here does not move anybody else.
  *
- * Upserted rather than updated because an admin who has never chosen has no row of their
+ * It read back for admins alone until the menu was opened to everyone; a non-admin's row is
+ * returned by `getUserSettings` whenever `usableStt` still allows the model, so a choice
+ * made here survives exactly as long as the account is permitted to make it.
+ *
+ * Upserted rather than updated because somebody who has never chosen has no row of their
  * own, and `defaultModel` is NOT NULL.
  */
 export async function setPersonalSttChoice(
   userId: string,
   input: { provider: string; model: string },
 ) {
-  if (input.provider === "openrouter" && !(await usableStt(input.model, "admin"))) {
+  // The caller's real role, read from the database as `updateUserSettings` does rather than
+  // taken from `req.user.role` — which is typed nullable and is the request's account of
+  // itself. It replaces a hardcoded "admin" that was correct only while this route was
+  // admin-only; with the menu open to everyone that constant would have let any account
+  // pick a cloud model an admin had locked against it, which is the one thing the locks are
+  // for. `usableStt` answers the browser and the bundled model before the catalogue, so
+  // neither needs a row or a key to stay choosable.
+  const role = await userRole(userId)
+  if (input.provider === "openrouter" && !(await usableStt(input.model, role))) {
     throw new SettingsError("Choose a supported transcription model", "UNSUPPORTED_STT_MODEL")
   }
   // The gear beside the microphone sends one field, so an unchanged value never reaches
@@ -477,6 +497,18 @@ export async function setPersonalSttChoice(
  * The single resolver for the gear's read and for the transcription itself, so the row the
  * menu ticks is always the row that does the work. An admin's own row is read here and not
  * in `getUserSettings`, because for an admin that function answers with the app's selection.
+ *
+ * **It returns the choice as stored, never a fallback, and that is load-bearing.** It once
+ * resolved a saved `orukeet` to the browser while the service was switched off, so that
+ * switching off moved everyone to their own browser. That was wrong, and measurably:
+ * `setPersonalSttChoice` writes back whatever the gear is showing, so the resolved value was
+ * persisted over the real one and `orukeet` was erased from every row — nothing came back
+ * when the service was switched on again, because there was nothing left to come back to.
+ * A read-time fallback stops being read-time the moment a writer round-trips it.
+ *
+ * The fallback belongs at the point of use instead: `use-speech-dictation.ts` reads
+ * `serverEnabled` and uses the browser, while the stored row goes on saying what the person
+ * actually chose.
  */
 export async function getSttChoice(userId: string) {
   const role = await userRole(userId)

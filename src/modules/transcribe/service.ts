@@ -14,6 +14,7 @@
 import { apiKeyFor, getModelsForApplication } from "../../core/llm/catalogue.js"
 import { isDeviceSttModel, isServerSttModel } from "../../core/llm/models.js"
 import { readWav } from "../../core/stt/wav.js"
+import { STT_SERVICE_OFF_REASON, sttServiceEnabled } from "../../core/services.js"
 import { transcribeLocally } from "../../core/stt/orukeet.js"
 import { getSttChoice } from "../settings/service.js"
 
@@ -104,6 +105,12 @@ export async function transcribeAudio(
   const model = await transcribeModel(userId)
 
   if (isServerSttModel(model)) {
+    // Before the format check, not after: a browser that cannot recognise speech itself
+    // uploads in its own format once the client stops converting to WAV for a service it
+    // can see is off, and the honest answer there is "switched off", not "this is webm".
+    if (!(await sttServiceEnabled())) {
+      throw new TranscribeError(STT_SERVICE_OFF_REASON, "STT_SERVICE_DISABLED", 409)
+    }
     // Opus and AAC cannot reach the recognizer: Node has no decoder for either and sherpa
     // reads only WAV, so the browser converts before it uploads — see
     // `b-lang-view/lib/audio-dictation.ts`, which reads the same choice from the same

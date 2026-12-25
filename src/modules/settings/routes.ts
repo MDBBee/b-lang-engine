@@ -131,17 +131,17 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
 /**
  * GET /api/settings/stt - how speech is converted, and the ways it could be.
  *
- * Open to every signed-in user, because the gear beside the microphone shows the choice
- * to everyone; `canManage` is what says who may change it, the `scope` shape
- * `/api/jobs/history` already uses. The client is never trusted to infer that from a role
- * it worked out for itself.
+ * Open to every signed-in user, because the menu beside the microphone shows the choice to
+ * everyone — and now sets it too. It used to report a `canManage` flag saying who could
+ * change it; that went with the admin gate on `PATCH /stt`, since a field that is true for
+ * every caller tells a client nothing. What an account may choose is still said per model,
+ * by `locked` on each catalogue row, which is the gate that was there all along.
  */
 router.get("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
   const { sttProvider, sttModel } = await getSttChoice(req.user!.id)
   res.json({
     provider: sttProvider,
     model: sttModel,
-    canManage: req.user!.role === "admin",
     providers: STT_PROVIDERS,
     // **One flat list, in the order a person would try them**: the browser first because
     // it is free, live and the default, then this server, then the cloud. Model Selection
@@ -186,9 +186,21 @@ router.patch("/services", requireAuth, requireAdmin, async (req: AuthRequest, re
   res.json({ ...flags, sttInstalled: sttInstalled() })
 })
 
-// PATCH /api/settings/stt - admin only, and personal to that admin: see
-// setPersonalSttChoice. The app-wide mechanism is set on /app/settings instead.
-router.patch("/stt", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+/**
+ * PATCH /api/settings/stt - this caller's own choice of how their speech is converted.
+ *
+ * **`requireAuth` alone, deliberately.** It was admin-only, which made the menu beside the
+ * microphone read-only for everyone else and left Model Selection as the only way they could
+ * express the same preference. That was a second gate on a decision the catalogue already
+ * governs: `llm_models.proLocked` / `userLocked` say which models an account may choose, and
+ * `setPersonalSttChoice` enforces them with the caller's real role. A role check on top of
+ * that answered a question the locks had already answered.
+ *
+ * Safe without one because the write is self-scoped: the row written is `req.user.id`'s own,
+ * never another account's and never the app-wide tier row, which is still admin-only through
+ * `PATCH /api/settings`.
+ */
+router.patch("/stt", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json(await setPersonalSttChoice(req.user!.id, updateSttChoiceSchema.parse(req.body)))
 })
 
