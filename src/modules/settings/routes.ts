@@ -30,7 +30,9 @@ import {
   CHAT_TASK,
   GENERATE_TASK,
   TRANSLATE_TASK,
+  tierDefaults,
 } from "./service.js"
+import { TIER_ROLES } from "./tier-defaults.js"
 import {
   LLM_PROVIDERS,
   TTS_PROVIDERS,
@@ -72,6 +74,7 @@ const toOption = (
   provider: model.vendor,
   contextWindow: model.contextWindow,
   locked: !offeredTo(model, role),
+  unlockedFor: TIER_ROLES.filter((tier) => offeredTo(model, tier)),
 })
 
 router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -86,15 +89,20 @@ router.get("/chatbot-options", requireAuth, async (req: AuthRequest, res: Respon
     generateModels: options(await getModelsForTask(GENERATE_TASK)),
     translateModels: options(await getModelsForTask(TRANSLATE_TASK)),
     ttsProviders: TTS_PROVIDERS,
-    serverTtsModels: SERVER_TTS_MODELS,
+    serverTtsModels: SERVER_TTS_MODELS.map((model) => ({ ...model, unlockedFor: TIER_ROLES })),
     ttsModels: options(ttsModels),
     ttsVoicesByModel: await voicesByModel(ttsModels),
     sttModels: options(await getModelsForApplication("audio-stt")),
     serverSttModels: (await sttServiceEnabled())
-      ? SERVER_STT_MODELS
-      : SERVER_STT_MODELS.map((model) => ({ ...model, lockedReason: STT_SERVICE_OFF_REASON })),
-    deviceSttModels: DEVICE_STT_MODELS,
+      ? SERVER_STT_MODELS.map((model) => ({ ...model, unlockedFor: TIER_ROLES }))
+      : SERVER_STT_MODELS.map((model) => ({
+          ...model,
+          lockedReason: STT_SERVICE_OFF_REASON,
+          unlockedFor: TIER_ROLES,
+        })),
+    deviceSttModels: DEVICE_STT_MODELS.map((model) => ({ ...model, unlockedFor: TIER_ROLES })),
     sttProviders: STT_PROVIDERS,
+    tierDefaults: req.user?.role === "admin" ? await tierDefaults() : undefined,
   })
 })
 

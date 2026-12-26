@@ -31,7 +31,7 @@ vi.mock("../../core/settings-cache.js", () => ({
 }))
 
 const { forgetModelCatalogue } = await import("../../core/llm/catalogue.js")
-const { getSttChoice, getUserSettings, savedChatModel, updateUserSettings } =
+const { getSttChoice, getUserSettings, savedChatModel, tierDefaults, updateUserSettings } =
   await import("./service.js")
 
 const model = (value: string, application: string, open: string[] = []) => ({
@@ -62,17 +62,33 @@ beforeEach(() => {
   state.role = "user"
   state.models = [
     model("free", "text-vision", ["user", "pro"]),
+    model("free2", "text-vision", ["user", "pro"]),
     model("paid", "text-vision"),
     model("voice", "audio-tts"),
+    model("voice-free", "audio-tts", ["user", "pro"]),
     model("ears", "audio-stt", ["pro"]),
   ]
   state.rows = { __admin_tier__: { ...APP } }
   forgetModelCatalogue()
 })
 
-describe("one model selection", () => {
-  it("gives everyone the admin's selection, locked or not", async () => {
-    expect(await getUserSettings("me")).toEqual({ userId: "me", ...APP })
+describe("account defaults", () => {
+  it("never hands an account a model locked for it", async () => {
+    expect(await getUserSettings("me")).toMatchObject({
+      defaultModel: "free",
+      generateModel: "free",
+      translateModel: "free",
+      ttsModel: "voice-free",
+    })
+  })
+
+  it("still gives the admin their own locked picks", async () => {
+    state.role = "admin"
+    expect(await getUserSettings("boss")).toMatchObject({
+      defaultModel: "paid",
+      generateModel: "paid",
+      ttsModel: "voice",
+    })
   })
 
   it("does not send others to a runtime on the admin's machine", async () => {
@@ -90,29 +106,29 @@ describe("one model selection", () => {
     ).rejects.toMatchObject({ code: "MODEL_LOCKED", status: 403 })
   })
 
-  it("saves one choice beside locked models, which keep following the admin", async () => {
-    await updateUserSettings("me", { ...APP, defaultModel: "free" } as never)
-    state.rows.__admin_tier__!.generateModel = "free"
-    expect(await getUserSettings("me")).toMatchObject({
-      defaultModel: "free",
-      generateModel: "free",
-      ttsModel: "voice",
-    })
+  it("saves one choice without touching the admin's row", async () => {
+    const mine = await getUserSettings("me")
+    await updateUserSettings("me", { ...mine, defaultModel: "free2" } as never)
+    expect((await getUserSettings("me")).defaultModel).toBe("free2")
     expect(state.rows.__admin_tier__!.defaultModel).toBe("paid")
   })
 
-  it("falls back to the app's model when a choice is locked later", async () => {
-    await updateUserSettings("me", { ...APP, defaultModel: "free" } as never)
-    state.models[0]!.userLocked = true
-    expect((await getUserSettings("me")).defaultModel).toBe("paid")
-    expect(await savedChatModel("me", "user")).toBe("free")
+  it("falls back to an allowed model when a saved choice is locked later", async () => {
+    const mine = await getUserSettings("me")
+    await updateUserSettings("me", { ...mine, defaultModel: "free2" } as never)
+    state.models[1]!.userLocked = true
+    expect((await getUserSettings("me")).defaultModel).toBe("free")
+    expect(await savedChatModel("me", "user")).toBe("free2")
   })
 
   it("applies the speech-to-text lock per account type", async () => {
-    const input = { ...APP, sttProvider: "openrouter", sttModel: "ears" } as never
-    await expect(updateUserSettings("me", input)).rejects.toMatchObject({ code: "MODEL_LOCKED" })
+    const asUser = { ...(await getUserSettings("me")), sttProvider: "openrouter", sttModel: "ears" }
+    await expect(updateUserSettings("me", asUser as never)).rejects.toMatchObject({
+      code: "MODEL_LOCKED",
+    })
     state.role = "pro"
-    await updateUserSettings("me", input)
+    const asPro = { ...(await getUserSettings("me")), sttProvider: "openrouter", sttModel: "ears" }
+    await updateUserSettings("me", asPro as never)
     expect(await getSttChoice("me")).toEqual({ sttProvider: "openrouter", sttModel: "ears" })
   })
 
@@ -120,5 +136,127 @@ describe("one model selection", () => {
     state.role = "admin"
     await updateUserSettings("boss", { defaultProvider: "openrouter", defaultModel: "free" })
     expect(state.rows.__admin_tier__).toMatchObject({ ...APP, defaultModel: "free" })
+  })
+})
+
+describe("stamping an account type", () => {
+  it("gives each account type the model it was stamped with, not the last one shown", async () => {
+    state.role = "admin"
+    await updateUserSettings("boss", {
+      defaultProvider: "openrouter",
+      defaultModel: "paid",
+      tiers: {
+        user: { defaultProvider: "openrouter", defaultModel: "free" },
+        pro: { defaultProvider: "openrouter", defaultModel: "free2" },
+      },
+    } as never)
+
+    expect(state.rows.__admin_tier__!.defaultModel).toBe("paid")
+    expect(state.rows.__user_tier__).toMatchObject({ defaultModel: "free" })
+    expect(state.rows.__pro_tier__).toMatchObject({ defaultModel: "free2" })
+
+    state.role = "user"
+    expect((await getUserSettings("u")).defaultModel).toBe("free")
+    state.role = "pro"
+    expect((await getUserSettings("p")).defaultModel).toBe("free2")
+  })
+
+  it("leaves an unstamped type where it was when the admin moves on", async () => {
+    state.role = "admin"
+    await updateUserSettings("boss", {
+      defaultProvider: "openrouter",
+      defaultModel: "paid",
+      tiers: { user: { defaultProvider: "openrouter", defaultModel: "free2" } },
+    } as never)
+    await updateUserSettings("boss", {
+      defaultProvider: "openrouter",
+      defaultModel: "free",
+    } as never)
+
+    state.role = "user"
+    expect((await getUserSettings("u")).defaultModel).toBe("free2")
+    state.role = "pro"
+    expect((await getUserSettings("p")).defaultModel).toBe("free")
+  })
+
+  it("blanks a category the model is locked for instead of refusing the save", async () => {
+    state.role = "admin"
+    await updateUserSettings("boss", {
+      defaultProvider: "openrouter",
+      defaultModel: "paid",
+      tiers: { user: { defaultProvider: "openrouter", defaultModel: "paid" } },
+    } as never)
+    expect(state.rows.__user_tier__).toMatchObject({ defaultModel: "" })
+
+    state.role = "user"
+    expect((await getUserSettings("u")).defaultModel).toBe("free")
+  })
+
+  it("leaves a category the stamp did not mention alone", async () => {
+    state.rows.__user_tier__ = { defaultModel: "free", ttsModel: "voice-free" }
+    state.role = "admin"
+    await updateUserSettings("boss", {
+      defaultProvider: "openrouter",
+      defaultModel: "free2",
+      tiers: { user: { defaultProvider: "openrouter", defaultModel: "free2" } },
+    } as never)
+    expect(state.rows.__user_tier__).toMatchObject({
+      defaultModel: "free2",
+      ttsModel: "voice-free",
+    })
+  })
+
+  it("refuses account defaults from a non-admin", async () => {
+    const mine = await getUserSettings("me")
+    await expect(
+      updateUserSettings("me", { ...mine, tiers: { pro: { defaultModel: "free" } } } as never),
+    ).rejects.toMatchObject({ code: "TIER_ADMIN_ONLY", status: 403 })
+  })
+
+  it("reports each account type's resolved default for the icons", async () => {
+    state.rows.__user_tier__ = { defaultModel: "free2" }
+    expect(await tierDefaults()).toMatchObject({
+      user: { defaultModel: "free2" },
+      pro: { defaultModel: "free" },
+    })
+  })
+})
+
+describe("when nothing is unlocked", () => {
+  beforeEach(() => {
+    state.models = [
+      model("paid", "text-vision"),
+      model("voice", "audio-tts"),
+      model("ears", "audio-stt"),
+    ]
+    state.rows = { __admin_tier__: { ...APP } }
+    forgetModelCatalogue()
+  })
+
+  it("still hands the account a model rather than an empty string", async () => {
+    const mine = await getUserSettings("me")
+    expect(mine.defaultModel).toBe("paid")
+    expect(mine.generateModel).toBe("paid")
+    expect(mine.ttsModel).toBe("voice")
+  })
+})
+
+describe("fallback shape", () => {
+  it("pairs a refused speech-to-text model with the device provider", async () => {
+    Object.assign(state.rows.__admin_tier__!, {
+      sttProvider: "openrouter",
+      sttModel: "ears",
+    })
+    const mine = await getUserSettings("me")
+    expect(mine.sttProvider).toBe("device")
+    expect(mine.sttModel).toBeTruthy()
+    expect(mine.sttModel).not.toBe("ears")
+  })
+
+  it("does not carry the admin's voice ids onto a different TTS model", async () => {
+    const mine = await getUserSettings("me")
+    expect(mine.ttsModel).toBe("voice-free")
+    expect(mine.ttsVoice).toBeNull()
+    expect(mine.ttsVoiceAlt).toBeNull()
   })
 })

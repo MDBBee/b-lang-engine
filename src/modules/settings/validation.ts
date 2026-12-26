@@ -4,7 +4,30 @@ const engineProviderSchema = z.literal("openrouter")
 
 const sttProviderSchema = z.enum(["openrouter", "device", "server"])
 
+const tierFieldsSchema = z.object({
+  defaultProvider: z.string().trim().max(50).optional(),
+  defaultModel: z.string().trim().max(200).optional(),
+  generateProvider: z.string().trim().max(50).optional(),
+  generateModel: z.string().trim().max(200).optional(),
+  translateProvider: z.string().trim().max(50).optional(),
+  translateModel: z.string().trim().max(200).optional(),
+  ttsProvider: z.string().trim().max(50).optional(),
+  ttsModel: z.string().trim().max(200).optional(),
+  ttsVoice: z.string().trim().max(200).nullable().optional(),
+  ttsVoiceAlt: z.string().trim().max(200).nullable().optional(),
+  sttProvider: z.string().trim().max(50).optional(),
+  sttModel: z.string().trim().max(200).optional(),
+})
+
+const tiersSchema = z
+  .object({
+    user: tierFieldsSchema.optional(),
+    pro: tierFieldsSchema.optional(),
+  })
+  .optional()
+
 const pairs = {
+  tiers: tiersSchema,
   defaultModel: z.string().trim().min(1).max(200),
   generateProvider: engineProviderSchema.optional(),
   generateModel: z.string().trim().min(1).max(200).optional(),

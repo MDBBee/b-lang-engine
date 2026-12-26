@@ -360,24 +360,50 @@ Three, a ladder: `user`, `pro`, `admin`, declared once in `core/auth/roles.ts` a
 What `pro` adds over `user`: **a larger allowance** if an admin sets one (see
 [Role limits](#role-limits)), and **its own model lock**, below.
 
-**One model selection.** `app_settings` holds one app-wide row, `__admin_tier__`, which an
-admin's `PATCH /api/settings` writes and everybody inherits. Anyone else's save writes a row
-keyed by their **real user id**, and `getUserSettings` lays it over the app's, pair by pair.
+**One default per account type.** `app_settings.userId` is free text, so the tier rows
+`__user_tier__` and `__pro_tier__` sit beside `__admin_tier__` and needed **no migration**
+(`tier-defaults.ts#tierRowId`, and `tierRowId("admin") === ADMIN_TIER_ID` is pinned by a test).
+`getUserSettings` resolves each category down one chain:
 
+    own row  ->  that account type's tier row  ->  __admin_tier__  ->  catalogue default
+
+- **Every step is checked with the account's own role.** Until 2026-12-26 it was not:
+  `appSelection()` validated with `"admin"`, so a user or pro **inherited and ran** a model
+  locked against them. It did not fall back, and `selection.test.ts` pinned that as intended in
+  a test named *"gives everyone the admin's selection, locked or not"*. That file now pins the
+  fix. `pickDefault` in `tier-defaults.ts` is the pure core and carries a payload, so TTS voices
+  travel with whichever row wins rather than being mixed from two.
+- **The fallbacks were role-blind as well.** `catalogueDefault` and `defaultTtsModel` returned
+  the first eligible row, which could itself be locked; both take a `role` now. Chat only looked
+  right before because the first text-vision model happened to be unlocked.
 - A non-admin's pair equal to what they would inherit is stored as **no choice** (null, or `""`
-  for `defaultModel`, which is NOT NULL). That is what lets them save one change while the rest
-  of the form shows locked models, and keeps those fields following the admin.
+  for `defaultModel`, which is NOT NULL). The comparison is against the **resolved, tier-aware**
+  value, so the client must send what the account actually sees.
 - The app's **local chat provider is not inherited**: it runs on the admin's own machine.
 - The old `__public_tier__` row and `/api/settings/placement` are gone; the row may still exist
   in a database, but nothing reads it.
 
+**Stamping a tier default.** `PATCH /api/settings` takes an optional `tiers`
+(`{ chat?: ["user"|"pro"], generate?, translate?, tts?, stt? }`), which writes the model in that
+same request — the admin's own displayed model — into each listed account type's row.
+
+- Non-admins are refused with **403 `TIER_ADMIN_ONLY`**, since the route is open to every
+  signed-in user.
+- A category whose model is **locked for a listed type is skipped, not refused**: one locked
+  model must not fail the whole save.
+- A stamp writes only the categories it names, so stamping TTS leaves that row's chat default
+  alone (`onConflictDoUpdate` sets the patch, never the whole row).
+- `GET /api/settings/chatbot-options` reports `unlockedFor` on every model option, and
+  `tierDefaults` (each type's **resolved** selection) **for admins only** — that is what draws
+  the per-account icons beside a model in the picker.
+
 **Locked models.** `llm_models.proLocked` and `userLocked`, both **true by default**, so a new
 model is closed to both account types until an admin opens it. `catalogue.ts#offeredTo` is the
 single rule; an admin may choose anything. A lock governs who may **choose** a model: a locked
-one stays eligible, still serves the app's selection and every fallback chain, and is still
-sent by `GET /api/settings/chatbot-options` with `locked: true` so pickers can show it dimmed.
-Saving one is refused with 403 `MODEL_LOCKED`. Admins set both in **Locked models**, beside
-Save in Model Selection.
+one stays eligible, still serves **the admin's own selection**, and is still sent by
+`GET /api/settings/chatbot-options` with `locked: true` so pickers can show it dimmed. It no
+longer serves another account type's fallback. Saving one is refused with 403 `MODEL_LOCKED`.
+Admins set both in **Locked models**, beside the app's-models button in Model Selection.
 
 ---
 

@@ -23,6 +23,7 @@ import {
   type LlmTask,
 } from "../../core/llm/models.js"
 import type { UpdateSettingsInput } from "./validation.js"
+import { TIER_ROLES, pickDefault, tierRowId } from "./tier-defaults.js"
 
 export class SettingsError extends Error {
   constructor(
@@ -41,15 +42,15 @@ export const TRANSLATE_TASK: LlmTask = "translation"
 
 export const ADMIN_TIER_ID = "__admin_tier__"
 
-async function catalogueDefault(task: LlmTask): Promise<string> {
-  const [first] = await getModelsForTask(task)
-  return first?.value ?? ""
+async function catalogueDefault(task: LlmTask, role: string): Promise<string> {
+  const models = await getModelsForTask(task)
+  return models.find((model) => offeredTo(model, role))?.value ?? ""
 }
 
-async function defaultTtsModel(provider: string): Promise<string> {
+async function defaultTtsModel(provider: string, role: string): Promise<string> {
   if (provider === LOCAL_TTS_PROVIDER) return SERVER_TTS_MODEL
-  const [first] = await getModelsForApplication("audio-tts")
-  return first?.value ?? ""
+  const models = await getModelsForApplication("audio-tts")
+  return models.find((model) => offeredTo(model, role))?.value ?? ""
 }
 
 function preferredFormat(declared: { formats?: string[] } | null | undefined): "mp3" | "pcm" {
@@ -130,48 +131,162 @@ async function settingsRow(rowId: string) {
   return cachedSettingsRow(rowId)
 }
 
-async function appSelection() {
-  const row = await settingsRow(ADMIN_TIER_ID)
-  const chatProvider = row?.defaultProvider ?? "openrouter"
-  const generateModel = row?.generateModel ?? ""
-  const translateModel = row?.translateModel ?? ""
-  const ttsProvider = row?.ttsProvider ?? LOCAL_TTS_PROVIDER
-  const ttsModel = row?.ttsModel ?? ""
-  const sttModel = row?.sttModel ?? ""
-  const keep = (model: string, task: LlmTask) => usable("openrouter", model, task, "admin")
+async function tierRowsFor(role: string) {
+  const adminRow = await settingsRow(ADMIN_TIER_ID)
+  if (role === "admin") return [adminRow]
+  return [await settingsRow(tierRowId(role)), adminRow]
+}
+
+type SettingsRow = Awaited<ReturnType<typeof settingsRow>>
+
+type ModelSelectionView = {
+  defaultProvider: string
+  defaultModel: string
+  generateProvider: string
+  generateModel: string
+  translateProvider: string
+  translateModel: string
+  ttsProvider: string
+  ttsModel: string
+  ttsVoice: string | null
+  ttsVoiceAlt: string | null
+  sttProvider: string
+  sttModel: string
+}
+
+async function tierSelection(role: string): Promise<ModelSelectionView> {
+  const rows = await tierRowsFor(role)
+  const preferred: SettingsRow = rows.find((row) => row) ?? undefined
+  const base = role === "admin" ? null : await appSelection()
+
+  const catalogueChat = await catalogueDefault(CHAT_TASK, role)
+  const chat = pickDefault(
+    await Promise.all(
+      rows.map(async (row) => {
+        const provider = row?.defaultProvider ?? "openrouter"
+        const model = row?.defaultModel ?? ""
+        return {
+          value: { provider, model },
+          model,
+          allowed: await usable(provider, model, CHAT_TASK, role),
+        }
+      }),
+    ),
+    catalogueChat
+      ? { provider: "openrouter", model: catalogueChat }
+      : { provider: base?.defaultProvider ?? "openrouter", model: base?.defaultModel ?? "" },
+  )
+
+  const catalogueGenerate = await catalogueDefault(GENERATE_TASK, role)
+  const generate = pickDefault(
+    await Promise.all(
+      rows.map(async (row) => {
+        const model = row?.generateModel ?? ""
+        return {
+          value: { provider: engineProvider(row?.generateProvider), model },
+          model,
+          allowed: await usable("openrouter", model, GENERATE_TASK, role),
+        }
+      }),
+    ),
+    catalogueGenerate
+      ? { provider: engineProvider(preferred?.generateProvider), model: catalogueGenerate }
+      : {
+          provider: engineProvider(base?.generateProvider),
+          model: base?.generateModel ?? "",
+        },
+  )
+
+  const catalogueTranslate = await catalogueDefault(TRANSLATE_TASK, role)
+  const translate = pickDefault(
+    await Promise.all(
+      rows.map(async (row) => {
+        const model = row?.translateModel ?? ""
+        return {
+          value: { provider: engineProvider(row?.translateProvider), model },
+          model,
+          allowed: await usable("openrouter", model, TRANSLATE_TASK, role),
+        }
+      }),
+    ),
+    catalogueTranslate
+      ? { provider: engineProvider(preferred?.translateProvider), model: catalogueTranslate }
+      : {
+          provider: engineProvider(base?.translateProvider),
+          model: base?.translateModel ?? "",
+        },
+  )
+
+  const ttsFallbackProvider = preferred?.ttsProvider ?? LOCAL_TTS_PROVIDER
+  const catalogueTts = await defaultTtsModel(ttsFallbackProvider, role)
+  const tts = pickDefault(
+    await Promise.all(
+      rows.map(async (row) => {
+        const provider = row?.ttsProvider ?? LOCAL_TTS_PROVIDER
+        const model = row?.ttsModel ?? ""
+        return {
+          value: {
+            provider,
+            model,
+            voice: row?.ttsVoice ?? null,
+            voiceAlt: row?.ttsVoiceAlt ?? null,
+          },
+          model,
+          allowed: await usableTts(provider, model, role),
+        }
+      }),
+    ),
+    catalogueTts
+      ? { provider: ttsFallbackProvider, model: catalogueTts, voice: null, voiceAlt: null }
+      : {
+          provider: base?.ttsProvider ?? LOCAL_TTS_PROVIDER,
+          model: base?.ttsModel ?? "",
+          voice: base?.ttsVoice ?? null,
+          voiceAlt: base?.ttsVoiceAlt ?? null,
+        },
+  )
+
+  const stt = pickDefault(
+    await Promise.all(
+      rows.map(async (row) => {
+        const model = row?.sttModel ?? ""
+        return {
+          value: { provider: row?.sttProvider ?? DEVICE_STT_PROVIDER, model },
+          model,
+          allowed: await usableStt(model, role),
+        }
+      }),
+    ),
+    { provider: DEVICE_STT_PROVIDER, model: await defaultSttModel() },
+  )
 
   return {
-    defaultProvider: chatProvider,
-    defaultModel:
-      row && (await usable(chatProvider, row.defaultModel, CHAT_TASK, "admin"))
-        ? row.defaultModel
-        : await catalogueDefault(CHAT_TASK),
-    generateProvider: engineProvider(row?.generateProvider),
-    generateModel: (await keep(generateModel, GENERATE_TASK))
-      ? generateModel
-      : await catalogueDefault(GENERATE_TASK),
-    translateProvider: engineProvider(row?.translateProvider),
-    translateModel: (await keep(translateModel, TRANSLATE_TASK))
-      ? translateModel
-      : await catalogueDefault(TRANSLATE_TASK),
-    ttsProvider,
-    ttsModel: (await usableTts(ttsProvider, ttsModel, "admin"))
-      ? ttsModel
-      : await defaultTtsModel(ttsProvider),
-    ttsVoice: row?.ttsVoice ?? null,
-    ttsVoiceAlt: row?.ttsVoiceAlt ?? null,
-    sttProvider: row?.sttProvider ?? DEVICE_STT_PROVIDER,
-    sttModel: (await usableStt(sttModel, "admin")) ? sttModel : await defaultSttModel(),
+    defaultProvider: chat.provider,
+    defaultModel: chat.model,
+    generateProvider: generate.provider,
+    generateModel: generate.model,
+    translateProvider: translate.provider,
+    translateModel: translate.model,
+    ttsProvider: tts.provider,
+    ttsModel: tts.model,
+    ttsVoice: tts.voice,
+    ttsVoiceAlt: tts.voiceAlt,
+    sttProvider: stt.provider,
+    sttModel: stt.model,
   }
 }
 
-async function inheritedSelection() {
-  const app = await appSelection()
+async function appSelection() {
+  return tierSelection("admin")
+}
+
+async function inheritedSelection(role: string) {
+  const app = await tierSelection(role)
   if (!isLocalProvider(app.defaultProvider)) return app
   return {
     ...app,
     defaultProvider: "openrouter",
-    defaultModel: await catalogueDefault(CHAT_TASK),
+    defaultModel: await catalogueDefault(CHAT_TASK, role),
   }
 }
 
@@ -179,7 +294,7 @@ export async function getUserSettings(userId: string) {
   const role = await userRole(userId)
   if (role === "admin") return { userId, ...(await appSelection()) }
 
-  const app = await inheritedSelection()
+  const app = await inheritedSelection(role)
   const own = await settingsRow(userId)
   if (!own) return { userId, ...app }
 
@@ -224,9 +339,67 @@ async function assertSttServiceOn(sttModel: string, rowId: string): Promise<void
   throw new SettingsError(STT_SERVICE_OFF_REASON, "STT_SERVICE_DISABLED", 409)
 }
 
+async function stampTierDefaults(input: UpdateSettingsInput) {
+  if (!input.tiers) return
+  for (const role of TIER_ROLES) {
+    const want = input.tiers[role]
+    if (!want) continue
+    const patch: Record<string, string | null> = {}
+
+    if (want.defaultModel !== undefined) {
+      const provider = want.defaultProvider ?? "openrouter"
+      const ok = await usable(provider, want.defaultModel, CHAT_TASK, role)
+      patch.defaultProvider = ok ? provider : "openrouter"
+      patch.defaultModel = ok ? want.defaultModel : ""
+    }
+    if (want.generateModel !== undefined) {
+      const ok = await usable("openrouter", want.generateModel, GENERATE_TASK, role)
+      patch.generateProvider = engineProvider(want.generateProvider)
+      patch.generateModel = ok ? want.generateModel : ""
+    }
+    if (want.translateModel !== undefined) {
+      const ok = await usable("openrouter", want.translateModel, TRANSLATE_TASK, role)
+      patch.translateProvider = engineProvider(want.translateProvider)
+      patch.translateModel = ok ? want.translateModel : ""
+    }
+    if (want.ttsModel !== undefined) {
+      const provider = want.ttsProvider ?? LOCAL_TTS_PROVIDER
+      const ok = await usableTts(provider, want.ttsModel, role)
+      patch.ttsProvider = ok ? provider : LOCAL_TTS_PROVIDER
+      patch.ttsModel = ok ? want.ttsModel : ""
+      patch.ttsVoice = ok ? (want.ttsVoice ?? null) : null
+      patch.ttsVoiceAlt = ok ? (want.ttsVoiceAlt ?? null) : null
+    }
+    if (want.sttModel !== undefined) {
+      const ok = await usableStt(want.sttModel, role)
+      patch.sttProvider = ok ? (want.sttProvider ?? DEVICE_STT_PROVIDER) : DEVICE_STT_PROVIDER
+      patch.sttModel = ok ? want.sttModel : ""
+    }
+
+    if (Object.keys(patch).length === 0) continue
+    await db
+      .insert(appSettings)
+      .values({ userId: tierRowId(role), defaultModel: "", ...patch })
+      .onConflictDoUpdate({
+        target: appSettings.userId,
+        set: { ...patch, updatedAt: new Date() },
+      })
+  }
+}
+
+export async function tierDefaults() {
+  const entries = await Promise.all(
+    TIER_ROLES.map(async (role) => [role, await inheritedSelection(role)] as const),
+  )
+  return Object.fromEntries(entries)
+}
+
 export async function updateUserSettings(userId: string, input: UpdateSettingsInput) {
   const role = await userRole(userId)
-  const app = role === "admin" ? null : await inheritedSelection()
+  if (input.tiers && role !== "admin") {
+    throw new SettingsError("Only an admin sets account defaults.", "TIER_ADMIN_ONLY", 403)
+  }
+  const app = role === "admin" ? null : await inheritedSelection(role)
 
   const chat =
     app?.defaultProvider === input.defaultProvider && app.defaultModel === input.defaultModel
@@ -313,6 +486,7 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
       target: appSettings.userId,
       set: { ...values, updatedAt: new Date() },
     })
+  await stampTierDefaults(input)
   forgetSettingsRows()
   return getUserSettings(userId)
 }
@@ -333,7 +507,7 @@ export async function setPersonalSttChoice(
     .values({
       userId,
       defaultProvider: "openrouter",
-      defaultModel: await catalogueDefault(CHAT_TASK),
+      defaultModel: await catalogueDefault(CHAT_TASK, role),
       ...choice,
     })
     .onConflictDoUpdate({
