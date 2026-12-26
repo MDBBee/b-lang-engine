@@ -6,7 +6,6 @@ import * as service from "./service.js"
 
 const router = Router()
 
-/** Every route is admin-only: the catalogue decides what the whole app may call. */
 router.use(requireAuth, requireAdmin)
 
 router.get("/", async (_req: AuthRequest, res: Response) => {
@@ -18,7 +17,6 @@ router.post("/", async (req: AuthRequest, res: Response) => {
   res.status(201).json({ model: await service.createModel(input) })
 })
 
-/** A model id such as `openai/gpt-4o-mini` has a slash, so rows are keyed by uuid. */
 const idSchema = z.uuid()
 
 router.patch("/:id", async (req: AuthRequest, res: Response) => {
@@ -32,7 +30,6 @@ router.delete("/:id", async (req: AuthRequest, res: Response) => {
   res.status(204).end()
 })
 
-/** Declare + probe: spends a few tokens per capability. The admin triggers it. */
 router.post("/:id/verify", async (req: AuthRequest, res: Response) => {
   const model = await service.verifyModelById(idSchema.parse(req.params.id))
   res.json({ model })

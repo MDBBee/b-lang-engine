@@ -1,23 +1,7 @@
-/**
- * Finnish speech from an OpenRouter voice.
- *
- * Mirrors the request `core/llm/verify.ts` already probes with, so a model the admin
- * verified is called the same way it was tested. `voice` is omitted deliberately:
- * OpenRouter's per-model TTS metadata is unreliable and declares no voices for either
- * catalogue model, so there is no id to send and the provider's default is used.
- *
- * Every failure becomes one actionable error rather than a silent fall back to Piper. A
- * model that cannot speak is a setting the admin has to change, and quietly playing a
- * different voice than the one chosen is what made the old setting meaningless. Formats
- * are not negotiated: a model that refuses mp3 (HeyGen answers "Supported: pcm") reports
- * that reason and is rejected, because raw PCM carries no sample rate and guessing one
- * produces audio at the wrong pitch.
- */
 import { TtsError } from "./piper.js"
 
 const SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech"
 
-/** Enough of the provider's complaint to act on, without pasting a whole HTML page. */
 const REASON_LIMIT = 120
 
 function failed(label: string, reason: string): TtsError {
@@ -44,7 +28,6 @@ export async function synthesizeOpenRouter(
       body: JSON.stringify({
         model,
         input: text,
-        // Omitted when unset: an empty string is rejected as an invalid voice id.
         ...(voice ? { voice } : {}),
         response_format: format,
       }),
@@ -61,9 +44,6 @@ export async function synthesizeOpenRouter(
   const audio = Buffer.from(await response.arrayBuffer())
   if (!audio.length) throw failed(label, "it returned no audio")
 
-  // PCM is handed back raw, with the rate the response stated. A dialogue is several
-  // calls, and raw PCM is the only form that can be joined before one header is added —
-  // concatenating finished WAVs would bury a 44-byte header mid-stream.
   if (format !== "pcm") return { audio, pcm: null }
 
   const contentType = response.headers.get("content-type") ?? ""
@@ -75,13 +55,6 @@ export async function synthesizeOpenRouter(
   return { audio, pcm: { rate, channels } }
 }
 
-/**
- * A WAV header for joined PCM, so a browser can play it.
- *
- * The rate is never guessed: a wrong one plays the voice at the wrong pitch and speed,
- * and it is absent from the declared parameters, so it comes from the response that
- * carried the samples.
- */
 export function wrapPcmAsWav(pcm: Buffer, rate: number, channels: number): Buffer {
   const header = Buffer.alloc(44)
   const bytesPerSample = 2
@@ -90,7 +63,7 @@ export function wrapPcmAsWav(pcm: Buffer, rate: number, channels: number): Buffe
   header.write("WAVE", 8, "ascii")
   header.write("fmt ", 12, "ascii")
   header.writeUInt32LE(16, 16)
-  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(1, 20)
   header.writeUInt16LE(channels, 22)
   header.writeUInt32LE(rate, 24)
   header.writeUInt32LE(rate * channels * bytesPerSample, 28)
@@ -102,7 +75,6 @@ export function wrapPcmAsWav(pcm: Buffer, rate: number, channels: number): Buffe
   return Buffer.concat([header, pcm])
 }
 
-/** OpenRouter reports errors as `{ error: { message } }`; fall back to the raw body. */
 function providerReason(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as { error?: { message?: string } }

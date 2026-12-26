@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { readWav, WavError } from "./wav.js"
 
-/** A canonical 16-bit PCM WAV, with optional extra chunks before `data`. */
 function wav(
   frames: number[][],
   sampleRate = 16000,
@@ -18,7 +17,7 @@ function wav(
 
   buffer.write("fmt ", 12, "ascii")
   buffer.writeUInt32LE(16, 16)
-  buffer.writeUInt16LE(1, 20) // PCM
+  buffer.writeUInt16LE(1, 20)
   buffer.writeUInt16LE(channels, 22)
   buffer.writeUInt32LE(sampleRate, 24)
   buffer.writeUInt32LE(sampleRate * channels * 2, 28)
@@ -56,20 +55,16 @@ describe("readWav", () => {
   })
 
   it("averages channels rather than taking the first", () => {
-    // A phone recording one side quietly keeps its level this way.
     const { samples } = readWav(
       wav([
         [32766, 0],
         [0, 0],
       ]),
     )
-    // Averaged this is 0.5; taking the first channel alone would give 1.0.
     expect(samples[0]).toBeCloseTo(0.5, 3)
   })
 
   it("walks past a chunk between fmt and data", () => {
-    // A LIST chunk of metadata legitimately sits there, and reading at a fixed 44-byte
-    // offset would transcribe it as audio.
     const { samples } = readWav(wav([[16384]], 16000, { id: "LIST", bytes: 10 }))
     expect(Array.from(samples)).toEqual([0.5])
   })
@@ -91,7 +86,7 @@ describe("readWav", () => {
 
   it("refuses a format that is not 16-bit PCM", () => {
     const float = wav([[0]])
-    float.writeUInt16LE(3, 20) // IEEE float
+    float.writeUInt16LE(3, 20)
     expect(() => readWav(float)).toThrow(/16-bit PCM/)
   })
 })

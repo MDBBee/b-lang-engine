@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { splitMarkdownBlocks } from "./blocks.js"
 
-/**
- * The splitter decides what a stored translation pair describes, and the view holds a copy
- * of the same rule. Drift is silent — the English simply sits under the wrong Finnish — so
- * the cases that must and must not split are pinned here.
- */
 describe("splitMarkdownBlocks", () => {
   it("gives each dialogue turn its own block", () => {
     const dialogue = [

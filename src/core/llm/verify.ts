@@ -1,16 +1,3 @@
-/**
- * Verify a catalogue model's capabilities in two stages.
- *
- *  1. Declare — one free, unauthenticated GET to OpenRouter's model list, reading
- *     `supported_parameters` and pricing. This is the provider's *claim*.
- *  2. Probe — a real minimal call per capability that *proves* the claim. Each probe
- *     is one attempt with a tiny token budget; the admin triggers it explicitly.
- *
- * A probe that is throttled (429) or hits a server error (5xx) returns "inconclusive",
- * never "fail": a transient blip must not blacklist a capable model. Everything else
- * that does not produce the expected output — including OpenRouter's definitive
- * "404 no endpoints support these parameters" — is a real "fail".
- */
 import OpenAI from "openai"
 import { eq, isNull, or } from "drizzle-orm"
 import { db } from "../database/index.js"
@@ -27,14 +14,6 @@ import {
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 const OPENROUTER_TTS_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modality=speech"
 const OPENROUTER_TTS_DEDICATED_URL = "https://openrouter.ai/api/v1/audio/speech/models"
-/**
- * The only listing that names transcription models.
- *
- * Measured 2026-12-23: the main `/models` list holds 488 entries and **none** of them is a
- * transcription model, under any `input_modality` or `output_modality` filter, while this
- * one holds 40. So an `audio-stt` row declared against the main list is refused as
- * `MODEL_NOT_LISTED`, which is what kept the category out of the admin panel.
- */
 const OPENROUTER_STT_MODELS_URL = "https://openrouter.ai/api/v1/audio/transcriptions/models"
 
 type Modality = string | { type?: string }
@@ -47,7 +26,6 @@ type OpenRouterModel = {
   architecture?: { input_modalities?: Modality[] }
   input_modalities?: Modality[]
   supported_parameters?: string[]
-  /** Present on 371 of 475 entries; see declaredFrom for which field is read and why. */
   reasoning?: { default_enabled?: boolean; default_effort?: string; mandatory?: boolean }
   output_modalities?: Array<{
     type?: string
@@ -56,7 +34,6 @@ type OpenRouterModel = {
 }
 
 export type DeclaredCapabilities = {
-  /** Display name and vendor, from OpenRouter's "Vendor: Name" title. */
   label: string
   vendor: string
   declaredToolCalling: boolean
@@ -66,7 +43,6 @@ export type DeclaredCapabilities = {
   pricingIn: string | null
   pricingOut: string | null
   contextWindow: number | null
-  /** Voices and formats declared by the dedicated TTS endpoint (audio-tts only). */
   declaredTtsParams: { voices: string[]; formats: string[] } | null
 }
 
@@ -90,25 +66,13 @@ export class VerifyError extends Error {
   }
 }
 
-/**
- * Classify a probe error as a real "fail" or an unproven "inconclusive".
- *
- * Only OpenRouter's definitive "no endpoints can handle these parameters" (a 404) is
- * a clean capability refusal → fail. A 429, a 5xx, a provider-side 422 "Provider
- * returned error" (400 or 422), a timeout, or a network error are all transient or
- * provider-specific: the capability is unproven, not disproven, so returning "fail"
- * would wrongly blacklist a model that works elsewhere. These are "inconclusive".
- */
 function verdictForError(error: unknown): ProbeVerdict {
   const status = (error as { status?: number } | null)?.status
   const message = error instanceof Error ? error.message : String(error)
 
   if (status === 404 || /no endpoints|no allowed providers/i.test(message)) return "fail"
-  // OpenRouter's wrapper for an upstream rejection, seen as both 400 and 422. It is one
-  // provider refusing this request (possibly our tiny probe input), not a statement
-  // that the model lacks the capability.
   if (/provider returned error/i.test(message)) return "inconclusive"
-  if (status === undefined) return "inconclusive" // network failure, no HTTP status
+  if (status === undefined) return "inconclusive"
   if (status === 408 || status === 409 || status === 422 || status === 429) return "inconclusive"
   if (status >= 500 && status < 600) return "inconclusive"
   return "fail"
@@ -118,7 +82,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** One unauthenticated GET returning every model OpenRouter lists for the given application. */
 export async function fetchOpenRouterModels(
   application: LlmApplication = "text-vision",
 ): Promise<OpenRouterModel[]> {
@@ -134,22 +97,11 @@ export async function fetchOpenRouterModels(
       if (!response.ok) continue
       const payload = (await response.json()) as { data?: OpenRouterModel[] }
       if (payload.data?.length) return payload.data
-    } catch {
-      // try the next endpoint
-    }
+    } catch {}
   }
   throw new VerifyError("OpenRouter model list answered no data.", "DECLARE_FAILED", 502)
 }
 
-/**
- * The dedicated speech listing — the only one that declares voices.
- *
- * The two listings carry different things and neither is a superset. Measured:
- * `?output_modality=speech` has 43 entries including the `:free` routing variants but
- * **0** declaring voices, while `/audio/speech/models` has 39 entries, no `:` suffixes,
- * and **34** declaring voices. So labels and pricing come from the first and voices from
- * this one, matched by base id.
- */
 async function fetchDedicatedSpeechModels(): Promise<OpenRouterModel[]> {
   const response = await fetch(OPENROUTER_TTS_DEDICATED_URL)
   if (!response.ok)
@@ -158,7 +110,6 @@ async function fetchDedicatedSpeechModels(): Promise<OpenRouterModel[]> {
   return payload.data ?? []
 }
 
-/** Stage 1: read the provider's declared capabilities from OpenRouter's public list. */
 export async function declareModel(
   value: string,
   application: LlmApplication = "text-vision",
@@ -180,22 +131,6 @@ export async function declareModel(
   return declared
 }
 
-/**
- * The ids to try when looking a catalogue model up on the speech endpoint, narrowest
- * first.
- *
- * Catalogue ids name a routing variant; the speech endpoint names the base model and
- * **no id on it carries a `:` suffix**, so matching on the full id never found anything
- * and every model declared no voices at all. Two layers have to come off, and they are
- * different things:
- *
- * - `:free` — the routing suffix. `heygen/heygen-voice-1-turbo:free` needs only this.
- * - a trailing `-free` in the slug itself. `fish-audio/s2.1-pro-free:free` is listed as
- *   `fish-audio/s2.1-pro`, so without this Fish still declared nothing.
- *
- * Tried in order, so a model genuinely named `…-free` matches itself before the
- * shortened form is considered.
- */
 function lookupIds(value: string): string[] {
   const base = value.split(":")[0]
   const withoutFree = base.replace(/-free$/, "")
@@ -209,17 +144,6 @@ function enumValues(params: Record<string, unknown> | undefined, name: string): 
   return Array.isArray(values) ? values.filter((v): v is string => typeof v === "string") : []
 }
 
-/**
- * The voices and formats a speech model declares.
- *
- * Read from the dedicated list endpoint. The per-model URL
- * (`/audio/speech/models/<id>`) is **not** used: it answers 404 even for a model that
- * demonstrably works, which is what made this look unavailable.
- *
- * `voices` is empty for a model whose `voice` parameter is typed `unknown` rather than an
- * enum — Fish Audio takes a reference id from the caller's own voice library instead of a
- * fixed set, so an empty list here means "ask the provider", not "no voices".
- */
 async function declaredSpeechParams(
   value: string,
 ): Promise<DeclaredCapabilities["declaredTtsParams"]> {
@@ -242,7 +166,6 @@ async function declaredSpeechParams(
   return { voices: enumValues(record, "voice"), formats: enumValues(record, "response_format") }
 }
 
-/** Read one OpenRouter list entry into the columns the catalogue stores. */
 function modalityTypes(modalities: Modality[] | undefined): string[] {
   return (modalities ?? [])
     .map((entry) => (typeof entry === "string" ? entry : (entry?.type ?? "")))
@@ -254,8 +177,6 @@ function declaredFrom(
   value: string,
   application: LlmApplication = "text-vision",
 ): DeclaredCapabilities {
-  // The dedicated TTS endpoint nests supported_parameters under output_modalities;
-  // the filtered catalog exposes them at the top level.
   const topLevelParams = model.supported_parameters ?? []
   const nestedParams = (model.output_modalities ?? []).flatMap((entry) =>
     entry?.supported_parameters &&
@@ -271,7 +192,6 @@ function declaredFrom(
   const inputModalities = modalityTypes(
     model.architecture?.input_modalities ?? model.input_modalities,
   )
-  // OpenRouter titles read "OpenAI: GPT-4o-mini"; fall back to the id prefix.
   const [titleVendor, ...titleRest] = (model.name ?? "").split(": ")
   const hasVendor = titleRest.length > 0
   return {
@@ -280,19 +200,6 @@ function declaredFrom(
     declaredToolCalling: params.includes("tools"),
     declaredStructuredOutputs: params.includes("structured_outputs"),
     declaredVision: inputModalities.includes("image"),
-    // Does this model think when nothing asks it to? That is the question worth answering,
-    // because no caller here sends a `reasoning` parameter, so the default is what gets
-    // billed.
-    //
-    // `reasoning.default_enabled` is the provider's own answer and is preferred over
-    // `supported_parameters`, which only says the model *accepts* the parameter. Measured
-    // on 2026-12-09: google/gemma-4-26b-a4b-it accepts `reasoning` and reports
-    // `default_enabled: false`, so the parameter alone marks a model as thinking that does
-    // not. An effort of "none" is the same statement by the other field.
-    //
-    // The fallback matters too: nvidia/nemotron-3.5-super-vl reports `{mandatory: false}`
-    // with no `default_enabled`, and openrouter/free (a router) has no reasoning object at
-    // all, so for those the accepted parameter is the only signal there is.
     declaredReasoning:
       model.reasoning?.default_effort === "none"
         ? false
@@ -304,7 +211,6 @@ function declaredFrom(
   }
 }
 
-/** Stage 2: prove each capability with one real call. TTS models skip chat probes. */
 async function probeTts(
   value: string,
   declared: DeclaredCapabilities | null,
@@ -313,8 +219,6 @@ async function probeTts(
   const params = declared?.declaredTtsParams
   const voices = params?.voices ?? []
   const formats = params?.formats ?? []
-  // The same preference the synthesiser uses, so a passing probe proves the call the app
-  // will actually make: mp3 where offered, otherwise pcm, which is wrapped as WAV.
   const voice = voices[0]
   const format = formats.includes("mp3")
     ? "mp3"
@@ -359,9 +263,6 @@ export async function probeModel(
   declared?: DeclaredCapabilities,
 ): Promise<ProbeResult> {
   const notes: Record<string, string> = {}
-  // A transcription model is never probed. Every probe here is a chat call, which such a
-  // model fails by being one — and a "fail" on a model that transcribes perfectly well is
-  // worse than no verdict, because it reads as a broken model rather than an untested one.
   if (application === "audio-stt") {
     notes.transcription = "Transcription models are not probed; test one by dictating."
     return {
@@ -433,7 +334,7 @@ async function probeTools(
       notes.toolCalling = "No tool call returned."
       return "fail"
     }
-    JSON.parse(call.function.arguments) // a malformed args string is a fail, not a crash
+    JSON.parse(call.function.arguments)
     return "pass"
   } catch (error) {
     notes.toolCalling = messageOf(error)
@@ -447,8 +348,6 @@ async function probeStructuredOutputs(
   notes: Record<string, string>,
 ): Promise<ProbeVerdict> {
   try {
-    // Matches real generation: json_schema + OpenRouter's require_parameters, so a
-    // provider that silently drops response_format is caught here, not in production.
     const body = {
       model,
       max_tokens: 64,
@@ -492,8 +391,6 @@ async function probeVision(
   model: string,
   notes: Record<string, string>,
 ): Promise<ProbeVerdict> {
-  // A 2x2 solid red PNG. We verify the model *accepts* image input and answers; we
-  // cannot reliably verify what it saw across every model, so this is a weaker proof.
   const redPng =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEElEQVR42mNk+M9QzwAEjAwAEWkCUvnt7qAAAAAASUVORK5CYII="
   try {
@@ -550,11 +447,6 @@ async function probeStreaming(
   }
 }
 
-/**
- * Declare then probe one model and persist every column, stamping `declaredAt` and
- * `probedAt`. Returns the updated row. `probeNotes` keeps the reason for any
- * fail/inconclusive so an admin can see why.
- */
 export async function verifyModel(value: string): Promise<LlmModel> {
   const [existing] = await db.select().from(llmModels).where(eq(llmModels.value, value)).limit(1)
   if (!existing) throw new VerifyError("Model not found.", "NOT_FOUND", 404)
@@ -592,28 +484,6 @@ export async function verifyModel(value: string): Promise<LlmModel> {
   return updated
 }
 
-/**
- * Fill in the provider's declared capabilities for models that have never been
- * declared, so the catalogue reflects what the provider says without an admin having
- * to press Verify on each row.
- *
- * `declaredAt IS NULL` is the marker for "never declared". The seven seeded models
- * were inserted by migration 0011 rather than through `createModel`, so they never ran
- * stage 1 and sat at the column defaults — `declaredToolCalling` false — which read as
- * "this model cannot use tools" rather than "nobody has asked yet".
- *
- * Only stage 1 runs here: it is one unauthenticated GET for the whole list, needs no
- * API key and spends nothing. Probing is left to the admin's explicit Verify, because
- * that costs real inference per model.
- *
- * Rows already declared are left alone, so this never overwrites an admin's Verify.
- *
- * **One exception, and it is why `declaredReasoning` is nullable.** A column added after
- * a row was declared would never be filled by the rule above, so every existing model
- * would read as "does not think". A row that is declared but whose `declaredReasoning` is
- * null therefore gets *that column only* — nothing else on it is rewritten, so an admin's
- * Verify still stands. Any future declared column wants the same treatment.
- */
 export async function declareUndeclaredModels(): Promise<{
   declared: string[]
   missing: string[]
@@ -647,14 +517,11 @@ export async function declareUndeclaredModels(): Promise<{
     }
     const capabilities = declaredFrom(entry, value, app)
 
-    // Already declared, and here only for the null column: fill that and nothing else.
     if (declaredAt) {
       await db
         .update(llmModels)
         .set({ declaredReasoning: capabilities.declaredReasoning, updatedAt: now })
         .where(eq(llmModels.value, value))
-      // Cleared per row rather than once after the loop: a throw partway through leaves
-      // the earlier writes landed, and a missed clear would hide them for the full hour.
       forgetModelCatalogue()
       filledReasoning.push(value)
       continue

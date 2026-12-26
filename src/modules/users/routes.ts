@@ -7,7 +7,6 @@ import { getUserTests } from "../tests/sessions.service.js"
 
 const router = Router()
 
-/** Every route is admin-only. */
 router.use(requireAuth, requireAdmin)
 
 const listQuerySchema = z.object({ q: z.string().trim().max(200).optional() })
@@ -19,7 +18,6 @@ router.get("/", async (req: AuthRequest, res: Response) => {
 
 const idSchema = z.string().min(1)
 
-/** The test sessions one user has started, for an admin looking into their progress. */
 router.get("/:id/tests", async (req: AuthRequest, res: Response) => {
   const id = idSchema.parse(req.params.id)
   const target = await service.findUser(id)
@@ -40,10 +38,6 @@ router.patch("/:id", async (req: AuthRequest, res: Response) => {
   res.json({ user: await service.updateUser(req.user!.id, id, input) })
 })
 
-/**
- * Block an account. The duration is a word (`1h`…`unlimited`); the engine works out when
- * it lifts, and signs the person out by deleting their sessions.
- */
 router.post("/:id/block", async (req: AuthRequest, res: Response) => {
   const id = idSchema.parse(req.params.id)
   const input = blockUserSchema.parse(req.body)

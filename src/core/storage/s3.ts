@@ -26,10 +26,6 @@ const s3Client = new S3Client({
     accessKeyId: env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
   },
-  // The SDK defaults to WHEN_SUPPORTED, which signs `x-amz-checksum-crc32` into
-  // every presigned PUT. Presigning has no body, so the value is the CRC32 of
-  // zero bytes (`AAAAAA==`) and S3 refuses the browser's real body with a 400.
-  // Measured with scripts/tmp-s3-cors-preflight.ts.
   requestChecksumCalculation: "WHEN_REQUIRED",
 })
 
@@ -71,24 +67,6 @@ export async function uploadBuffer(
   }
 }
 
-/**
- * A short-lived URL the browser may PUT one file to.
- *
- * **`contentLength` is part of the signature, and that is the point.** The caller
- * validates a declared size against a maximum, and before this the number was then
- * thrown away: the signed URL constrained only the content type, so a client that
- * declared one byte could upload fifty gigabytes to the bucket and the project paid for
- * it. S3 now rejects any body that is not exactly this long, so the limit is enforced by
- * the store rather than trusted from the client.
- *
- * Both headers are named in `signableHeaders` deliberately. The presigner force-adds
- * `content-type` to its *unsignable* set, and `getCanonicalHeaders` in
- * `@smithy/signature-v4` lets `signableHeaders` override that — so listing them here is
- * what actually gets them signed. `content-length` is not in `ALWAYS_UNSIGNABLE_HEADERS`,
- * so it signs cleanly.
- *
- * The browser sets both headers itself for a `File` body, so callers need no change.
- */
 export async function getUploadUrl(
   key: string,
   contentType: string,
@@ -178,17 +156,6 @@ export async function downloadBuffer(key: string): Promise<Buffer> {
   }
 }
 
-/**
- * Removes an object, and says so when it cannot.
- *
- * Deleting an object must never block the database delete that prompted it: an object that
- * is already gone, or a transient S3 failure, should not leave a user unable to remove
- * their own content. But the failure must not be swallowed either — this bucket has no
- * `s3:ListBucket`, so nothing can ever sweep what gets left behind, and a log line is the
- * only trace an orphan leaves.
- *
- * `context` names what the key was, since the key itself is a hash for audio.
- */
 export async function forgetFile(key: string, context: string): Promise<void> {
   try {
     await deleteFile(key)

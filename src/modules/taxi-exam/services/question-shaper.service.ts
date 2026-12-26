@@ -6,7 +6,6 @@ import type { z } from "zod"
 import type { TaxiExamCorpusSource } from "./knowledge-base.service.js"
 import { resolveSources, verifyEvidence } from "./knowledge-base.service.js"
 
-/** Compare question text ignoring case, accents of spacing and punctuation. */
 export function normalizeStem(text: string): string {
   return text
     .normalize("NFKC")
@@ -17,12 +16,6 @@ export function normalizeStem(text: string): string {
 
 const optionIds = ["A", "B", "C", "D"] as const
 
-/**
- * Turn a validated model answer into a stored question.
- *
- * Shared by the cloud and local paths so both get the same grounding check and
- * the same answer-key-preserving shuffle.
- */
 export async function shapeQuestion(options: {
   sectionId: TaxiExamSectionId
   question: z.infer<typeof generatedTaxiExamQuestionSchema>
@@ -31,8 +24,6 @@ export async function shapeQuestion(options: {
   const { sectionId, question, sources } = options
   const resolved = await resolveSources(question.sourceReferences, sources, sectionId)
 
-  // Strict grounding: every corpus citation must be carried by its own file. A
-  // faithful paraphrase passes; an unsupported claim fails the whole question.
   const verified = await Promise.all(
     resolved.sources.map(async (source): Promise<TaxiExamQuestionSource> => {
       if (source.type !== "corpus" || !source.path) return source

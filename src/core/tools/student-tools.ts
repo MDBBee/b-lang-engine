@@ -1,18 +1,3 @@
-/**
- * The tools a student's agent may use on that student's own data.
- *
- * Every one is `access: "owner"`: any signed-in user may call it, and the engine route it
- * dispatches to checks row ownership itself, so the agent reaches exactly the rows the
- * person chatting with it could reach in the browser — no more. That is why these need no
- * admin guard and no identity of their own.
- *
- * Contrast `TAXI_BANK_TOOLS`, which are admin-only because the taxi-exam bank is *shared*:
- * one edit there changes the question for every learner. Lecture, vocabulary and test rows
- * belong to one student, so the blast radius of a mistake is their own account.
- *
- * This module must stay database-free, like `registry.ts` — the MCP server imports the
- * catalogue with no `DATABASE_URL`.
- */
 import { z } from "zod"
 import type { ToolDefinition } from "./registry.js"
 import { updateTestQuestionSchema } from "../../modules/tests/validation.js"
@@ -21,7 +6,6 @@ import { SUBTESTS } from "../../modules/tests/validation.js"
 
 const uuid = z.uuid()
 
-/** Tool names here that only read. Merged into the registry's read-only set. */
 export const STUDENT_READ_ONLY = [
   "list_my_lectures",
   "get_my_lecture",
@@ -34,7 +18,6 @@ export const STUDENT_READ_ONLY = [
 ] as const
 
 export const STUDENT_TOOLS: ToolDefinition[] = [
-  // ---- reading the student's material and shared defaults ---------------------------
   {
     name: "list_my_lectures",
     title: "List my lectures",
@@ -134,7 +117,6 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     request: (args) => ({ method: "GET", path: `/api/tests/${q(args.testId as string)}` }),
   },
 
-  // ---- changing the student's own material ------------------------------------------
   {
     name: "update_my_tutorial",
     title: "Edit my lesson",
@@ -172,8 +154,6 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     request: ({ testId, questionId, ...changes }) => ({
       method: "PATCH",
       path: `/api/tests/${q(testId as string)}/questions/${q(questionId as string)}`,
-      // Re-parsed so a call carrying only ids is refused here, with the schema's own
-      // message, rather than reaching the engine as an empty update.
       body: updateTestQuestionSchema.parse(changes),
     }),
     extract: (payload) => field(payload, "question"),
@@ -241,8 +221,6 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
       "Build a new practice test from one of the student's lectures or an admin default. Spends OpenRouter credits, so ask before using it unprompted.",
     inputSchema: {
       lectureId: uuid,
-      // An array, matching the engine's schema: one skill is a single-skill test and
-      // several is a mixed one, divided evenly across them.
       skills: z.array(z.enum(SUBTESTS)).min(1),
       level: z.enum(["normal", "hard"]).optional(),
       questionCount: z.number().int().min(1).max(21).optional(),
@@ -250,7 +228,6 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     request: (args) => ({ method: "POST", path: "/api/tests", body: args }),
   },
 
-  // ---- removing the student's own material ------------------------------------------
   {
     name: "delete_my_lecture",
     title: "Delete one of my lectures",
@@ -262,7 +239,6 @@ export const STUDENT_TOOLS: ToolDefinition[] = [
     ].join(" "),
     inputSchema: { lectureId: uuid },
     request: (args) => ({ method: "DELETE", path: `/api/lectures/${q(args.lectureId as string)}` }),
-    // The engine answers 204, so report what went.
     extract: (_payload, args) => ({ deleted: args.lectureId }),
   },
   {

@@ -27,8 +27,6 @@ export async function saveGeneratedQuestionsToBank(
         ),
       )
     const existingIds = new Set(existingIdRows.map((row) => row.questionId))
-    // Whole-bank scope: a repeat is keyed on the stem alone, across every section and
-    // difficulty, so the same question as "hard" in another section is still a repeat.
     const existingRows = await tx
       .select({ question: taxiExamQuestionBank.question })
       .from(taxiExamQuestionBank)
@@ -37,16 +35,12 @@ export async function saveGeneratedQuestionsToBank(
       existingRows.map((row) => stemKey((row.question as TaxiExamQuestion).finnish)),
     )
 
-    // Tail guard: the last ten words of the stem, scoped to section + difficulty, so a
-    // question that ends the same way as one already saved at this difficulty is a repeat.
-    // Cheap enough to run on every save, and the same tail is still allowed as "hard".
     const taken = await takenTails(
       tx,
       [...new Set(questions.map((question) => question.topic))],
       difficulty,
     )
 
-    // A repeat must not discard the whole batch, so duplicates are skipped and reported.
     const seenStems = new Set<string>()
     const toInsert: { question: TaxiExamQuestion; tail: string }[] = []
     const skipped: {
@@ -67,8 +61,6 @@ export async function saveGeneratedQuestionsToBank(
         skipped.push({ questionId: question.id, reason: "duplicate_in_batch" })
         continue
       }
-      // Checked against the same set the accepted questions are added to, so a repeat
-      // inside this batch is caught as well as one already in the bank.
       const tail = questionTail(question.finnish)
       const scope = tailKey(question.topic, difficulty, tail)
       if (taken.has(scope)) {
@@ -131,8 +123,6 @@ export async function getTaxiExamBankSections() {
   }))
 }
 
-/** Approved questions per section, split by difficulty, so an exam can be sized. */
-
 export async function getTaxiExamBankAvailability() {
   const rows = await db
     .select({
@@ -163,12 +153,6 @@ export async function getTaxiExamBankAvailability() {
     }
   })
 }
-
-/**
- * Build an exam of the requested shape from the approved bank questions.
- * Returns the shortfall when the bank cannot cover the request, so the user
- * decides whether to start a smaller exam.
- */
 
 export async function createBankExam(
   userId: string,
@@ -236,18 +220,6 @@ export async function createBankExam(
     )
   }
 
-  // Numbered per person, so two exams of the same length are told apart. The library
-  // shows this title as the card's heading, and every set built the same way was called
-  // the same thing. An ordinal rather than a clock: the engine runs in UTC, so a
-  // server-formatted time would read wrong for a Finnish user, and the count is what a
-  // person would say themselves.
-  //
-  // `count + 1` is unique only because **nothing deletes a `taxi_exam_sets` row** —
-  // verified: there is no `delete(taxiExamSets)` anywhere in `src`, and history deletion
-  // removes an *attempt*, not the set. So the count only ever grows. **Adding a delete
-  // path breaks this**: deleting set 1 of three makes the next set "Taxi practice 3"
-  // alongside the live one. Take the highest number already used instead, not the count.
-  // Nothing keys on the title, so the damage would be a confusing list, not a fault.
   const [made] = await db
     .select({ value: count() })
     .from(taxiExamSets)

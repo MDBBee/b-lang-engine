@@ -4,10 +4,6 @@ import { logDevelopmentEvent } from "../logging.js"
 const EMBEDDING_MODEL = "openai/text-embedding-3-small"
 const BATCH_SIZE = 100
 
-/**
- * Embed texts with OpenRouter. Returns null when embeddings are unavailable, so
- * callers can fall back instead of failing a whole generation run.
- */
 export async function createEmbeddings(texts: string[]): Promise<number[][] | null> {
   if (!env.OPENROUTER_API_KEY || texts.length === 0) return null
 

@@ -11,7 +11,6 @@ import { ensureTaxiLecture, getTaxiLecture } from "../services/lecture.service.j
 
 const router = Router()
 
-// Admin-only routes for generation and bank management
 router.get("/options", requireAuth, requireAdmin, (req, res) => generation.getOptions(req, res))
 router.get("/bank/questions", requireAuth, requireAdmin, (req, res) => bank.listQuestions(req, res))
 router.post("/bank/questions", requireAuth, requireAdmin, (req, res) =>
@@ -24,7 +23,6 @@ router.get("/bank/duplicates", requireAuth, requireAdmin, (req, res) =>
 router.post("/bank/questions/generate", requireAuth, requireAdmin, (req, res) =>
   bank.generateQuestions(req, res),
 )
-// Literal paths before the ":id" routes below, or Express matches them as an id.
 router.get("/bank/questions/pending-review", requireAuth, requireAdmin, (req, res) =>
   bank.listPendingReview(req, res),
 )
@@ -56,9 +54,6 @@ router.get("/bank/sections", requireAuth, (req, res) => attempt.listBankSections
 router.get("/bank/summary", requireAuth, requireAdmin, (req, res) =>
   attempt.listBankSummary(req, res),
 )
-// Queued generation: answers with a job id so the run survives navigation. This replaced a
-// streaming "/generate" that held the connection open for the whole run; that route was
-// removed on 2026-12-21 once this one was confirmed to be the only caller's path.
 router.post("/generate/queue", requireAuth, requireAdmin, (req, res) =>
   generation.generateQueued(req, res),
 )
@@ -67,7 +62,6 @@ router.post("/local/question", requireAuth, requireAdmin, (req, res) =>
   generation.appendLocalQuestion(req, res),
 )
 
-// Help endpoint - available to all authenticated users
 router.post(
   "/sets/:setId/questions/:questionId/help",
   requireAuth,
@@ -84,9 +78,6 @@ router.post(
   },
 )
 
-// Taxi exam lecture: one shared study lecture read by everyone, prepared by admins. The
-// lesson itself is served, generated, edited and translated through the ordinary
-// /lectures/:id/tutorial routes — this only resolves the single shared row and creates it.
 router.get("/lecture", requireAuth, async (_req: AuthRequest, res) => {
   res.json(await getTaxiLecture())
 })
@@ -94,7 +85,6 @@ router.post("/lecture", requireAuth, requireAdmin, async (req: AuthRequest, res)
   res.json(await ensureTaxiLecture(req.user!.id))
 })
 
-// Learner routes for attempts
 router.post("/bank/exams", requireAuth, enforceRoleLimit("taxi-exam"), (req, res) =>
   attempt.startBankExam(req, res),
 )

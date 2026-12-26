@@ -30,7 +30,6 @@ import { completeTest, evaluateTestStream } from "./completion.service.js"
 
 const router = Router()
 
-// POST /api/tests/stream - Generate a test, reporting progress over SSE
 router.post(
   "/stream",
   requireAuth,
@@ -42,7 +41,6 @@ router.post(
   },
 )
 
-// DELETE /api/tests/stream - Stop the run this student has in flight
 router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   if (!cancelRun(req.user!.id)) {
     res.status(404).json({ error: "No test is being generated.", code: "NO_ACTIVE_RUN" })
@@ -51,7 +49,6 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   res.status(204).end()
 })
 
-// POST /api/tests - Generate a new test
 router.post(
   "/",
   requireAuth,
@@ -67,7 +64,6 @@ router.post(
   },
 )
 
-// GET /api/tests/:id - Get test with questions
 router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   const testId = req.params.id as string
   const userId = req.user!.id
@@ -76,7 +72,6 @@ router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json(result)
 })
 
-// PATCH /api/tests/:id/answers - Save answers
 router.patch("/:id/answers", requireAuth, async (req: AuthRequest, res: Response) => {
   const testId = req.params.id as string
   const userId = req.user!.id
@@ -86,20 +81,11 @@ router.patch("/:id/answers", requireAuth, async (req: AuthRequest, res: Response
   res.json(result)
 })
 
-// POST /api/tests/:id/retake - Reset a test session and all of its answers/reviews
 router.post("/:id/retake", requireAuth, async (req: AuthRequest, res: Response) => {
   const result = await retakeTest(req.params.id as string, req.user!.id)
   res.json(result)
 })
 
-/**
- * POST /api/tests/:id/regenerate-audio - Throw away this test's recordings and make them
- * again.
- *
- * Its own route rather than a flag on `/retake`: retake sends no body today, and this one
- * spends real CPU or a real bill, so it carries the model-call rate limit the other
- * synthesis routes carry. Retaking without it stays free.
- */
 router.post(
   "/:id/regenerate-audio",
   requireAuth,
@@ -110,7 +96,6 @@ router.post(
   },
 )
 
-// GET /api/tests - Get all user tests (optionally filtered by lectureId)
 router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id
   const query = historyQuerySchema.parse(req.query)
@@ -118,7 +103,6 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json({ tests })
 })
 
-// POST /api/tests/:id/complete - Auto-score and mark test as completed
 router.post("/:id/complete", requireAuth, async (req: AuthRequest, res: Response) => {
   const testId = req.params.id as string
   const userId = req.user!.id
@@ -127,7 +111,6 @@ router.post("/:id/complete", requireAuth, async (req: AuthRequest, res: Response
   res.json(result)
 })
 
-// POST /api/tests/:id/evaluate-stream - SSE streaming evaluation for open_ended questions
 router.post(
   "/:id/evaluate-stream",
   requireAuth,
@@ -140,7 +123,6 @@ router.post(
   },
 )
 
-// PATCH /api/tests/:id/questions/:questionId - Correct a question in your own test
 router.patch("/:id/questions/:questionId", requireAuth, async (req: AuthRequest, res: Response) => {
   const testId = req.params.id as string
   const questionId = req.params.questionId as string
@@ -157,7 +139,6 @@ router.patch("/:id/questions/:questionId", requireAuth, async (req: AuthRequest,
   res.json(result)
 })
 
-// POST /api/tests/:id/questions/:questionId/retry - Clear one answer and its review
 router.post(
   "/:id/questions/:questionId/retry",
   requireAuth,
@@ -172,7 +153,6 @@ router.post(
   },
 )
 
-// POST /api/tests/:id/questions/:questionId/review - Review one answer mid-test
 router.post(
   "/:id/questions/:questionId/review",
   requireAuth,
@@ -186,8 +166,6 @@ router.post(
   },
 )
 
-// POST /api/tests/:id/questions/:questionId/audio - Finnish audio for a listening question
-// POST, not GET: a cache miss spends about ten seconds of CPU synthesising the script.
 router.post(
   "/:id/questions/:questionId/audio",
   requireAuth,
@@ -204,7 +182,6 @@ router.post(
   },
 )
 
-// POST /api/tests/:id/questions/:questionId/feedback-translation - English of one review
 router.post(
   "/:id/questions/:questionId/feedback-translation",
   requireAuth,
@@ -219,12 +196,10 @@ router.post(
   },
 )
 
-// POST /api/tests/:id/start-shared - take an admin template as your own copy
 router.post("/:id/start-shared", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json({ test: await startSharedTest(req.params.id as string, req.user!.id) })
 })
 
-// PATCH /api/tests/:id/shared - admin only: share this test with every user, or stop
 const sharedSchema = z.object({ isDefault: z.boolean() })
 
 router.patch("/:id/shared", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {

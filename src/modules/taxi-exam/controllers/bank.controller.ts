@@ -12,9 +12,6 @@ import {
 } from "../validators/index.js"
 import * as bank from "../services/bank.service.js"
 
-/** Admin management of the shared question bank. */
-
-/** GET /api/taxi-exam/bank/questions - One section, newest first. */
 export async function listQuestions(req: AuthRequest, res: Response) {
   const parsed = bankQuestionListQuerySchema.safeParse(req.query)
   if (!parsed.success) {
@@ -31,7 +28,6 @@ export async function listQuestions(req: AuthRequest, res: Response) {
   res.json({ questions })
 }
 
-/** GET /api/taxi-exam/bank/sources - Corpus passages to ground a new question. */
 export async function listSources(req: AuthRequest, res: Response) {
   const parsed = bankSourcesQuerySchema.safeParse(req.query)
   if (!parsed.success) {
@@ -46,7 +42,6 @@ export async function listSources(req: AuthRequest, res: Response) {
   })
 }
 
-/** POST /api/taxi-exam/bank/questions - Save one agent-written question. */
 export async function createQuestion(req: AuthRequest, res: Response) {
   const parsed = createBankQuestionSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -65,7 +60,6 @@ export async function createQuestion(req: AuthRequest, res: Response) {
   res.status(201).json(result)
 }
 
-/** POST /api/taxi-exam/bank/questions/generate - Generate straight into the bank. */
 export async function generateQuestions(req: AuthRequest, res: Response) {
   const parsed = generateBankQuestionsSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -79,13 +73,11 @@ export async function generateQuestions(req: AuthRequest, res: Response) {
   res.status(201).json(result)
 }
 
-/** GET /api/taxi-exam/bank/questions/:id - One question by UUID. */
 export async function getQuestion(req: AuthRequest, res: Response) {
   const question = await bank.getQuestionById(req.params.id as string)
   res.json({ question })
 }
 
-/** GET /api/taxi-exam/bank/sections/:sectionId/questions/at/:position - By 1-based position. */
 export async function getQuestionAt(req: AuthRequest, res: Response) {
   const sectionParsed = taxiExamSectionIdSchema.safeParse(req.params.sectionId)
   if (!sectionParsed.success) {
@@ -96,7 +88,6 @@ export async function getQuestionAt(req: AuthRequest, res: Response) {
   res.json({ question })
 }
 
-/** PATCH /api/taxi-exam/bank/questions/:id - Correct one question. */
 export async function updateQuestion(req: AuthRequest, res: Response) {
   const parsed = updateBankQuestionSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -110,13 +101,11 @@ export async function updateQuestion(req: AuthRequest, res: Response) {
   res.json({ question })
 }
 
-/** POST /api/taxi-exam/bank/questions/:id/help - English help, generated on demand. */
 export async function questionHelp(req: AuthRequest, res: Response) {
   const help = await bank.questionHelp(req.params.id as string, req.user!.id)
   res.json({ help })
 }
 
-/** GET /api/taxi-exam/bank/duplicates - Audit exact and near-duplicate questions. */
 export async function findDuplicates(req: AuthRequest, res: Response) {
   const parsed = taxiExamSectionIdSchema.optional().safeParse(req.query.sectionId)
   if (!parsed.success) {
@@ -126,7 +115,6 @@ export async function findDuplicates(req: AuthRequest, res: Response) {
   res.json({ duplicates: await bank.findDuplicates(parsed.data) })
 }
 
-/** GET /api/taxi-exam/bank/questions/pending-review - The review queue. */
 export async function listPendingReview(req: AuthRequest, res: Response) {
   const parsed = bankPendingReviewQuerySchema.safeParse(req.query)
   if (!parsed.success) {
@@ -139,7 +127,6 @@ export async function listPendingReview(req: AuthRequest, res: Response) {
   res.json(await bank.listPendingReview(parsed.data.sectionId, parsed.data.limit))
 }
 
-/** POST /api/taxi-exam/bank/questions/reviewed - Clear the tags on several questions. */
 export async function markManyReviewed(req: AuthRequest, res: Response) {
   const parsed = bankMarkManyReviewedSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -152,13 +139,11 @@ export async function markManyReviewed(req: AuthRequest, res: Response) {
   res.json(await bank.markManyReviewed(parsed.data.questionIds))
 }
 
-/** POST /api/taxi-exam/bank/questions/:id/reviewed - Clear the needs-review tag. */
 export async function markReviewed(req: AuthRequest, res: Response) {
   const question = await bank.markReviewed(req.params.id as string)
   res.json({ question })
 }
 
-/** DELETE /api/taxi-exam/bank/questions/:id - Remove one question. */
 export async function deleteQuestion(req: AuthRequest, res: Response) {
   await bank.deleteQuestion(req.params.id as string)
   res.status(204).send()

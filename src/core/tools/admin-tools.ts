@@ -1,31 +1,7 @@
-/**
- * Tools that let an admin look across other users' accounts.
- *
- * These are the one place where the `owner` rule is deliberately overridden: every other
- * tool reaches only the caller's own rows, because the route derives the user from the
- * session. Here the admin names someone else, and `requireAdmin` on `/api/users/*` is what
- * keeps that from being everyone's privilege.
- *
- * Read-only on purpose. Changing a role and deleting an account exist on the same router
- * but are not offered as tools — an irreversible action on another person's account should
- * be taken by a human in the admin UI, not proposed by a model.
- *
- * Deliberately not in `TAXI_BANK_TOOLS`: the external MCP server curates the shared
- * question bank and has no business reading the user table.
- *
- * Database-free, like the rest of the catalogue.
- */
 import { z } from "zod"
 import type { ToolDefinition } from "./registry.js"
 import { field, q } from "./helpers.js"
 
-/**
- * Trim a user row to what the task needs.
- *
- * Email, avatar and verification state are dropped: tool results are sent to OpenRouter as
- * part of the next prompt, so anything kept here leaves the server. A name, an id and the
- * activity counts are enough to find someone and see what they have been doing.
- */
 function publicUser(row: unknown): unknown {
   if (!row || typeof row !== "object") return row
   const user = row as Record<string, unknown>
@@ -38,7 +14,6 @@ function publicUser(row: unknown): unknown {
   }
 }
 
-/** Tool names here that only read. Merged into the registry's read-only set. */
 export const ADMIN_READ_ONLY = ["find_users", "list_user_tests"] as const
 
 export const ADMIN_TOOLS: ToolDefinition[] = [

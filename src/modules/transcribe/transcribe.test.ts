@@ -38,8 +38,6 @@ describe("spoken", () => {
 })
 
 describe("transcribeQuerySchema", () => {
-  // `auto` asked the bundled Whisper model to detect the language. Both went on
-  // 2026-12-23, so it is now an ordinary invalid code rather than a special one.
   it("refuses auto, which is no longer a language the app can be asked for", () => {
     expect(() => transcribeQuerySchema.parse({ lang: "auto" })).toThrow()
   })
@@ -49,8 +47,6 @@ describe("transcribeQuerySchema", () => {
   })
 
   it("refuses a code that is neither two letters nor auto", () => {
-    // `au` is what slicing "auto" to two characters produces, and it parses — which is why
-    // `transcribeRecording` sends the word whole. A nonsense code must still be refused.
     expect(() => transcribeQuerySchema.parse({ lang: "automatic" })).toThrow()
   })
 })

@@ -1,12 +1,3 @@
-/**
- * End-to-end check of the revocable share model, against the live database.
- *
- * For each of the three kinds: accept, use it, revoke, prove it stops working, re-share
- * and prove the recipient's work came back. Plus the regression that matters most — that
- * un-publishing a public template leaves the copies people already took alone.
- *
- * Everything it creates is deleted at the end.
- */
 import { and, eq, inArray } from "drizzle-orm"
 import { db } from "../src/core/database/index.js"
 import {
@@ -62,7 +53,6 @@ async function offerAndAccept(kind: "lecture" | "test" | "taxi-set", contentId: 
 }
 
 try {
-  // ============ LECTURE: read, revoked, restored ============
   console.log("\n--- lecture ---")
   const lecture = await offerAndAccept("lecture", LECTURE)
   check("accepted lecture is readable", (await verifyLectureAccess(recipient.id, LECTURE)) === true)
@@ -103,7 +93,6 @@ try {
     (await verifyLectureAccess(recipient.id, LECTURE)) === true,
   )
 
-  // ============ TEST: answer, revoked, answers restored ============
   console.log("\n--- test ---")
   const test = await offerAndAccept("test", TEST)
   copyId = test.result.openId
@@ -162,7 +151,6 @@ try {
     restored.questions.find((q) => q.id === first.id)?.userAnswer === "revoke-test-answer",
   )
 
-  // ============ TAXI SET: attempt in place, revoked ============
   console.log("\n--- taxi exam set ---")
   const taxi = await offerAndAccept("taxi-set", TAXI_SET)
   check(
@@ -210,7 +198,6 @@ try {
     .where(eq(taxiExamAttempts.id, taxiAttemptId))
   check("the attempt itself was not destroyed", Boolean(attemptRow))
 
-  // ============ REGRESSION: a public template's copies are untouched ============
   console.log("\n--- public template regression ---")
   await setTestShared(TEST, true)
   const publicCopy = await (
@@ -225,12 +212,9 @@ try {
     `copy ${publicCopy.id} visible=${visibleAfter.some((t) => t.id === publicCopy.id)}`,
   )
 } finally {
-  // --- clean up ---
   await setTestShared(TEST, false).catch(() => undefined)
   await db.delete(contentShares).where(inArray(contentShares.id, created))
   if (taxiAttemptId) await db.delete(taxiExamAttempts).where(eq(taxiExamAttempts.id, taxiAttemptId))
-  // Every session the recipient holds against this template: the share copy and the
-  // public-template copy the regression check took.
   await db
     .delete(testSessions)
     .where(and(eq(testSessions.userId, recipient.id), eq(testSessions.templateId, TEST)))

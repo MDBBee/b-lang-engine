@@ -26,8 +26,6 @@ describe("composeScenarioName", () => {
     const name = composeScenarioName(description)
     expect(name.endsWith("…")).toBe(true)
     expect(name.length).toBeLessThanOrEqual(61)
-    // Every word kept is a whole word: the stem must be followed by a space in the
-    // original, which is what rules out a cut through the middle of one.
     const stem = name.slice(0, -1)
     expect(description.startsWith(`${stem} `)).toBe(true)
   })
@@ -41,8 +39,6 @@ describe("composeScenarioName", () => {
   })
 
   it("falls back to a usable name when the description is only whitespace", () => {
-    // The schema refuses an empty description, so this is a floor and not a path a
-    // request can reach — but a name is a NOT NULL column and must never be empty.
     expect(composeScenarioName("   ")).toBe("Scenario")
   })
 })
@@ -64,9 +60,6 @@ describe("skill lists", () => {
   })
 
   it("divides the three preset counts evenly across every pickable skill", () => {
-    // Why the dialog still offers 7, 14 and 21 as its presets rather than 5, 10 and 15:
-    // a student who ticks every skill must not find one of them given twice the
-    // questions of another. Any other number is typeable now, and does not divide.
     for (const count of [7, 14, 21]) {
       const counts = allocateSkillCounts(count, SUBTESTS)
       expect(Object.values(counts)).toHaveLength(SUBTESTS.length)
@@ -75,8 +68,6 @@ describe("skill lists", () => {
   })
 
   it("hands a typed count's remainder out one question at a time", () => {
-    // The count is any number from 1 to 21 now, so most of them leave a remainder. It
-    // goes out one apiece rather than all to one skill, and the total is still exact.
     const counts = allocateSkillCounts(10, SUBTESTS)
     const given = Object.values(counts)
     expect(given.reduce((sum, n) => sum + n, 0)).toBe(10)
@@ -194,9 +185,6 @@ describe("createTestSchema skills", () => {
   })
 
   it("has no preset count that fails to cover every skill", () => {
-    // The smallest preset is 7 and there are 7 skills, so ticking every box still gives
-    // each of them a question. The guard matters more than it used to: a typed count
-    // CAN now be smaller than the selection, which the next test is about.
     for (const questionCount of [7, 14, 21] as const) {
       const result = createTestSchema.safeParse({ ...base, skills: SUBTESTS, questionCount })
       expect(result.success).toBe(true)
@@ -210,9 +198,6 @@ describe("createTestSchema skills", () => {
   })
 
   it("accepts any whole count from 1 to 21 and refuses the rest", () => {
-    // What the literal union used to refuse: a student who wants one question to drill
-    // one thing. The ceiling is 21 because that is the largest count ever generated in
-    // one streamed call.
     for (const questionCount of [1, 2, 5, 13, 21]) {
       const result = createTestSchema.safeParse({ ...base, skills: ["reading"], questionCount })
       expect(result.success).toBe(true)
@@ -241,8 +226,6 @@ describe("sessionSubtestFor", () => {
   })
 
   it('stores any mix as "all", which is what makes the per-question skill authoritative', () => {
-    // completion.service reads "all" as "take each question's own skill"; any other value
-    // would be treated as the whole session's skill and mis-score every question in it.
     expect(sessionSubtestFor(["reading", "writing"])).toBe("all")
     expect(sessionSubtestFor(MIXED_SKILLS)).toBe("all")
   })
@@ -269,11 +252,6 @@ describe("allocateSkillCounts over a selection", () => {
 
 describe("skill level columns", () => {
   it("gives every skill at least one real column on progress_summary", () => {
-    // The guard against the bug this replaced: a level column built as `${subtest}Level`
-    // produced "listening-speakingLevel", which is not a column. Drizzle keeps the key
-    // but builds its SET clause from the table's own columns, so the statement came out
-    // as `UPDATE progress_summary SET WHERE ...` and Postgres rejected it — meaning a
-    // listening-speaking test could be taken but never completed.
     const columns = new Set(Object.keys(getTableColumns(progressSummary)))
     for (const skill of SUBTESTS) {
       const mapped = SKILL_LEVEL_COLUMNS[skill]

@@ -24,10 +24,6 @@ export function countPlannedQuestions(counts: TaxiExamSectionCounts) {
   return Object.values(counts).reduce((total, count) => total + count, 0)
 }
 
-/**
- * Split a total across weighted parts with the largest-remainder method, so the
- * result always adds up to the total.
- */
 export function allocateByWeights(total: number, weights: number[]): number[] {
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0)
   if (total <= 0 || weightSum <= 0) return weights.map(() => 0)
@@ -48,10 +44,6 @@ export function allocateByWeights(total: number, weights: number[]): number[] {
   return counts
 }
 
-/**
- * Section counts for an exam. Without manual counts the official exam weights
- * (15/15/10/10/10) decide the split.
- */
 export function resolveSectionCounts(
   total: number,
   manual?: Partial<Record<TaxiExamSectionId, number>>,

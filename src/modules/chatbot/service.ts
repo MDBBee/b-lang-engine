@@ -25,14 +25,6 @@ import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
 import { getUserSettings, savedChatModel } from "../settings/service.js"
 
-/**
- * The status belongs here, not on the route.
- *
- * `/prepare-local` answered 409 for anything that was not `INVALID_CONTEXT_FILES` and
- * `/message` answered 404 for the same set, so a missing lecture was a 409 on one route
- * and a 404 on the other. Carrying the status on the error settles it once: the two
- * routes raise the same failures and now report them the same way.
- */
 export class ChatbotError extends Error {
   constructor(
     message: string,
@@ -57,8 +49,6 @@ async function buildContext(
       .where(
         and(
           eq(lectures.id, input.lectureId),
-          // Read gate, so it matches getUserLectures: own, public, or privately accepted.
-          // A recipient who can read the lesson can ask about the lesson.
           or(
             eq(lectures.userId, userId),
             eq(lectures.isDefault, true),
@@ -117,8 +107,6 @@ async function buildContext(
     throw new ChatbotError("Context files require a lecture", "INVALID_CONTEXT_FILES")
   }
 
-  // Attached items are an explicit user choice, so they survive skipContext, which
-  // only suppresses the lecture-file context. This path is independent of lectures.
   if (input.contextItems?.length) {
     context.items = input.contextItems
   }
@@ -137,16 +125,13 @@ async function buildContext(
   return hasContext ? context : undefined
 }
 
-/** How many times in one message the model may call tools before it must answer. */
 const MAX_TOOL_ROUNDS = 3
 
-/** How much of a tool result is fed back to the model. */
 const TOOL_RESULT_LIMIT = 20000
 
 export type ChatUser = {
   id: string
   role: string
-  /** The caller's cookie header, forwarded when the chatbot runs a tool via loopback. */
   cookie: string
 }
 
@@ -171,23 +156,13 @@ export async function streamChatMessage(
     ? settings.defaultModel
     : availableModels[0]
 
-  // What the user saved, which is not always what answers: `getUserSettings` replaces a
-  // model the catalogue no longer offers them, and the line above replaces one missing
-  // from the chat list. Both were silent, so a withdrawn or locked model looked like
-  // the chat simply behaving differently.
   const requested = await savedChatModel(user.id, user.role)
   const switched = requested !== null && requested !== model ? requested : null
 
-  // Tools go only to models whose tool-calling probe passed, and only the ones this
-  // user's role allows — a non-admin is never offered an admin tool. Mutating tools
-  // are declared so the model can *propose* one; they are never run without a Confirm.
   const toolCapable = new Set(await getToolCallingChatModels())
   const offeredTools = toolsForRole(user.role, { includeWrites: true })
   const declarations = toolDeclarations(offeredTools)
 
-  // One message, one model: the one the user chose. Answering from a substitute hides
-  // why the bank went missing, and any ordering here would shift whenever an admin adds,
-  // removes or re-probes a model. A failure names the model and says what to do instead.
   const toolSummary = offeredTools.map((tool) => ({
     name: tool.name,
     title: tool.title,
@@ -229,8 +204,6 @@ export async function streamChatMessage(
       enabled: toolsEnabled,
       names: toolsEnabled ? offeredTools.map((tool) => tool.name) : [],
     })
-    // One warning, not two: the view holds a single notice, so a second `send` would
-    // overwrite the first and hide whichever mattered more.
     const notices = [
       switched
         ? `${switched} is no longer available, so ${model} answered instead.` +
@@ -318,8 +291,6 @@ export async function streamChatMessage(
       for (const call of calls) {
         const title = findTool(call.name)?.title ?? call.name
 
-        // A mutating tool is proposed, never run here: the turn ends and nothing
-        // happens until the user clicks Confirm, which posts it back to /tools/execute.
         if (!isReadOnlyTool(call.name)) {
           send("tool_proposal", {
             id: call.id,
@@ -383,7 +354,6 @@ export async function streamChatMessage(
       return
     }
 
-    // A turn that ends in a proposal legitimately carries no prose.
     if (!accumulatedContent && !proposed) {
       throw new LLMError("No content generated", "CHATBOT_EMPTY_RESPONSE")
     }
@@ -425,11 +395,6 @@ export async function streamChatMessage(
   }
 }
 
-/**
- * What to tell the user when their model fails. The model is named because the remedy is
- * theirs — switch models in settings — and the causes need different actions, so they
- * must not collapse into one "all models failed". Retries have already happened by here.
- */
 function describeModelFailure(model: string, error: Error): { code: string; message: string } {
   if (isQuotaError(error)) {
     return {
@@ -469,8 +434,6 @@ export async function prepareLocalChat(userId: string, input: SendMessageInput) 
 
   return {
     model: settings.defaultModel,
-    // Ollama runs in the browser, so a tool loop would mean the browser executing
-    // tools. Out of scope: the local path declares none, and the panel says so.
     toolsEnabled: false,
     messages: [
       {
@@ -486,11 +449,6 @@ export async function prepareLocalChat(userId: string, input: SendMessageInput) 
   }
 }
 
-/**
- * A result that does not fit is reported, not cut. Slicing JSON mid-structure hands the
- * model invalid data it cannot recognise as incomplete: it then invents the ids it could
- * not see and calls back with them. Being told to ask for less is recoverable.
- */
 function oversizedNotice(name: string, chars: number): string {
   return JSON.stringify({
     error:
@@ -502,7 +460,6 @@ function oversizedNotice(name: string, chars: number): string {
   })
 }
 
-/** Best-effort parse for display and confirmation; malformed JSON becomes {}. */
 function safeToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = raw.trim() ? JSON.parse(raw) : {}
@@ -514,15 +471,6 @@ function safeToolArguments(raw: string): Record<string, unknown> {
   }
 }
 
-/**
- * Run a tool the user confirmed in the chat panel.
- *
- * It goes through the same registry executor as every other door, so the admin check,
- * the schema validation and the result shape are identical whether the caller was
- * Claude Code over MCP or the in-app bot. The browser never calls the bank endpoints
- * directly for this — that would put write logic in the browser and give the two doors
- * different paths to the same delete.
- */
 export async function runConfirmedTool(user: ChatUser, input: ExecuteToolInput): Promise<unknown> {
   return executeTool(input.name, input.arguments ?? {}, {
     userId: user.id,

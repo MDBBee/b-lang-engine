@@ -1,17 +1,3 @@
-/**
- * Proves the two in-memory read caches: the `llm_models` catalogue in
- * `core/llm/catalogue.ts` and the `app_settings` rows in `core/settings-cache.ts`.
- *
- * Neither `pnpm typecheck` nor the 174 unit tests reach either one — nothing there touches
- * a database — so this is the only check that a read hits the cache, that a write clears
- * it, and that the rewritten readers (`findModel`, `settingsRow`)
- * still answer correctly now that they read cached rows.
- *
- * Read-only. It calls the two `forget…` functions, which drop rows from memory and write
- * nothing, so it is safe against the live database.
- *
- * Run: `pnpm tsx scripts/tmp-read-caches.ts`
- */
 import {
   findModel,
   forgetModelCatalogue,
@@ -32,13 +18,10 @@ function check(label: string, ok: boolean, detail: string) {
 
 console.log("\n--- llm_models catalogue ---")
 
-// A second read is served from memory. Reference identity is the proof: the query builds a
-// new array every time, so the same array can only mean no query ran.
 const first = await listModels()
 const second = await listModels()
 check("second read is cached", first === second, `${first.length} models, same array reference`)
 
-// A write clears it. Every `llm_models` write calls this, so this stands in for one.
 forgetModelCatalogue()
 const third = await listModels()
 check(
@@ -47,9 +30,6 @@ check(
   `re-read returned a new array of ${third.length} models`,
 )
 
-// `findModel` answers from those rows. `apiKeyEnv` is the field that matters most:
-// `apiKeyFor` reads it on every model call, and a wrong answer calls a model on the
-// wrong account's key.
 const sample = third[0]
 const found = await findModel(sample.value)
 check(
@@ -63,11 +43,9 @@ check(
   "an unknown id returns null rather than throwing",
 )
 
-// The in-flight guard: a read that began before a write must not store its stale rows
-// afterwards, or with an hour-long window that entry outlives the change it missed.
 forgetModelCatalogue()
 const inFlight = listModels()
-forgetModelCatalogue() // the write lands while the query is still open
+forgetModelCatalogue()
 const stale = await inFlight
 check(
   "a write during a read is not cached as fresh",
@@ -100,8 +78,6 @@ check(
   adminFirst ? "re-read returned a new row object" : "still absent, re-read from the database",
 )
 
-// Absence is cached as its own state. 50 reads of a row that does not exist must cost no
-// queries: 50 round trips to Neon could not finish in this budget.
 const absentKey = "__cache_probe_absent__"
 const coldStart = Date.now()
 const absent = await cachedSettingsRow(absentKey)

@@ -1,18 +1,3 @@
-/**
- * The local transcription path end to end, without a browser or a running engine.
- *
- * Piper speaks, the result is written as a WAV exactly as the view's encoder would, and
- * `readWav` + `transcribeLocally` read it back — so this exercises the same two modules a
- * real request does. Run it rather than booting a second engine: a boot runs
- * `recoverInterruptedJobs()` and would fail the live engine's jobs.
- *
- *   pnpm tsx scripts/tmp-stt-check.ts
- *
- * Prints the transcript, peak resident memory and the worst event-loop delay seen while
- * decoding. The last of those is the point: `decodeAsync` must keep the API answering, and
- * the synchronous `decode` does not — Piper's own `generateAsync` was measured at 53ms
- * against 6931ms for `generate`, and this path has the same trap.
- */
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import { createRequire } from "node:module"
 import { readFileSync, rmSync } from "node:fs"
@@ -25,7 +10,6 @@ import { env } from "../src/core/config.js"
 const require = createRequire(import.meta.url)
 const sherpa = require("sherpa-onnx-node")
 
-/** Peak resident memory so far, in MB. */
 const peak = () => Math.round(process.resourceUsage().maxRSS / 1024)
 
 const SENTENCE =
@@ -54,8 +38,6 @@ async function main() {
   const spoken = tts.generate({ text: SENTENCE, sid: 0, speed: 1.0 })
   const afterPiper = peak()
 
-  // Written and read back as a file so `readWav` parses real bytes, which is the half of
-  // this path that only the browser otherwise exercises.
   const file = resolve(tmpdir(), `stt-check-${process.pid}.wav`)
 
   for (const seconds of [spoken.samples.length / spoken.sampleRate, MAX_SECONDS - 5]) {

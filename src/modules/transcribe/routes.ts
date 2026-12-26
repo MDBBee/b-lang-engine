@@ -8,18 +8,8 @@ import { transcribeQuerySchema } from "./validation.js"
 
 const router = Router()
 
-/**
- * How long a recording may be, as bytes.
- *
- * The browser caps the recording by time, so this is the backstop rather than the limit a
- * speaker meets. It is a route-level parser because the app-wide `express.json` 2mb limit
- * governs JSON alone, and audio arrives as raw bytes — base64 in a JSON body would cost a
- * third more for nothing.
- */
 const audioBody = express.raw({ type: "audio/*", limit: "8mb" })
 
-// POST /api/transcribe - text for one recording, for browsers that cannot recognise
-// speech themselves. The body is the audio; its content type says which format.
 router.post(
   "/",
   requireAuth,
@@ -43,22 +33,6 @@ router.post(
   },
 )
 
-/**
- * Whether the bundled transcriber is busy, asked **before** a recording is made.
- *
- * It exists because the browser cannot transcribe a recording after the fact: the Web
- * Speech API listens to a live microphone, not to a blob. So a student who would rather
- * not wait for a full queue has to be offered their browser's own recognition *before*
- * they speak, which means the question has to be answerable without uploading anything.
- *
- * Advisory, not a reservation. A slot may free or fill between this answer and the upload,
- * and nothing is held: the gate is still what decides, and a caller that waits is never
- * refused.
- *
- * `requireAuth` and no rate limit of its own — beyond the session check it reads two
- * numbers off a queue, querying nothing and loading no model (`stt/gate.ts` imports
- * nothing but `p-queue`).
- */
 router.get("/queue", requireAuth, (_req: AuthRequest, res: Response) => {
   const { limit, active, waiting } = sttGateState()
   res.json({ limit, active, waiting, busy: active >= limit })

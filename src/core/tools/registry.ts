@@ -1,18 +1,3 @@
-/**
- * The single catalogue of taxi-bank tools, declared once and used by two front doors:
- *
- *  - the external MCP server (`src/mcp/`), which calls the engine over
- *    HTTP with an admin's bearer token;
- *  - the in-app chatbot (increment 7), which runs inside a logged-in request and calls
- *    the bank service directly.
- *
- * Both share the *interface* here — name, description, input schema, access level — so a
- * tool cannot exist for one door and not the other. Execution differs by door: this file
- * carries only the HTTP mapping the MCP needs (`request` + `extract`). The in-app runners
- * live in a separate module so this one stays importable with **no database** — the MCP
- * server starts with no DATABASE_URL, and `validators` (imported below) is DB-free, so
- * this file must not import anything that pulls in `core/config` or `core/database`.
- */
 import { z } from "zod"
 import {
   generatedTaxiExamQuestionSchema,
@@ -22,12 +7,10 @@ import { ADMIN_READ_ONLY, ADMIN_TOOLS } from "./admin-tools.js"
 import { STUDENT_READ_ONLY, STUDENT_TOOLS } from "./student-tools.js"
 import { field, q, query } from "./helpers.js"
 
-/** The access ladder: auth < owner < admin. Matches the engine's own route guards. */
 export type ToolAccess = "auth" | "owner" | "admin"
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
-/** How the MCP door turns a validated tool call into one engine HTTP request. */
 export type ToolRequest = { method: HttpMethod; path: string; body?: unknown }
 
 export type ToolDefinition = {
@@ -35,18 +18,11 @@ export type ToolDefinition = {
   title: string
   description: string
   access: ToolAccess
-  /** A Zod raw shape for `McpServer.registerTool`; omitted for a no-argument tool. */
   inputSchema?: z.ZodRawShape
-  /** Map validated args to the engine call the MCP door makes. */
   request: (args: Record<string, unknown>) => ToolRequest
-  /** Shape the engine's JSON into the tool result. Identity when omitted. */
   extract?: (payload: unknown, args: Record<string, unknown>) => unknown
 }
 
-/**
- * Tools that only read. Everything else mutates and needs an explicit user Confirm in
- * the chat panel, so this split is policy, not a hint.
- */
 const READ_ONLY = new Set<string>([
   "list_sections",
   "list_questions",
@@ -62,13 +38,6 @@ export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY.has(name)
 }
 
-/**
- * Tools whose effect cannot be undone. Declared here, beside the read-only set, so the
- * policy lives with the catalogue rather than being guessed from a name prefix in the UI.
- *
- * The Confirm card shows these differently: a student confirming a delete sees only an id
- * in the arguments, which tells them nothing about what they are losing.
- */
 const DESTRUCTIVE = new Set<string>([
   "delete_question",
   "delete_my_lecture",
@@ -80,23 +49,10 @@ export function isDestructiveTool(name: string): boolean {
   return DESTRUCTIVE.has(name)
 }
 
-/**
- * The access ladder, matching the engine's route guards. `owner` needs only a signed-in
- * user here because the services check row ownership themselves (and return 404 on a
- * miss, so existence is never confirmed).
- */
 export function toolAllowed(access: ToolAccess, role: string): boolean {
   return access === "admin" ? role === "admin" : true
 }
 
-/**
- * Every tool the in-app door knows: the shared taxi bank (admin), the caller's own data
- * (owner), and the cross-user admin reads. A function, not a const, because
- * `TAXI_BANK_TOOLS` is declared below.
- *
- * The external MCP server deliberately keeps importing `TAXI_BANK_TOOLS` alone — it signs
- * in as an admin to curate the shared bank and has no student session to act for.
- */
 export function allTools(): ToolDefinition[] {
   return [...TAXI_BANK_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS]
 }
@@ -105,12 +61,6 @@ export function findTool(name: string): ToolDefinition | undefined {
   return allTools().find((tool) => tool.name === name)
 }
 
-/**
- * The tools a user of this role may be offered. A non-admin is never shown an admin
- * tool, and writes are withheld unless asked for — the model should not propose what
- * the user cannot do. This is the *offering* rule; `executeTool` re-checks on the way
- * in, because that is the trust boundary.
- */
 export function toolsForRole(role: string, options: { includeWrites: boolean }): ToolDefinition[] {
   return allTools().filter(
     (tool) =>
@@ -125,12 +75,6 @@ const optionSchema = z.object({
   rationale: z.string().min(1).max(1000),
 })
 
-/**
- * The listing projection: who a question is and what state it is in, without the answers,
- * rationales or sources. A section's full text runs to six figures of characters, which no
- * chat context can read, so a list that carried it was truncated into invalid JSON and the
- * reader guessed. get_question reads one question in full.
- */
 function summariseBankQuestion(row: unknown): unknown {
   if (!row || typeof row !== "object") return row
   const entry = row as Record<string, unknown>
@@ -177,8 +121,6 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
       path: `/api/taxi-exam/bank/questions${query({
         sectionId: args.sectionId as string,
         difficulty: args.difficulty as string | undefined,
-        // Bounded by default: a section runs to dozens of questions, and no task needs
-        // all of them at once. Page through deliberately, or ask a narrower question.
         limit: String(typeof args.limit === "number" ? args.limit : 20),
         offset: typeof args.offset === "number" ? String(args.offset) : undefined,
       })}`,
@@ -310,7 +252,6 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
     inputSchema: {
       sectionId: taxiExamSectionIdSchema,
       difficulty: difficultySchema,
-      // The engine's own schema, so the advertised shape is the enforced one.
       question: generatedTaxiExamQuestionSchema,
     },
     request: (args) => ({ method: "POST", path: "/api/taxi-exam/bank/questions", body: args }),
@@ -415,7 +356,6 @@ export const TAXI_BANK_TOOLS: ToolDefinition[] = [
       method: "DELETE",
       path: `/api/taxi-exam/bank/questions/${q(args.questionId as string)}`,
     }),
-    // The engine answers 204; the MCP has always reported the id it removed.
     extract: (_payload, args) => ({ deleted: args.questionId }),
   },
 ]

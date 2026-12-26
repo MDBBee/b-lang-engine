@@ -1,20 +1,3 @@
-/**
- * Proves the Pro role end to end against the real database, without booting a second
- * engine: the role limits, the model lock, and a Pro's own model settings.
- *
- * It imports the app's own services, so what it exercises is exactly what a route would.
- *
- * **It is safe to rerun on a live database.** Everything it touches is either its own
- * throwaway account — created here, and removed in the `finally` along with the
- * `app_settings` row that has no foreign key to cascade it — or a real row whose previous
- * value is read first and written back afterwards. It never leaves a cap or a lock that
- * was not already there, and never removes one that was.
- *
- * **Let it finish.** The restore is a `finally`, which a killed process never reaches —
- * piping this to `head` closes the pipe, Node takes `SIGPIPE`, and the `pro` caps are left
- * as the run set them. Measured on 2026-12-08, with a real cap left at 0/hour. Redirect to
- * a file and read that instead.
- */
 import { and, eq, sql } from "drizzle-orm"
 import { db } from "../src/core/database/index.js"
 import { appSettings, llmModels, roleLimits, user } from "../src/core/database/schema.js"
@@ -48,9 +31,6 @@ console.log("caps already set:", JSON.stringify(await listRoleLimits()))
 
 const [anAdmin] = await db.select({ id: user.id }).from(user).where(eq(user.role, "admin")).limit(1)
 
-// A throwaway pro account, so the refusal path is exercised for real without touching
-// anybody's own. Its `user_usage` row cascades away with it; `app_settings` does not have
-// a foreign key, so that row is deleted by hand below.
 const TEMP_PRO_ID = "tmp-role-limit-check-pro"
 async function removeTempPro() {
   await db.delete(appSettings).where(eq(appSettings.userId, TEMP_PRO_ID))
@@ -64,13 +44,8 @@ await db.insert(user).values({
   role: "pro",
 })
 
-// Every cap really stored for this role, so the whole row can be put back as it was: the
-// row save below writes all three activities at once.
 const capsBefore = await db.select().from(roleLimits).where(eq(roleLimits.role, "pro"))
 
-// Cleared before the assertions, which need a known baseline — an admin may well have set
-// real caps for this role, and "no cap means no limit" cannot be checked against one.
-// Everything above is read-only, so the restore in the `finally` has the whole snapshot.
 await db.delete(roleLimits).where(eq(roleLimits.role, "pro"))
 
 try {
@@ -78,7 +53,6 @@ try {
     ok("an admin has no limit state", (await limitState(anAdmin.id, "test")) === null)
   }
 
-  // ---- the limits ----
   ok("an uncapped activity reports nothing", (await limitState(TEMP_PRO_ID, "lecture")) === null)
 
   await setRoleLimit({ role: "pro", activity: "test", maxCount: 0, window: "hour" })
@@ -126,7 +100,6 @@ try {
     (await limitState(TEMP_PRO_ID, "lecture")) === null,
   )
 
-  // ---- a pro's own model settings ----
   const inherited = await getUserSettings(TEMP_PRO_ID)
   const [appRow] = await db
     .select()
@@ -140,11 +113,9 @@ try {
   )
   ok("the row it reports is the pro's own id", inherited.userId === TEMP_PRO_ID)
 
-  // Exactly what the "Your models" panel posts back: the whole settings object.
   const parsed = updateSettingsSchema.safeParse(inherited)
   ok("the panel's own payload validates", parsed.success, JSON.stringify(parsed.error?.issues?.[0]))
 
-  // A partial save, as the tutor chat panel sends: the unsent fields must not reset.
   await updateUserSettings(TEMP_PRO_ID, {
     defaultProvider: inherited.defaultProvider,
     defaultModel: inherited.defaultModel,
@@ -163,7 +134,6 @@ try {
   )
   ok("and keeps the generate model", saved.generateModel === inherited.generateModel)
 
-  // ---- the row save: three caps, one window, one request ----
   const row = await setRoleLimits({
     role: "pro",
     window: "week",
@@ -189,14 +159,12 @@ try {
   )
   ok("the cleared one is unlimited again", (await limitState(TEMP_PRO_ID, "taxi-exam")) === null)
 
-  // ---- the lock ----
   const locks = (proLocked: boolean, userLocked: boolean) => ({ proLocked, userLocked })
   ok("a model open to pro is offered to a pro", offeredTo(locks(false, true), "pro"))
   ok("and not to a user it is locked against", !offeredTo(locks(false, true), "user"))
   ok("a model locked against pro is not offered to a pro", !offeredTo(locks(true, false), "pro"))
   ok("a locked model is still offered to an admin", offeredTo(locks(true, true), "admin"))
 
-  // Not the app's own selection: saving that is "no choice" and is always allowed.
   const chatModel = (await getModelsForTask("chatbot")).find(
     (model) => model.value !== appRow?.defaultModel,
   )
@@ -234,8 +202,6 @@ try {
     }
   }
 } finally {
-  // Put this role's caps back exactly as they were found: clear every activity this run
-  // may have written, then restore whatever was really there.
   for (const activity of ["lecture", "test", "taxi-exam"] as const) {
     await setRoleLimit({ role: "pro", activity, maxCount: null, window: "hour" })
   }

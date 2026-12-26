@@ -54,8 +54,6 @@ export async function completeTest(testId: string, userId: string) {
 
   const questions = await db.select().from(testQuestions).where(eq(testQuestions.sessionId, testId))
 
-  // A test finishes only once every question has an answer and a mark. The gate lives
-  // here as well as in the UI, so it holds for anything calling the API directly.
   const unanswered = questions.filter((q) => !q.userAnswer?.trim() && !q.isSkipped)
   if (unanswered.length > 0) {
     throw new TestError(
@@ -65,9 +63,6 @@ export async function completeTest(testId: string, userId: string) {
     )
   }
 
-  // An open-ended answer has no correct string to compare against, so its mark comes from
-  // a review. Until the student asks for one, the question is unscored and the test is not
-  // finished. Everything else is scored below, against its correct answer.
   const unreviewed = questions.filter(
     (q) => !q.isSkipped && isReviewable(q.questionType) && q.feedback === null,
   )
@@ -83,8 +78,6 @@ export async function completeTest(testId: string, userId: string) {
   let correctCount = 0
 
   for (const question of questions) {
-    // A reviewed question already carries the examiner's mark; re-scoring it here would
-    // replace that with the 0 `scoreQuestion` gives every open-ended answer.
     const score = question.isSkipped
       ? 0
       : isReviewable(question.questionType)
@@ -106,12 +99,9 @@ export async function completeTest(testId: string, userId: string) {
     .where(eq(testSessions.id, testId))
     .returning()
 
-  // 50 for finishing, 10 per correct answer. The second addXP here paid the per-answer
-  // bonus twice, because `completed.score` and `correctCount` are the same number.
   await addXP(userId, 50 + correctCount * 10)
   await recordActivity(userId)
 
-  // An "all" test feeds every skill it actually covered, not a skill called "all".
   const skills: Subtest[] =
     test.subtest === "all"
       ? [
@@ -167,7 +157,6 @@ export async function evaluateTestStream(
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
 
-  // Evaluating an answer is generated feedback, not chat, so it follows the generate model.
   const models = await generationModels(userId, "evaluation")
 
   for (let i = 0; i < questions.length; i++) {
@@ -182,14 +171,10 @@ export async function evaluateTestStream(
     )
 
     let feedback = ""
-    // On an "all" test the session says "all", which would make the examiner prompt read
-    // "Evaluate this all answer"; the question knows its own skill.
     const skill = (question.subtest as Subtest | null) ?? (test.subtest as Subtest)
 
     for (const model of models) {
       try {
-        // Cached by API key. Not wrapped in executeWithRetry: a retry after the first
-        // chunk has reached the browser would append a second answer to the first.
         const client = LLMClientFactory.getInstance().getClient(await apiKeyFor(model))
         feedback = await streamEvaluation(
           client,
@@ -199,9 +184,6 @@ export async function evaluateTestStream(
           question.question,
           question.userAnswer || "",
           res,
-          // A heard question is marked against what was said, not against its wording
-          // alone. Withheld on every other skill, so a writing prompt that carries a
-          // passage is not described to the examiner as a recording.
           isHeardSkill(skill)
             ? { passage: question.passage, reference: question.correctAnswer }
             : undefined,
@@ -219,9 +201,6 @@ export async function evaluateTestStream(
           )
           continue
         }
-        // The response is already streaming, so the route's JSON error handler cannot
-        // run: an SSE error event is the only way the browser hears about this at all,
-        // instead of the stream going quiet mid-answer.
         return failStream(res, error instanceof Error ? error.message : "Evaluation failed")
       }
     }
@@ -235,7 +214,6 @@ export async function evaluateTestStream(
   res.end()
 }
 
-/** Report a failure that happened after the SSE headers went out, then close the stream. */
 function failStream(res: Response, message: string): void {
   res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`)
   res.end()
@@ -308,12 +286,3 @@ async function streamEvaluation(
   })
   return feedback
 }
-
-/**
- * Correct one question in the student's own test.
- *
- * Scoped to a test the caller owns, and refused once the test is scored — editing the
- * correct answer after the fact would leave `testSessions.score` describing a question
- * that no longer exists. A missing test and someone else's test are the same 404, so
- * the response never confirms a test exists.
- */

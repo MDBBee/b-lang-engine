@@ -1,10 +1,3 @@
-/**
- * Proves the wsproxy gate in `core/database/index.ts` without a database.
- *
- * Importing the module runs the gate; `drizzle()` opens no connection until a query, so
- * this says what the driver *would* do. Run each case in its own process — `neonConfig`
- * is module-level global state.
- */
 import { neonConfig } from "@neondatabase/serverless"
 
 await import("../src/core/database/index.js")

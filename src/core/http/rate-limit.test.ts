@@ -25,7 +25,6 @@ describe("rate limit window", () => {
     const now = 1_000_000
     for (let i = 0; i < 5; i++) consume("user-a", 5, now)
 
-    // user-a is spent; user-b must be untouched by that.
     expect(consume("user-a", 5, now).allowed).toBe(false)
     expect(consume("user-b", 5, now).allowed).toBe(true)
   })
@@ -48,7 +47,6 @@ describe("rate limit window", () => {
     for (let i = 0; i < 5; i++) consume("user-a", 5, now)
     expect(consume("user-a", 5, now).allowed).toBe(false)
 
-    // A minute and a bit later: the window has rolled over.
     const later = now + 60_001
     const next = consume("user-a", 5, later)
     expect(next.allowed).toBe(true)
@@ -64,11 +62,6 @@ describe("rate limit window", () => {
 })
 
 describe("admin tier id", () => {
-  /**
-   * `core/runtime-flags.ts` cannot import the settings module — core must not depend on a
-   * feature — so it keeps its own copy of the tier row id. That duplication is only safe
-   * while the two agree, which is what this checks.
-   */
   it("matches the settings module's value", () => {
     expect(ADMIN_TIER_ROW_ID).toBe(ADMIN_TIER_ID)
   })

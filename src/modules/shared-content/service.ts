@@ -1,12 +1,3 @@
-/**
- * The admin view of content shared with every user: the lectures and tests flagged
- * `isDefault`, wherever they came from and whoever owns them.
- *
- * Sharing itself is toggled on the lectures and tests modules; this module only reads
- * the combined list and deletes an entry outright, which is the one thing those
- * owner-scoped routes deliberately refuse to do while a row is shared. It also exposes a
- * small count for non-admin study statistics.
- */
 import { and, count, eq, inArray, isNotNull, ne } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import {
@@ -24,12 +15,10 @@ export type SharedEntry = {
   kind: "lecture" | "test"
   name: string
   owner: string | null
-  /** Files for a lecture; copies taken by users for a test. */
   detail: number
   createdAt: string
 }
 
-/** Every shared lecture and test, lectures first, newest first within each kind. */
 export async function listSharedContent(): Promise<SharedEntry[]> {
   const [sharedLectures, sharedTests] = await Promise.all([
     db
@@ -41,8 +30,6 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
       })
       .from(lectures)
       .leftJoin(user, eq(lectures.userId, user.id))
-      // The taxi study lecture is `isDefault` but is not ordinary public content: keep it
-      // out so an admin cannot unpublish it here and lock every learner out of it.
       .where(and(eq(lectures.isDefault, true), ne(lectures.source, "taxi"))),
     db
       .select({
@@ -110,7 +97,6 @@ export async function listSharedContent(): Promise<SharedEntry[]> {
   )
 }
 
-/** How much public content exists, for the study-statistics box. */
 export async function countSharedContent() {
   const [lectureRow] = await db
     .select({ c: count() })
@@ -127,12 +113,6 @@ export async function countSharedContent() {
   }
 }
 
-/**
- * Delete a shared lecture, S3 objects and all.
- *
- * Returns null when it is not shared, so an admin cannot reach somebody's private
- * lecture through this surface. Tests generated from it survive.
- */
 export async function deleteSharedLecture(lectureId: string) {
   const [lecture] = await db
     .select({ id: lectures.id })
@@ -145,17 +125,7 @@ export async function deleteSharedLecture(lectureId: string) {
   return true
 }
 
-/**
- * Delete a shared test template.
- *
- * The copies people already took stay: their `templateId` is set-null, not cascaded, so
- * nobody loses their own answers because a template was retired.
- */
 export async function deleteSharedTest(testId: string) {
-  // The template's own recordings, read before its rows go. The copies people already took
-  // carry the same `audioKey` values, and their rows survive this delete, so
-  // `forgetUnusedAudio` will correctly leave those objects alone — which is the whole
-  // reason it asks rather than deleting what it is handed.
   const audioKeys = await db
     .select({ audioKey: testQuestions.audioKey })
     .from(testQuestions)

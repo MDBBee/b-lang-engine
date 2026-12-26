@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { voiceGateState, withVoiceSlot } from "./gate.js"
 
-/** A promise with its resolver, so a test can hold work open and release it on cue. */
 function deferred() {
   let release!: () => void
   const promise = new Promise<void>((resolve) => {
@@ -10,7 +9,6 @@ function deferred() {
   return { promise, release }
 }
 
-/** Lets every already-resolved continuation run before the next assertion. */
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 describe("withVoiceSlot", () => {
@@ -19,7 +17,6 @@ describe("withVoiceSlot", () => {
     const runs = held.map((one) => withVoiceSlot(() => one.promise))
     await settle()
 
-    // TTS_CONCURRENCY defaults to 2, so the third is still queued.
     expect(voiceGateState()).toEqual({ active: 2, waiting: 1 })
 
     held[0].release()

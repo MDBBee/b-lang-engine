@@ -34,7 +34,6 @@ describe("refuseShare", () => {
   })
 
   it("refuses content the sharer does not own, before anything else", () => {
-    // Ownership first: a non-owner must learn nothing about the content itself.
     expect(refuseShare({ userId: "someone", isDefault: true }, "me", "me")).toBe("NOT_OWNER")
   })
 

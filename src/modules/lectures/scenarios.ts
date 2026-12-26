@@ -1,14 +1,3 @@
-/**
- * The situations a scenario lecture can be built from.
- *
- * Each preset carries a `brief` as well as a label. The label alone ("At the pharmacy")
- * leaves the model to invent the whole situation, and it tends to produce the same
- * generic exchange every time; the brief names who speaks, where, and what the student
- * is meant to walk away able to do, so two lectures from the same preset still differ
- * but both stay useful.
- *
- * `custom` has no brief — the student writes one.
- */
 export const LECTURE_SCENARIOS = {
   "taxi-driver-passenger": {
     label: "Taxi driver and passenger",
@@ -56,7 +45,6 @@ export const LECTURE_SCENARIOS = {
 
 export type LectureScenarioKey = keyof typeof LECTURE_SCENARIOS
 
-/** The custom option is a value the student may pick, but it carries no preset brief. */
 export const CUSTOM_SCENARIO = "custom" as const
 
 export const SCENARIO_VALUES = [CUSTOM_SCENARIO, ...Object.keys(LECTURE_SCENARIOS)] as [
@@ -67,14 +55,6 @@ export const SCENARIO_VALUES = [CUSTOM_SCENARIO, ...Object.keys(LECTURE_SCENARIO
 export const MIN_SCENARIO_PAGES = 1
 export const MAX_SCENARIO_PAGES = 3
 
-/**
- * How demanding a generated lecture should be.
- *
- * Expressed as CEFR/YKI guidance rather than the bare word "hard", because a model
- * told only to "make it harder" reaches for rarer vocabulary while keeping the same
- * simple sentence shapes. Naming the level, the structures and the register is what
- * actually changes the Finnish.
- */
 export const LECTURE_DIFFICULTIES = {
   normal: {
     label: "Normal",
@@ -103,13 +83,11 @@ export const DIFFICULTY_VALUES = Object.keys(LECTURE_DIFFICULTIES) as [string, .
 
 export const DEFAULT_DIFFICULTY: LectureDifficulty = "normal"
 
-/** The level instructions for a lecture, falling back to normal for unknown values. */
 export function difficultyGuidance(difficulty: string): string {
   const level = LECTURE_DIFFICULTIES[difficulty as LectureDifficulty]
   return (level ?? LECTURE_DIFFICULTIES[DEFAULT_DIFFICULTY]).guidance
 }
 
-/** What the student asked for, as one brief the prompt can use. */
 export function scenarioBrief(scenario: string, description: string | null): string {
   if (scenario === CUSTOM_SCENARIO) return (description ?? "").trim()
   const preset = LECTURE_SCENARIOS[scenario as LectureScenarioKey]
@@ -118,7 +96,6 @@ export function scenarioBrief(scenario: string, description: string | null): str
   return extra ? `${preset.brief}\n\nThe student added: ${extra}` : preset.brief
 }
 
-/** The human name for a scenario, for lecture titles and headings. */
 export function scenarioLabel(scenario: string): string {
   if (scenario === CUSTOM_SCENARIO) return "Custom scenario"
   return LECTURE_SCENARIOS[scenario as LectureScenarioKey]?.label ?? scenario

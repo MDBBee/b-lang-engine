@@ -19,11 +19,6 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json({ tutorial })
 })
 
-/**
- * Attaches to a generation already in flight, so a student who left the workspace and
- * came back resumes the same run from its checkpoint instead of starting a second one.
- * 204 when nothing is running — the caller then decides whether to start one.
- */
 router.get("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string
   const run = service.liveRun(lectureId, req.user!.id)
@@ -43,8 +38,6 @@ router.post(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const lectureId = req.params.id as string
-      // An empty body is the plain "generate this lecture" call; a regenerate sends the
-      // options the student changed in the dialog.
       const options = regenerateTutorialSchema.parse(req.body ?? {})
 
       await service.generateTutorialWithFallback(
@@ -62,11 +55,6 @@ router.post(
   },
 )
 
-/**
- * Stops the generation running for this lecture. The model stream is aborted so a
- * student who changed their mind stops paying for it, and the lesson already saved — if
- * any — is left exactly as it was. 404 when there is nothing running.
- */
 router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string
 
@@ -78,20 +66,6 @@ router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   res.status(204).send()
 })
 
-/**
- * The lesson's English translations, streamed as each batch is translated and stored once
- * the last one lands.
- *
- * POST rather than GET because a miss spends credits. Errors raised before the stream
- * opens go to `next(err)` as ordinary JSON; anything after arrives as an SSE `error`
- * event, which is why the service draws that line itself.
- *
- * `?refresh=1` discards the stored translation and asks the model again, which is how a
- * change to the prompt below reaches a lesson that already has English. A query flag
- * rather than a body field because the ordinary Translate call sends no body at all, and
- * Express 5 leaves `req.body` undefined rather than `{}` — a schema parse would 400 the
- * common path to serve the rare one.
- */
 router.post(
   "/translation",
   requireAuth,

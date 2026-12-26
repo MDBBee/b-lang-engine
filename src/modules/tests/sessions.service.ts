@@ -27,7 +27,6 @@ export async function getTestWithQuestions(testId: string, userId: string) {
     throw new TestError("Unauthorized", "UNAUTHORIZED", 403)
   }
 
-  // Null once the source lecture is deleted; the test itself survives that.
   const [lecture] = test.lectureId
     ? await db
         .select({ name: lectures.name })
@@ -38,8 +37,6 @@ export async function getTestWithQuestions(testId: string, userId: string) {
 
   const questions = await db.select().from(testQuestions).where(eq(testQuestions.sessionId, testId))
 
-  // A copy of a privately shared test keeps its lectureId, and that lecture is not the
-  // recipient's to open — so the "Parent lecture" link has to be told not to offer it.
   const canOpenLecture = test.lectureId ? await verifyLectureAccess(userId, test.lectureId) : false
 
   const [flags] = await db
@@ -131,24 +128,6 @@ export async function retakeTest(testId: string, userId: string) {
   return { success: true }
 }
 
-/**
- * Throws this test's recordings away and records them again.
- *
- * For a test whose audio is wrong rather than missing - a garbled synthesis, or a voice
- * changed in Settings that the student wants applied now rather than on next play. Ordinary
- * playback never needs this: `ensureAudioKey` already re-records when the voice changes.
- *
- * The order is load-bearing and each step fails the other way round:
- *
- * 1. Read the keys, then NULL them and commit. `forgetUnusedAudio` refuses to delete a key
- *    a surviving row still names, so a delete attempted before the commit sees this test's
- *    own rows and keeps every object.
- * 2. Delete only then - and paragraph clips with it. Those are in no column (see
- *    `audio-warm.ts#warmParagraphs`), so they have to be recomputed to be named at all;
- *    left behind they would keep playing while the whole-passage player changed.
- * 3. Warm last. Synthesis HEADs before it works, so warming before the delete would find
- *    the old object and keep it.
- */
 export async function regenerateTestAudio(testId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
 
@@ -172,11 +151,6 @@ export async function regenerateTestAudio(testId: string, userId: string) {
 
   await forgetUnusedAudio([...staleKeys, ...paragraphKeys])
 
-  // `audioKey: null` because these rows were read BEFORE the update above, so they still
-  // carry the keys just deleted. `ensureAudioKey` compares the stored key against the one
-  // it would build, and an unchanged voice builds the same key - it would answer "already
-  // recorded" about an object that is no longer there, and every Play would 404 to the
-  // device voice.
   warmListeningAudio({
     userId,
     testName: test.name,
@@ -225,21 +199,10 @@ export async function retryTestQuestion(testId: string, questionId: string, user
   return { success: true }
 }
 
-/**
- * The user's own tests, plus any admin template they have not taken yet.
- *
- * A template they have already started is left out, because their own copy of it is
- * already in the list and is the one holding their answers.
- */
 export async function getUserTests(userId: string, lectureId?: string) {
-  // A session answered under a share that has since been revoked is left out: the row
-  // and its answers stay, but it is not theirs to open while the sharer has taken the
-  // test back. A copy of a *public* template has no share row and is never affected.
   const own = await db
     .select({
       ...getTableColumns(testSessions),
-      // A session the viewer answers under somebody's share, and one they have shared
-      // out. "With me" matches on templateId, because the share names the original.
       sharedWithMe: sharedWithUser(userId, contentShares.testSessionId, testSessions.templateId),
       sharedByMe: sharedByUser(userId, contentShares.testSessionId, testSessions.id),
     })
@@ -254,8 +217,6 @@ export async function getUserTests(userId: string, lectureId?: string) {
     )
     .orderBy(desc(testSessions.startedAt))
 
-  // Public templates carry the same shape so the two lists stay one type; a template is
-  // public, which is the opposite of privately shared.
   const templates = await db
     .select({
       ...getTableColumns(testSessions),
@@ -274,12 +235,6 @@ export async function getUserTests(userId: string, lectureId?: string) {
   return [...own, ...templates.filter((t) => t.userId !== userId && !taken.has(t.id))]
 }
 
-/**
- * Admin only: start or stop sharing this test with every user.
- *
- * Turning sharing off leaves the copies people already took alone — those are their own
- * records. It only stops the test being offered to anyone new.
- */
 export async function updateTestQuestion(
   testId: string,
   questionId: string,
@@ -293,8 +248,6 @@ export async function updateTestQuestion(
     throw new TestError("Test not found", "TEST_NOT_FOUND", 404)
   }
 
-  // A published template is public content, so only an admin may change its questions —
-  // the same rule `canManageTutorial` applies to a published lecture.
   if (test.isDefault && !isAdmin) {
     throw new TestError(
       "Only an admin can edit a test that is shared with everyone.",
@@ -324,14 +277,6 @@ export async function updateTestQuestion(
   return { question }
 }
 
-/**
- * A playable URL for a listening question's script.
- *
- * The engine reads the passage from the database rather than taking text from the
- * browser: synthesis costs CPU, so letting a client post arbitrary text would hand it a
- * way to spend the engine's time at will. Only a heard question has audio — the other
- * skills either show their passage or have none.
- */
 export async function questionAudio(
   testId: string,
   questionId: string,
@@ -363,22 +308,8 @@ export async function questionAudio(
     throw new TestError("This question has no script to play", "QUESTION_NO_PASSAGE", 404)
   }
 
-  // The passage goes in with its speaker labels: `core/tts/` reads them to give each
-  // speaker its own voice, and strips them so they are never spoken. The stored passage
-  // and the transcript the student can reveal keep them, so a dialogue still reads as
-  // two speakers on screen.
-  //
-  // Normally this is already recorded — generation warms a test's listening questions —
-  // and then it is only a key comparison and a signature. Synthesis here is the fallback
-  // for a question whose warm failed, or whose voice has since changed in Settings.
   const voice = await ttsVoiceFor(userId)
 
-  // A comprehension text has a player on the whole passage and one on each paragraph, so
-  // the browser names which it wants. The paragraph clips are not stored in `audioKey` —
-  // that column holds one key and the whole passage has the claim on it — so their key is
-  // rebuilt here from the same text, which finds the stored object without synthesising.
-  // Out-of-range is a 404 rather than a silent fall back to the whole text:
-  // a paragraph player that quietly reads all four is worse than one that says it cannot.
   if (paragraph !== undefined) {
     const paragraphs = comprehensionParagraphs(question.passage)
     const text = paragraphs[paragraph]

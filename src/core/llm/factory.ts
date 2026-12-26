@@ -7,8 +7,8 @@ export class LLMClientFactory {
   private static instance: LLMClientFactory
   private clients: Map<string, OpenAI> = new Map()
   private readonly maxRetries = 3
-  private readonly baseDelay = 1000 // 1 second
-  private readonly rateLimitBaseDelay = 8000 // 8 seconds for 429 responses
+  private readonly baseDelay = 1000
+  private readonly rateLimitBaseDelay = 8000
 
   private constructor() {}
 
@@ -19,11 +19,6 @@ export class LLMClientFactory {
     return LLMClientFactory.instance
   }
 
-  /**
-   * Get or create a cached client for one API key (from `catalogue.apiKeyFor`).
-   * Cached by key, not model: a client is model-agnostic, and keying by model would
-   * keep using an old key after an admin changes the model's `apiKeyEnv`.
-   */
   getClient(apiKey: string): OpenAI {
     if (!this.clients.has(apiKey)) {
       this.clients.set(apiKey, this.createClient(apiKey))
@@ -31,9 +26,6 @@ export class LLMClientFactory {
     return this.clients.get(apiKey)!
   }
 
-  /**
-   * Execute an LLM call with exponential backoff retry logic
-   */
   async executeWithRetry<T>(
     operation: () => Promise<T>,
     context: { model: string; operation: string },
@@ -60,8 +52,6 @@ export class LLMClientFactory {
         const isServerError = this.isServerError(error)
         const details = providerErrorDetails(error)
 
-        // A spent daily quota will not clear by waiting, so it fails fast with an
-        // actionable message instead of burning the remaining attempts.
         if (isQuotaError(error)) {
           logDevelopmentEvent("llm.quota_exceeded", {
             ...context,
@@ -74,7 +64,6 @@ export class LLMClientFactory {
           )
         }
 
-        // Don't retry on client errors (4xx except 429)
         if (!isRateLimit && !isServerError && attempt < this.maxRetries) {
           logDevelopmentEvent("llm.request_failed", {
             ...context,
@@ -118,9 +107,6 @@ export class LLMClientFactory {
     throw lastError ?? new LLMError("All retry attempts failed", "RETRY_EXHAUSTED")
   }
 
-  /**
-   * Log request details before making LLM call
-   */
   logRequest(context: {
     model: string
     operation: string
@@ -139,9 +125,6 @@ export class LLMClientFactory {
     })
   }
 
-  /**
-   * Log response details after LLM call
-   */
   logResponse(context: {
     model: string
     operation: string
@@ -178,14 +161,11 @@ export class LLMClientFactory {
   }
 
   private calculateBackoff(attempt: number, baseDelay = this.baseDelay): number {
-    // Exponential backoff: 1s, 2s, 4s
     const exponentialDelay = baseDelay * Math.pow(2, attempt - 1)
-    // Add jitter: ±25% random variation
     const jitter = exponentialDelay * 0.25 * (Math.random() * 2 - 1)
     return Math.round(exponentialDelay + jitter)
   }
 
-  /** Honours the provider's Retry-After header, and waits longer for rate limits. */
   private retryDelayMs(error: unknown, attempt: number, isRateLimit: boolean): number {
     const retryAfter = retryAfterMs(error)
     if (retryAfter !== null) return retryAfter
@@ -214,14 +194,12 @@ export class LLMClientFactory {
   }
 }
 
-/** True when the provider reports an exhausted allowance rather than a short pause. */
 export function isQuotaError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   if (!/429|rate limit/i.test(message)) return false
   return /per[- ]?day|daily|quota|credits|insufficient/i.test(message)
 }
 
-/** Milliseconds to wait, based on the provider's Retry-After header when present. */
 function retryAfterMs(error: unknown): number | null {
   if (!error || typeof error !== "object") return null
   const headers = (error as { headers?: { get?: (name: string) => string | null } }).headers

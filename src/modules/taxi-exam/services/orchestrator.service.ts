@@ -24,12 +24,6 @@ import { LLMError } from "../../../core/llm/client.js"
 import { logDevelopmentEvent, logLine } from "../../../core/logging.js"
 import { env } from "../../../core/config.js"
 
-/**
- * What a finished run amounts to.
- *
- * Returned so a queued job can store it as its result and the tray can say what happened,
- * without the caller having to reassemble it from the event stream.
- */
 export type TaxiExamGenerationSummary = {
   questionCount: number
   savedCount: number
@@ -41,9 +35,6 @@ export type TaxiExamGenerationSummary = {
   failures?: { sectionTitle: string; message: string }[]
 }
 
-/**
- * Generate questions in parallel and stream validated questions to the preview client.
- */
 export async function streamGeneration(
   userId: string,
   input: GenerateTaxiExamInput,
@@ -52,14 +43,7 @@ export async function streamGeneration(
     existingQuestions?: ExistingTaxiExamQuestion[]
     blueprint?: TaxiExamQuestion[]
     clientRequestId?: string
-    /**
-     * Receives each run event instead of the socket, for a queued job.
-     *
-     * When this is set `res` is null and nothing is written to a connection, so the run
-     * outlives the request that started it — which is the entire point of queueing it.
-     */
     onEvent?: (type: string, data: object) => void
-    /** Stops the run from outside: a cancelled job, rather than a dropped socket. */
     signal?: AbortSignal
   } = {},
 ): Promise<TaxiExamGenerationSummary> {
@@ -84,8 +68,6 @@ export async function streamGeneration(
     questionCount: input.questionCount,
   })
 
-  // A cancel or a dropped connection must stop the LLM calls, not just stop
-  // writing to a dead socket.
   const abort = new AbortController()
   let cancelled = false
   const stop = (reason: string) => {
@@ -101,35 +83,28 @@ export async function streamGeneration(
     stop("connection closed")
   })
 
-  // A queued job is stopped through its own controller, so the run must follow that
-  // signal as well. Checked for an already-aborted signal first: a job cancelled while
-  // it was still waiting for a lane slot would otherwise never see the event.
   if (options.signal) {
     if (options.signal.aborted) stop("job cancelled")
     else options.signal.addEventListener("abort", () => stop("job cancelled"))
   }
 
   const sendEvent = (type: string, data: object) => {
-    // A queued run reports to the job tray rather than to a socket.
     if (options.onEvent) {
       options.onEvent(type, data)
       return
     }
     if (!res) return
-    // Check all possible connection states before writing
     if (res.destroyed || res.writableEnded || !res.writable) {
-      return // Client disconnected or stream closed
+      return
     }
 
     try {
       if (!res.headersSent) {
-        // Headers not sent yet - something went wrong
         console.error("Attempting to send SSE event before headers")
         return
       }
       res.write(`data: ${JSON.stringify({ type, ...data })}\n\n`)
     } catch (error) {
-      // Client likely disconnected - silently ignore
       if (error instanceof Error && "code" in error && error.code === "ECONNRESET") {
         return
       }
@@ -142,16 +117,13 @@ export async function streamGeneration(
   const generatedQuestions: TaxiExamQuestion[] = []
   const failedSections: string[] = []
   const failures: { sectionTitle: string; message: string }[] = []
-  /** One entry per distinct message: a provider-wide fault hits every task. */
   const addFailure = (sectionTitle: string, message: string) => {
     if (!failures.some((failure) => failure.message === message)) {
       failures.push({ sectionTitle, message })
     }
   }
-  /** Questions the bank refused as repeats, reported with the final event. */
   const skipped: { questionId: string; reason: string }[] = []
 
-  /** One progress shape for every event, so the counters always add up. */
   const progressPayload = (stage: TaxiExamProgressStage) => ({
     stage,
     ...progressCounts(taskStates),
@@ -165,7 +137,6 @@ export async function streamGeneration(
     const counts = allocateSectionCounts(input.questionCount, input.sectionId, blueprint)
     totalQuestions = countPlannedQuestions(counts)
 
-    // Determine which sections to generate
     const activeSections = TAXI_EXAM_SECTIONS.filter((section) => counts[section.id] > 0)
     const existingQuestions =
       existingQuestionsOverride ??
@@ -182,7 +153,6 @@ export async function streamGeneration(
       existingQuestions: existingQuestions.length,
     })
 
-    // Create task queue: one task per question to generate
     interface GenerationTask {
       section: (typeof TAXI_EXAM_SECTIONS)[number]
       objective?: string
@@ -215,7 +185,6 @@ export async function streamGeneration(
       ...progressPayload("generating"),
     })
 
-    // Process tasks with concurrency limit of 2
     const CONCURRENCY_LIMIT = 2
     const executing: Promise<void>[] = []
     let quotaExhausted = false
@@ -233,12 +202,7 @@ export async function streamGeneration(
           taskStates[taskIndex].state = "generating"
           sendProgress("generating")
 
-          // Stems this task already produced and the engine rejected. They stay in the
-          // avoid list so the retry asks for something else instead of the same question.
           const rejectedStems: string[] = []
-          // Same-section questions are the likeliest repeats, so they come first and are
-          // not crowded out of the 120-stem cap by the rest of the (now whole-bank) list.
-          // The exact-duplicate check still uses the full lists, not this capped avoid.
           const categoryAvoid = () => {
             const sameSection = [...generatedQuestions, ...existingQuestions]
               .filter((question) => question.topic === task.section.id)
@@ -249,9 +213,6 @@ export async function streamGeneration(
             return [...rejectedStems, ...sameSection, ...otherSections].slice(0, 120)
           }
 
-          // Flaky models fail in recoverable ways (truncated output, wrong question
-          // count, an unnecessary source gap). The task is retried with a correction
-          // instead of dropping the question.
           const objectives = task.objective ? [task.objective] : []
           let instructions: string | undefined
           let batch: TaxiExamQuestion[] | null = null
@@ -317,8 +278,6 @@ export async function streamGeneration(
           generatedQuestions.push(question)
           taskStates[taskIndex].state = "succeeded"
 
-          // Saved as it validates: the run needs no review step, and a browser
-          // disconnect leaves every question already in the bank.
           const saved = await saveGeneratedQuestionsToBank(userId, input.difficulty, [question])
           skipped.push(...saved.skipped)
 
@@ -351,13 +310,11 @@ export async function streamGeneration(
 
       executing.push(promise)
 
-      // Enforce concurrency limit
       if (executing.length >= CONCURRENCY_LIMIT) {
         await Promise.race(executing)
       }
     }
 
-    // Wait for all remaining tasks to complete
     await Promise.allSettled(executing)
 
     markUnfinishedAsSkipped(taskStates)
@@ -368,7 +325,6 @@ export async function streamGeneration(
       input.difficulty,
     )
 
-    // A cancelled or partly skipped run is partial, never "complete".
     const finalCounts = progressCounts(taskStates)
     const generationStatus =
       finalCounts.failed || finalCounts.skipped || cancelled ? "partial" : "complete"
@@ -420,10 +376,6 @@ export async function streamGeneration(
     })
     res?.end()
 
-    // A queued job has to fail outright rather than resolve with a half-summary, so the
-    // tray shows the reason and the row records it. The SSE caller has already had its
-    // "error" frame and its socket closed, so its behaviour is left exactly as it was —
-    // throwing there would try to send JSON after the headers had gone.
     if (options.onEvent) throw error
 
     const counts = progressCounts(taskStates)
@@ -440,9 +392,6 @@ export async function streamGeneration(
   }
 }
 
-/**
- * Get existing questions for a user (bank + sets) to avoid duplicates
- */
 async function getExistingQuestions(
   userId: string,
   sectionIds: TaxiExamSectionId[],
@@ -461,8 +410,6 @@ async function getExistingQuestions(
         .where(and(eq(taxiExamSets.userId, userId), eq(taxiExamSets.difficulty, difficulty)))
         .orderBy(desc(taxiExamSets.createdAt))
         .limit(20),
-      // Whole-bank scope: the save guard refuses a repeat anywhere, so the check here
-      // must see every published question, not just this section and difficulty.
       db
         .select({
           question: taxiExamQuestionBank.question,
@@ -473,7 +420,6 @@ async function getExistingQuestions(
         .orderBy(desc(taxiExamQuestionBank.acceptedAt)),
     ])
 
-    // Extract questions from user's sets
     const setQuestions = sets.flatMap((set) => {
       const questions = set.questions as TaxiExamQuestion[]
       if (!Array.isArray(questions)) return []
@@ -488,7 +434,6 @@ async function getExistingQuestions(
         }))
     })
 
-    // Extract questions from shared bank
     const bankQuestions = bankRows.map((row) => {
       const question = row.question as TaxiExamQuestion
       return {
@@ -505,26 +450,15 @@ async function getExistingQuestions(
     logDevelopmentEvent("taxi_exam.get_existing_questions_error", {
       error: error instanceof Error ? error.message : String(error),
     })
-    // Return empty array on error rather than crashing
     return []
   }
 }
-/**
- * Attempts per question task before it is dropped. The generator itself already
- * makes one repair attempt per call, so this caps a question at four calls.
- */
 const MAX_TASK_ATTEMPTS = 2
 
-/** True when the provider refused because the allowance is spent, not because of a blip. */
 function isQuotaFailure(error: unknown): boolean {
   return error instanceof LLMError && error.code === "QUOTA_EXCEEDED"
 }
 
-/**
- * Failures the admin can act on: a spent quota, an unusable model or provider,
- * a corpus gap, or a citation the corpus does not support. These are shown in
- * the preview rather than hidden behind "check the engine logs".
- */
 function isActionableFailure(message: string) {
   return /quota|structured output|not an allowed taxi-exam model|Source gap|not supported by any passage|is not in the knowledge base/i.test(
     message,

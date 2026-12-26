@@ -106,7 +106,6 @@ export function buildSystemPrompt(
 ${sectionList}`
 }
 
-/** Render one retrieved passage as labelled evidence the model can cite. */
 function renderPassage(passage: TaxiExamEvidencePassage, index: number) {
   const { source, text } = passage
   const parts = [

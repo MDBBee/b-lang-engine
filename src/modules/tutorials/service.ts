@@ -28,15 +28,12 @@ import { verifyLectureAccess } from "../lectures/service.js"
 import { buildTaxiLectureRequest } from "../taxi-exam/services/lecture.service.js"
 import { canManageTutorial } from "./permissions.js"
 
-/** The live generation for this lecture, if the student who owns it has one running. */
 export function liveRun(lectureId: string, userId: string) {
   return runs.getRun(lectureId, userId)
 }
 
-/** Opens an SSE response on an existing run: its checkpoint, then the events that follow. */
 export const attachToRun = runs.attach
 
-/** Stops the live generation for this lecture. False when there was none. */
 export const cancelRun = runs.cancelRun
 
 export class TutorialError extends Error {
@@ -161,21 +158,6 @@ export function buildTutorialPrompt(content: {
   return parts.join("\n")
 }
 
-/**
- * The lesson is written in Finnish, and English arrives only if the student asks for it.
- *
- * This prompt used to end "keep headings, explanations and any vocabulary glossary in
- * English", which produced an English lesson quoting Finnish — the opposite of what the
- * Translation control exists for. Two things stay bilingual on purpose, because
- * `translation.service.ts#isBilingualBlock` keys on them to avoid paying to translate
- * what is already on screen: a heading containing " / ", and a vocabulary table whose
- * header row names an English column. Changing either shape silently doubles translation
- * cost, so keep them.
- *
- * The section list mirrors `buildScenarioLectureSystemPrompt`, which was already the
- * better prompt of the two; the difference is that this one summarises uploaded material
- * instead of inventing a situation.
- */
 const uploadSystemPrompt = (levelGuidance: string) =>
   `You are a Finnish language tutor. You turn uploaded study material into one complete, self-contained lesson for an adult learning Finnish while living in Finland.
 
@@ -216,28 +198,10 @@ const uploadSystemPrompt = (levelGuidance: string) =>
 - If the material is thin or partly garbled, use what is legible and write the lesson anyway.
 - Never reply with a question, a refusal, or a request for clarification. Never return an empty or partial lesson.`
 
-/**
- * 4000 was the only budget before scenarios, and it is too small now.
- *
- * OpenRouter counts reasoning tokens against `max_tokens`, so a reasoning model can spend
- * most of the budget thinking and be cut off part-way through the lesson — measured on
- * `openrouter/free`, which produced 995 characters ending mid-word. Doubling it leaves
- * room for both. Truncation is still caught rather than saved, so this is headroom, not
- * the guard.
- */
 const UPLOAD_MAX_TOKENS = 8000
 
 type LectureRow = typeof lectures.$inferSelect
 
-/**
- * What to send the model for this lecture.
- *
- * The one place the two kinds of lecture diverge. An upload lecture is summarised from
- * its extracted files; a scenario lecture has no files at all and is written from the
- * situation the student picked. Everything after this point — streaming, the fallback
- * chain, saving to `tutorials.content` — is shared, which is what keeps tests and
- * vocabulary working for both without knowing the difference.
- */
 async function buildTutorialRequest(
   lecture: LectureRow,
   guidance?: string,
@@ -267,12 +231,8 @@ async function buildTutorialRequest(
     }
   }
 
-  // The taxi lecture has no files and no situation: its rules are summarised from the
-  // legal corpus, one exam area at a time. Must come before the upload fallthrough, which
-  // calls `collectLectureContent` and would throw `TUTORIAL_NO_FILES`.
   if (lecture.source === "taxi") {
     const request = await buildTaxiLectureRequest()
-    // An admin's regenerate guidance steers the lecture the same way it steers an upload.
     return { ...request, userContent: request.userContent + studentGuidanceBlock(guidance) }
   }
 
@@ -300,22 +260,10 @@ export async function generateTutorialWithFallback(
     throw new TutorialError("Lecture not found", "LECTURE_NOT_FOUND", 404)
   }
 
-  // Is this lecture already generating? Read first, act later: joining that run must
-  // not be charged or refused — it is the same generation, already paid for — but the
-  // allowance has to be checked *before* anything is written, which is why the attach
-  // itself happens further down.
   const live = runs.getRun(lectureId, userId)
 
-  // Checked here rather than as route middleware for two reasons: rejoining is exempt,
-  // and a refusal must land before `applyRegenerationOptions` below writes the new
-  // options onto the lecture row — otherwise a Pro at their cap would get a 429 and a
-  // lecture relabelled for a lesson that was never generated. Nothing has been written
-  // to the response on this path yet, so the 429 reaches the client as a 429.
   if (!live) await assertWithinLimit(userId, "lecture")
 
-  // Changed options are stored on the lecture, not just used for this one run: the
-  // workspace, its tests and its vocabulary all read the lecture row, so a lesson
-  // regenerated at a different level would otherwise sit under a stale label.
   const lecture = await applyRegenerationOptions(existingLecture, options)
 
   if (live) {
@@ -323,23 +271,11 @@ export async function generateTutorialWithFallback(
     return
   }
 
-  // The run opens before any of the work, for two reasons: a student who navigates away
-  // a second in can still find it and attach, and `collecting` now covers the real
-  // gathering of material instead of flashing past once the material is already in hand.
   const run = runs.startRun(lectureId, userId)
   runs.attach(run, res)
 
-  // Cleared as the run begins, so a success or a cancel leaves the card clean. Only a
-  // real failure writes it back below.
   await db.update(lectures).set({ generationError: null }).where(eq(lectures.id, lectureId))
 
-  // The job is the durable record of this run. The run itself is a Map entry that a
-  // restart erases, so a generation that failed — on OpenRouter, most often — used to
-  // leave nothing behind at all: no row, no tray entry, nothing in the history. The
-  // Wrapped, because the run is already in the Map and attached to the client by now. If
-  // writing the row fails, the run would be left behind with no job driving it and every
-  // later attempt would attach to a dead generation instead of starting a new one — the
-  // leak the catch below has always existed to prevent.
   let jobId: string
   try {
     const queued = await enqueueJob(
@@ -347,29 +283,12 @@ export async function generateTutorialWithFallback(
         userId,
         type: "tutorial-generate",
         label: `Lesson: ${lecture.name}`,
-        // No countable steps: the model decides when it is finished, and calling
-        // `onProgress` per chunk would broadcast a jobs frame per token. The tray reads 0
-        // as "Working…".
         total: 0,
       },
-      // `driveTutorialRun` throws on both failure paths, and charges the allowance
-      // itself just before it closes the stream — see `runModels`.
       async () => await driveTutorialRun(run, lecture, userId, options),
     )
     jobId = queued.id
-    // The tray's Cancel aborts the job, and `cancelRun` is what makes that a cancel the
-    // student can see: aborting `run.abort` alone stopped the model but left the run in
-    // the Map with its stream open, so the lecture page went on saying "Generating…"
-    // for ever and the only way out was the page's own Stop — the second cancel this
-    // ties together. The other direction is `runs.cancelRun`, which cancels the job;
-    // whichever fires first, the second call finds nothing left to do.
-    //
-    // Attached to the signal the queue hands back rather than inside the work, because a
-    // job cancelled while it waits for a lane slot never runs the work at all.
     queued.signal.addEventListener("abort", () => {
-      // Only the run this job drives. A finished run is already out of the Map, and by
-      // then the lecture may hold a later one — which cancelling by lecture alone would
-      // reach instead.
       if (runs.getRun(run.lectureId, run.userId) !== run) return
       runs.cancelRun(run.lectureId, run.userId)
     })
@@ -385,16 +304,6 @@ export async function generateTutorialWithFallback(
   run.jobId = jobId
 }
 
-/**
- * Drives one run to its end, and **throws if it did not finish**.
- *
- * Throwing is the whole point of this being separate. Both failure paths here used to end
- * by calling `runs.failRun` and returning normally — the catch below, and `runModels`
- * when every model in the chain fails — so a job wrapped around them would have recorded
- * `done` over a failed generation, which is the silent failure this migration exists to
- * end. `failRun` still reports on the stream exactly as before; the throw is what reaches
- * the `jobs` row.
- */
 async function driveTutorialRun(
   run: runs.TutorialRun,
   lecture: LectureRow,
@@ -418,25 +327,15 @@ async function driveTutorialRun(
       )
     }
 
-    // A tutorial is generated content whichever way the lecture was made, so both kinds
-    // follow the user's generate model.
     const models = await generationModels(userId, "tutorial")
 
     await runModels(run, { models, systemPrompt, fullContent, maxTokens })
   } catch (error) {
-    // Cancelling already deleted the run and closed its stream, so the abort that lands
-    // here is the expected end of a run the student stopped — not something to report.
-    // It is still thrown, because the queue reads a throw plus an aborted signal as
-    // "cancelled"; returning normally would record it as finished work.
     if (run.abort.signal.aborted) {
       logDevelopmentEvent("tutorial.run_cancelled", { lectureId })
       throw new TutorialError("Generation cancelled", "TUTORIAL_CANCELLED")
     }
 
-    // The response is already an open stream by now, so every failure is reported on the
-    // stream rather than left to the route's error handler. Clearing the run matters
-    // most: a leaked one would make every later attempt attach to a dead generation
-    // instead of starting a new one.
     runs.failRun(run, {
       code: error instanceof TutorialError ? error.code : "TUTORIAL_GENERATION_FAILED",
       message: error instanceof Error ? error.message : "Tutorial generation failed",
@@ -446,23 +345,14 @@ async function driveTutorialRun(
       lectureId,
       error: error instanceof Error ? error.message : String(error),
     })
-    // Recorded on the lecture as well as thrown: the job row carries the failure for the
-    // tray, but it is swept by retention after a few days, so the card needs its own copy
-    // to keep explaining itself.
     await noteGenerationFailure(lectureId, error)
     throw error
   }
 
-  // A cancel that lands between two models is the one path out of `runModels` that does
-  // not throw — it returns at either of its two `aborted` guards — and returning normally
-  // here would record the job `done` over work the student stopped. Thrown rather than
-  // reported, because `cancelRun` has already closed the stream.
   if (run.abort.signal.aborted) {
     throw new TutorialError("Generation cancelled", "TUTORIAL_CANCELLED")
   }
 
-  // `runModels` reports an exhausted model chain by calling `failRun` and returning, so
-  // that failure has to be read back off the run rather than caught.
   if (run.failure) {
     await noteGenerationFailure(lectureId, new Error(run.failure.message))
     throw new TutorialError(run.failure.message, run.failure.code)
@@ -471,12 +361,6 @@ async function driveTutorialRun(
   return { lectureId, model: run.model }
 }
 
-/**
- * Writes why a generation failed onto the lecture.
- *
- * Swallows its own errors: the caller is already failing, and losing the badge is a far
- * smaller matter than replacing the real reason with a database error.
- */
 async function noteGenerationFailure(lectureId: string, error: unknown): Promise<void> {
   const message = error instanceof Error ? error.message : String(error)
   try {
@@ -492,10 +376,6 @@ async function noteGenerationFailure(lectureId: string, error: unknown): Promise
   }
 }
 
-/**
- * Writes the options the student changed back onto the lecture, and returns the row the
- * generation should actually use. A call with nothing to change touches no rows.
- */
 async function applyRegenerationOptions(
   lecture: LectureRow,
   options: RegenerateTutorialInput,
@@ -505,8 +385,6 @@ async function applyRegenerationOptions(
   if (options.difficulty && options.difficulty !== lecture.difficulty) {
     changes.difficulty = options.difficulty
   }
-  // Both only apply to a scenario lecture; an upload has no situation to describe and
-  // no page budget, so the fields are ignored rather than written as misleading values.
   if (lecture.source === "scenario") {
     if (options.pages !== undefined && options.pages !== lecture.scenarioPages) {
       changes.scenarioPages = options.pages
@@ -529,10 +407,6 @@ async function applyRegenerationOptions(
   return updated ?? lecture
 }
 
-/**
- * Walks the model chain, streaming into the run, and saves the first lesson that
- * completes. Rate-limited and 5xx models are reported as warnings and skipped.
- */
 async function runModels(
   run: runs.TutorialRun,
   request: { models: string[]; systemPrompt: string; fullContent: string; maxTokens: number },
@@ -540,14 +414,6 @@ async function runModels(
   const { models, systemPrompt, fullContent, maxTokens } = request
   const lectureId = run.lectureId
   let lastError: Error | null = null
-  /**
-   * The saved tutorial, set by whichever model succeeded.
-   *
-   * Carried out of the loop rather than finished inside it, because the charge and the
-   * `finishRun` must not sit in the per-model `try`: a throw from either would be caught
-   * as a *model* failure and `continue` to the next one, generating and billing a second
-   * tutorial over a lesson already saved. Outside, a throw fails the run exactly once.
-   */
   let saved: unknown
 
   for (const model of models) {
@@ -606,9 +472,6 @@ async function runModels(
         error: lastError.message,
       })
 
-      // Whatever this model streamed is being thrown away, so clear it before the next
-      // one writes. `run.content` only ever accumulated, so without this a truncated
-      // lesson and its replacement would be concatenated into one document.
       runs.resetContent(run)
 
       if (isRateLimitError(error)) {
@@ -638,11 +501,6 @@ async function runModels(
   if (run.abort.signal.aborted) return
 
   if (saved !== undefined) {
-    // Charged **before** the stream closes, not after `driveTutorialRun` returns.
-    // `finishRun` broadcasts `done` and ends the response, and the client re-reads its
-    // allowance the moment that lands — so recording afterwards raced that read, and the
-    // low-allowance warning missed exactly the generation that spent the last one. The
-    // tutorial row is already saved, so this is still success-only.
     await recordUsage(run.userId, "lecture")
     runs.finishRun(run, saved)
     return
@@ -715,11 +573,6 @@ async function streamTutorialGeneration(
     throw new LLMError("No content generated", "TUTORIAL_EMPTY_RESPONSE")
   }
 
-  // A lesson cut off at the output limit must not be saved as a finished one. Only the
-  // *empty* case was caught above, so a model that spent most of its budget reasoning and
-  // emitted a few hundred characters had them stored as the tutorial — measured: a lesson
-  // ending mid-word at "Alex ja Pedro ost". Truncation says nothing about the next model
-  // in the chain, so it is skipped like an empty response rather than failing the run.
   if (finishReason === "length") {
     throw new LLMError("Lesson truncated at the output limit", "TUTORIAL_TRUNCATED")
   }
@@ -727,25 +580,10 @@ async function streamTutorialGeneration(
   return { fullContent }
 }
 
-/**
- * A model that finished without writing any visible text.
- *
- * Typical of a reasoning model: internal reasoning tokens count against `max_tokens`, so
- * it can spend the whole budget thinking and return `finish_reason: "length"` with an
- * empty message. There is nothing to save, but it says nothing about the next model in
- * the chain — so this is skipped like a rate limit rather than ending the run.
- */
 function isEmptyResponseError(error: unknown): boolean {
   return error instanceof LLMError && error.code === "TUTORIAL_EMPTY_RESPONSE"
 }
 
-/**
- * A model that wrote a lesson but ran out of budget part-way through it.
- *
- * The same cause as the empty case — `max_tokens` covers reasoning and visible output
- * together on OpenRouter — but with some text already streamed. Skipped like a rate
- * limit: a half-written lesson is worse than none, because it is saved and looks done.
- */
 function isTruncatedError(error: unknown): boolean {
   return error instanceof LLMError && error.code === "TUTORIAL_TRUNCATED"
 }

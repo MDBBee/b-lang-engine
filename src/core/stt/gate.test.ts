@@ -1,7 +1,6 @@
 import { describe, expect, it, afterEach } from "vitest"
 import { setSttSlots, sttGateState, withSttSlot, STT_SLOTS_DEFAULT } from "./gate.js"
 
-/** A promise with its resolver, so a test decides when a fake transcription finishes. */
 function deferred() {
   let release!: () => void
   const done = new Promise<void>((resolve) => {
@@ -10,7 +9,6 @@ function deferred() {
   return { done, release }
 }
 
-/** Lets the queue act on whatever just settled. A microtask is not enough for `PQueue`. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("stt gate", () => {
@@ -38,8 +36,6 @@ describe("stt gate", () => {
     await settle()
     expect(sttGateState().active).toBe(2)
 
-    // The point of the `PQueue`: an admin lowering this under load holds the next decode
-    // back rather than waiting for a restart. Work already running is never interrupted.
     const queued = [withSttSlot(() => c.done), withSttSlot(() => d.done)]
     setSttSlots(1)
 

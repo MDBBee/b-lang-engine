@@ -1,12 +1,4 @@
-/**
- * Static HTML + inline script for the engine-hosted /device route.
- *
- * Does the same three things /app/device does in the view, but without a
- * frontend build: check the session, claim the code, approve or deny.
- * Includes a minimal email+password sign-in form when no session is present,
- * so admins who only use the MCP never need the view app running.
- */
-export const DEVICE_PAGE_HTML = /* html */ `<!doctype html>
+export const DEVICE_PAGE_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />

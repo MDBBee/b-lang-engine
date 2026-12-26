@@ -11,5 +11,4 @@ export const createShareSchema = z.object({
 
 export const respondSchema = z.object({ accept: z.boolean() })
 
-/** Omitted ids mean "every answer I have not read", which is what closing the panel does. */
 export const seenSchema = z.object({ ids: z.array(z.uuid()).max(200).optional() })

@@ -4,13 +4,6 @@ import { ZodError, z } from "zod"
 import { errorHandler } from "./error-handler.js"
 import { StorageError } from "../storage/s3.js"
 
-/**
- * The contract the routes now depend on.
- *
- * Every route that used to map its own errors was deleted in favour of throwing, so this
- * handler is the only thing deciding what a caller sees. Nothing else in the engine tests
- * an HTTP response, which is exactly why this one exists.
- */
 function run(err: unknown) {
   const json = vi.fn()
   const end = vi.fn()
@@ -64,7 +57,6 @@ describe("errorHandler", () => {
     expect(run(err).status).toBe(409)
   })
 
-  /** Better Auth throws `status: "INTERNAL_SERVER_ERROR"`, which once crashed this handler. */
   it("ignores a non-numeric status and answers 500", () => {
     const err = Object.assign(new Error("boom"), { status: "INTERNAL_SERVER_ERROR" })
     expect(run(err).status).toBe(500)
@@ -91,10 +83,6 @@ describe("errorHandler", () => {
     expect(run(err).body.error).toBe("That name is taken")
   })
 
-  /**
-   * The provider's own status must not become ours. `factory.ts` rethrows the SDK error
-   * unchanged for a 4xx, and its `status` is a real number.
-   */
   it("ignores a status on an error carrying no code, so a provider 401 is a 500", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const providerError = Object.assign(
@@ -117,7 +105,6 @@ describe("errorHandler", () => {
     })
   })
 
-  /** A missing object answers 403 because the bucket has no ListBucket; it is still a 404. */
   it("turns a storage 403 into 404 FILE_NOT_FOUND", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const { status, body } = run(new StorageError("Access Denied", "S3_DOWNLOAD_FAILED", 403))
@@ -133,7 +120,6 @@ describe("errorHandler", () => {
     )
   })
 
-  /** A streaming route has already sent its headers: there is no error document to send. */
   it("ends the response instead of writing a body once headers are sent", () => {
     const json = vi.fn()
     const end = vi.fn()

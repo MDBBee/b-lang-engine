@@ -15,16 +15,6 @@ export class JobError extends Error {
   }
 }
 
-/**
- * Cancels one of this user's own jobs.
- *
- * A job belonging to someone else is reported as not found rather than forbidden, so the
- * response never confirms that the id exists — the same rule the lecture and test
- * ownership checks follow.
- *
- * `cancelled: false` means the job had already finished, which is not an error: the tray
- * may well be a second or two behind the job it is showing.
- */
 export async function cancelOwnJob(userId: string, jobId: string): Promise<{ cancelled: boolean }> {
   const [row] = await db
     .select({ id: jobs.id })
@@ -37,30 +27,10 @@ export async function cancelOwnJob(userId: string, jobId: string): Promise<{ can
   return { cancelled: cancelJob(jobId) }
 }
 
-/**
- * Tells each affected owner's tray that its list changed.
- *
- * Per owner, not per row: deleting six of one user's jobs should wake that user's watchers
- * once. And it is the *owner* who has to be told, not the admin who pressed delete — their
- * tray is the one still showing a row that no longer exists.
- */
 function announceOwners(userIds: string[]): void {
   for (const userId of new Set(userIds)) announceJobsChanged(userId)
 }
 
-/**
- * Removes finished jobs, whosever they are. **Admin only** — the route enforces that.
- *
- * **A running or queued job is skipped, not deleted.** In this queue the row is the job's
- * life — the SSE list, the progress lookup and the cancel path all read it — so deleting
- * one mid-flight would leave work running that nothing could report on or stop. The caller
- * is told how many were left alone rather than being refused outright, because a selection
- * made a moment ago may well have been finished when the admin ticked it.
- *
- * Deliberately not scoped to the caller: the history this serves lists every user's jobs,
- * so scoping the delete to the admin's own id would silently match nothing and report
- * "deleted 0" for exactly the rows an admin opened this screen to clear.
- */
 export async function deleteJobsAsAdmin(
   ids: string[],
 ): Promise<{ deleted: number; skipped: number }> {
@@ -85,14 +55,6 @@ export async function deleteJobsAsAdmin(
   return { deleted: removable.length, skipped: found.length - removable.length }
 }
 
-/**
- * Removes every finished job older than `cutoff`. Returns how many went.
- *
- * Takes the cutoff rather than reading the setting itself, so a test can pass a date far
- * in the past and touch only its own backdated rows. Live jobs are left alone however old
- * they are — an "interrupted" row is already `failed`, so a genuinely stuck job is one the
- * queue still holds and must not lose.
- */
 export async function deleteJobsOlderThan(cutoff: Date): Promise<number> {
   const removed = await db
     .delete(jobs)

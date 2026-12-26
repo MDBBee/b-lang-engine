@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import type { Response } from "express"
 import * as runs from "./runs.js"
 
-/** A response that records the SSE frames written to it. */
 function fakeResponse() {
   const frames: { event: string; data: Record<string, unknown> }[] = []
   let ended = false
@@ -71,7 +70,6 @@ describe("tutorial runs", () => {
       .map((frame) => frame.data.chunk as string)
       .join("")
 
-    // The resumed panel renders snapshot + everything after it, with nothing doubled.
     expect(snapshot + streamed).toBe("first second")
 
     runs.failRun(run, { code: "X", message: "cleanup", retryable: false })
@@ -112,7 +110,6 @@ describe("tutorial runs", () => {
     expect(watcher.events()).toEqual(["snapshot", "done"])
     expect(watcher.frames[1].data).toMatchObject({ tutorial: { id: "tutorial-1" } })
     expect(watcher.isEnded()).toBe(true)
-    // A finished run must not linger: the next request has to start a fresh generation.
     expect(runs.getRun("lecture-finish", "user-1")).toBeUndefined()
   })
 

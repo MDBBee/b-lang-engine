@@ -36,14 +36,6 @@ export const MAX_ALL_SECTION_QUESTIONS = 12
 export type TaxiExamSectionId = (typeof TAXI_EXAM_SECTIONS)[number]["id"]
 export type TaxiExamDifficulty = "normal" | "hard"
 
-/**
- * The two translations shown under a Finnish sentence.
- *
- * `literal` follows the Finnish word by word, case endings and word order included,
- * even where the English reads awkwardly — that is what shows the learner how the
- * sentence is built. `logical` is the natural English for the same meaning. Two is
- * the whole contract: anything more belongs in the tutor chat, not here.
- */
 export type TaxiExamTranslation = {
   literal: string
   logical: string
@@ -52,9 +44,7 @@ export type TaxiExamTranslation = {
 export type TaxiExamOption = {
   id: "A" | "B" | "C" | "D"
   finnish: string
-  /** Finnish, generated with the question and reviewed by an admin. */
   rationale?: string
-  /** The Literal/Logical pair for this answer, from the on-demand help. */
   translation?: TaxiExamTranslation
 }
 
@@ -66,7 +56,6 @@ export type TaxiExamQuestionSource = {
   title: string
   url: string | null
   quote: string
-  /** The corpus passage verifyEvidence matched, shown to the admin for review. */
   supportingPassage?: string | null
   versionDate: string | null
   lastAmendments?: string | null
@@ -78,7 +67,6 @@ export type TaxiExamQuestion = {
   topic: TaxiExamSectionId
   learningObjective: string
   finnish: string
-  /** The Literal/Logical pair for the question stem, from the on-demand help. */
   translation?: TaxiExamTranslation
   options: TaxiExamOption[]
   correctOption: TaxiExamOption["id"]
@@ -86,14 +74,9 @@ export type TaxiExamQuestion = {
   sourceUrl: string | null
   sources?: TaxiExamQuestionSource[]
   needsReview?: boolean
-  /** Set when the save-time paraphrase guard flagged this as a possible repeat. */
   similarTo?: { questionId: string; similarity: number }
 }
 
-/**
- * A question's English help: one Literal/Logical pair for the stem, and one per
- * answer. Each pair is rendered directly under the Finnish it translates.
- */
 export type TaxiExamQuestionHelp = {
   questionId: string
   question: TaxiExamTranslation

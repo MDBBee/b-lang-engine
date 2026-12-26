@@ -44,13 +44,12 @@ export async function getTaxiExamSets(userId: string) {
               taxiExamQuestionBank.sourceSetId,
               sets.map((set) => set.id),
             ),
-            // Only include rows with non-null sourceSetId
           ),
         )
     : []
   const acceptedBySet = new Map<string, Set<string>>()
   for (const row of acceptedRows) {
-    if (!row.setId) continue // Skip rows without source set
+    if (!row.setId) continue
     const questionIds = acceptedBySet.get(row.setId) ?? new Set<string>()
     questionIds.add(row.questionId)
     acceptedBySet.set(row.setId, questionIds)
@@ -79,8 +78,6 @@ export async function getTaxiExamSets(userId: string) {
     .where(eq(taxiExamAttempts.userId, userId))
     .orderBy(desc(taxiExamAttempts.startedAt))
 
-  // Which of these sets this user has an accepted share out on. One query rather than a
-  // correlated subquery per row, since the ids are already in hand.
   const sharedOut = sets.length
     ? await db
         .select({ taxiSetId: contentShares.taxiSetId })
@@ -103,9 +100,6 @@ export async function getTaxiExamSets(userId: string) {
     if (!latestBySet.has(attempt.setId)) latestBySet.set(attempt.setId, attempt)
   }
 
-  // Answered here rather than handing the browser an owner id to compare against
-  // itself: the library has no session of its own. The two names match the lecture and
-  // test lists, so one badge component reads all three.
   return sets.map(({ ownerId, ...set }) => ({
     ...set,
     sharedWithMe: ownerId !== userId,
@@ -127,8 +121,6 @@ export async function getTaxiExamSet(setId: string, userId: string) {
     .from(taxiExamQuestionBank)
     .where(eq(taxiExamQuestionBank.sourceSetId, setId))
   const acceptedQuestionIds = acceptedRows.map((row) => row.questionId)
-  // Said on the set screen as well as the library card: a shared exam can be taken away
-  // between one visit and the next, so the page itself has to admit whose it is.
   const [sharedOut] = await db
     .select({ id: contentShares.id })
     .from(contentShares)
@@ -149,14 +141,6 @@ export async function getTaxiExamSet(setId: string, userId: string) {
     acceptedQuestionCount: acceptedQuestionIds.length,
   }
 }
-
-/**
- * Save validated questions to the shared bank, dropping repeats.
- *
- * Two guards, both plain string comparisons so a save costs no model tokens: the
- * stem key across the whole bank, and the question tail within one section and
- * difficulty.
- */
 
 export async function getRecentTaxiQuestions(
   userId: string,

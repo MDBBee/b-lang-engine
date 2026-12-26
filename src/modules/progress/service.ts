@@ -73,20 +73,6 @@ export async function recordActivity(userId: string): Promise<void> {
     })
 }
 
-/**
- * Which level columns a skill moves.
- *
- * Spelled out rather than built as `${subtest}Level`, which was a cast
- * (`as keyof typeof progressSummary`) over a string the type system could not check.
- * "listening-speaking" has no column of its own, and the dynamic version produced
- * `listening-speakingLevel`: Drizzle keeps an unknown key but `buildUpdateSet` walks the
- * **table's** columns, so the SET clause came out empty and Postgres rejected the
- * statement — a student could take the test and never finish it.
- *
- * It credits listening *and* speaking, because that is what the skill exercises. A
- * question carries one skill, so each half is judged on the same answer; that is the
- * point of the skill rather than a flaw in the measurement.
- */
 export const SKILL_LEVEL_COLUMNS = {
   reading: ["readingLevel"],
   writing: ["writingLevel"],
@@ -94,17 +80,10 @@ export const SKILL_LEVEL_COLUMNS = {
   speaking: ["speakingLevel"],
   spelling: ["spellingLevel"],
   "listening-speaking": ["listeningLevel", "speakingLevel"],
-  // Credits the two ways the text can be taken in, because the student chooses: the
-  // paragraphs are on the page to read and have a player each. Nothing records which was
-  // used, so crediting one of them would be a guess — and the skill is named for the
-  // comprehension, not for how the answer was typed.
   comprehension: ["readingLevel", "listeningLevel"],
 } as const satisfies Record<Subtest, readonly (keyof typeof progressSummary.$inferInsert)[]>
 
 export async function updateSkillLevel(userId: string, subtest: Subtest): Promise<void> {
-  // Every question of this skill the student has completed. Read per question rather
-  // than per session so an "all" test, whose session subtest is "all", still counts
-  // towards each of the five skills it covered.
   const answered = await db
     .select({ score: testQuestions.score })
     .from(testQuestions)
@@ -120,15 +99,9 @@ export async function updateSkillLevel(userId: string, subtest: Subtest): Promis
       ),
     )
 
-  // Every question of a completed test now carries a mark: the auto-scored kinds from
-  // comparing against the correct answer, the open-ended ones from the examiner's review.
-  // They were excluded here while open_ended always scored 0 and would have held writing
-  // and speaking at level 1 for good.
   const scored = answered.filter((question) => question.score !== null)
   if (scored.length === 0) return
 
-  // A percentage. `testSessions.score` is a count of correct answers, so comparing it
-  // to these thresholds directly — as this did — left every level stuck at 1.
   const percent = (scored.filter((question) => question.score === 1).length / scored.length) * 100
 
   let newLevel: number

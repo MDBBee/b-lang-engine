@@ -1,31 +1,9 @@
-/**
- * Measures lecture file extraction: what each file yields, how long it takes, and whether
- * the three defects that motivated the LiteParse swap stay fixed.
- *
- *   pnpm tsx scripts/tmp-liteparse-bench.ts [file...]
- *   pnpm tsx scripts/tmp-liteparse-bench.ts --onnx   # Piper and LiteParse in one process
- *
- * It calls `core/extract/liteparse.ts` exactly as `lectures/service.ts` does - the
- * original bytes for an image, `page.text` for an image and `page.markdown` for a PDF -
- * so a figure here is a figure the app would produce. It deliberately does **not** import
- * `lectures/service.ts`, which would pull in the database.
- *
- * The before/after comparison this script used to make is gone with `unpdf` and
- * `tesseract.js`; those numbers are recorded in `CLAUDE.md` under *Extraction pipeline*.
- * What remains is the regression check: the Traficom dates and the scanned-PDF case both
- * silently produced nothing before, so they are asserted rather than eyeballed.
- */
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import { existsSync, readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { models } from "@llamaindex/liteparse"
 import { captionableImages, extractDocument } from "../src/core/extract/liteparse.js"
 
-/**
- * The three VALUES, not their labels. `kokeet_697114.pdf` rendered every label correctly
- * through the old parser and dropped every value, so checking the labels is no test at
- * all - and checking them is what once made this look like a non-defect.
- */
 const REGULATION_VALUES: Array<[string, string]> = [
   ["Antopäivä", "29.06.2026"],
   ["Voimaantulopäivä", "01.09.2026"],
@@ -59,7 +37,6 @@ async function benchFile(path: string): Promise<void> {
   const buffer = readFileSync(path)
   const isImage = /\.(png|jpe?g|webp)$/i.test(name)
 
-  // The original bytes either way: a re-encode costs characters, measured.
   const [document, elapsed, lag] = await timed(() => extractDocument(buffer))
 
   const stored = isImage
@@ -98,7 +75,6 @@ async function benchFile(path: string): Promise<void> {
   }
 }
 
-/** Piper and LiteParse each load their own ONNX Runtime; this is the coexistence check. */
 async function onnxCoexistence(): Promise<void> {
   console.log("=== ONNX Runtime coexistence: one process, in the order server.ts uses ===")
   console.log(

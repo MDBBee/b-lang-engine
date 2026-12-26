@@ -2,20 +2,6 @@ import { LLMClientFactory } from "../../core/llm/factory.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { LLMError } from "../../core/llm/client.js"
 
-/**
- * One LLM call that writes a Finnish word's grammar breakdown as markdown.
- *
- * Markdown, not a json_schema: the output is prose a learner reads, so it needs no
- * structured-output capability and runs on the tutorial chain. The prompts mandate a
- * fixed set of `##` headings so the UI can render it with the shared markdown renderer
- * and the deep/shallow shapes stay predictable.
- *
- * **The word is the only input.** One breakdown is stored per word for the whole app, so
- * it must not be shaped by whoever happened to add the word first: the learner's own
- * context note and translation guess used to be passed in as hints, and under a shared
- * row that would put one learner's note into every other learner's reference.
- */
-
 export type BreakdownDepth = "deep" | "shallow"
 
 interface BreakdownInput {
@@ -26,7 +12,6 @@ interface BreakdownInput {
 
 export interface BreakdownResult {
   markdown: string
-  /** The `## Translation` gloss, for the word's own column. Null if it could not be read. */
   translation: string | null
 }
 
@@ -133,12 +118,6 @@ const SHALLOW_SYSTEM = [
   "Do not add any other heading, commentary, or code fence.",
 ].join("\n")
 
-/**
- * Pull the `## Translation` gloss back out, so the word's own `translation` column can
- * be filled from the same call that writes the breakdown. Markdown rather than a
- * json_schema keeps this on the tutorial chain (see the note on this file), and a
- * missing or malformed section simply yields null — the breakdown itself still stands.
- */
 export function parseTranslation(markdown: string): string | null {
   const lines = markdown.split("\n")
   const start = lines.findIndex((line) => /^##\s*Translation\s*$/i.test(line.trim()))
@@ -147,7 +126,6 @@ export function parseTranslation(markdown: string): string | null {
   for (const line of lines.slice(start + 1)) {
     const trimmed = line.trim()
     if (trimmed.startsWith("##")) break
-    // Drop a list marker or blockquote the model may add, then markdown emphasis.
     const cleaned = trimmed
       .replace(/^[-*>\s]+/, "")
       .replace(/[*_`]/g, "")
@@ -157,24 +135,6 @@ export function parseTranslation(markdown: string): string | null {
   return null
 }
 
-// Free models on the tutorial chain reason before answering, and that reasoning
-// (~1300 tokens, measured) is spent whatever the answer's size. A tight cap is spent
-// entirely on reasoning and the answer comes back empty with finish_reason "length",
-// so both budgets leave generous room on top of the reasoning overhead.
-// A deep answer now carries an example sentence beside every inflected form — two full
-// case tables for a noun, three for a verb — so the markdown alone is several times the
-// ~600 tokens it was before the examples were asked for. The rest is headroom for models
-// that emit reasoning tokens first: those count against max_tokens, and a tight cap is
-// spent entirely on reasoning, returning finish_reason "length" with no content at all.
-// What is measured is that **8000 is too small**: at that cap
-// `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` spent 114 seconds and returned
-// `finish_reason: "length"` with no content at all, having used the whole budget on
-// reasoning before writing a word (engine.log, 2026-12-21T08:34:27). The answer itself is
-// only ~3000 characters, so the rest is reasoning headroom, not answer.
-//
-// 16000 itself is **not** measured — every bench run so far was at 8000. The risk it
-// carries is a model whose own completion ceiling is lower refusing the request with a
-// 4xx; a 404 is skipped by the chain, other 4xx are not. Re-measure before trusting it.
 const DEEP_MAX_TOKENS = 16000
 const SHALLOW_MAX_TOKENS = 3000
 
@@ -207,18 +167,12 @@ export async function generateVocabularyBreakdown({
     success: !!content,
     duration: Date.now() - startedAt,
     tokensUsed: completion.usage?.total_tokens,
-    // A reasoning model can spend the whole budget thinking and return no content at
-    // all; "length" here is what tells that apart from a refusal or an outage.
     finishReason: completion.choices[0]?.finish_reason ?? null,
   })
-  // A reasoning model can spend the whole budget thinking and finish with no visible
-  // text. That says nothing about the next model in the chain, so it gets its own code
-  // and the caller skips this model rather than failing the request.
   if (!content) throw new LLMError("The model returned no breakdown.", "BREAKDOWN_EMPTY_RESPONSE")
   return { markdown: content, translation: parseTranslation(content) }
 }
 
-/** A model that finished without writing any visible text; try the next one. */
 export function isEmptyBreakdownError(error: unknown): boolean {
   return error instanceof LLMError && error.code === "BREAKDOWN_EMPTY_RESPONSE"
 }

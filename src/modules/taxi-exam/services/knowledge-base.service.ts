@@ -11,13 +11,10 @@ const sectionArea = Object.fromEntries(
 ) as Record<TaxiExamSectionId, number>
 const maxSources = 12
 
-/** Finnish inflects heavily, so terms are compared on a short prefix. */
 const stemLength = 5
 const maxPassageChars = 1200
 
-/** Share of a quote's content words that must appear in a passage. */
 export const lexicalEvidenceThreshold = 0.6
-/** Embedding similarity that lets a paraphrase pass when the wording differs. */
 export const semanticEvidenceThreshold = 0.8
 const semanticCandidateCount = 8
 
@@ -29,7 +26,6 @@ export type TaxiExamCorpusSource = {
   versionDate: string | null
   lastAmendments: string | null
   effectiveFrom: string | null
-  /** Syllabus 6.x is special-group training: usable only at basic level. */
   basicLevelOnly: boolean
   text: string
 }
@@ -85,7 +81,6 @@ const keywordsBySection: Record<TaxiExamSectionId, string[]> = {
   ],
 }
 
-/** Finnish vocabulary for a section, used to retrieve evidence. */
 export function sectionSearchTerms(sectionId: TaxiExamSectionId, focus = "") {
   const section = TAXI_EXAM_SECTIONS.find((item) => item.id === sectionId)
   return [
@@ -136,13 +131,6 @@ export async function getSources(sectionId: TaxiExamSectionId, focus = "", limit
     .map(({ source }) => source)
 }
 
-/**
- * Rank corpus passages for a section's Finnish search terms.
- *
- * Returns an empty array when nothing matches. The caller reports that as a
- * source gap rather than handing the model arbitrary passages, which is how
- * ungrounded questions used to get written.
- */
 export function searchPassages(
   sources: TaxiExamCorpusSource[],
   terms: string[],
@@ -163,13 +151,6 @@ export function searchPassages(
     .map(({ source, text }) => ({ source, text }))
 }
 
-/**
- * Check that a cited supporting statement is carried by a passage in the cited
- * corpus file. A faithful paraphrase passes; an unsupported claim does not.
- *
- * Throws TaxiExamSourceEvidenceError when neither pass finds support, and
- * otherwise returns the matched corpus passage so an admin sees the real text.
- */
 export async function verifyEvidence(
   path: string,
   quote: string,
@@ -190,7 +171,6 @@ export async function verifyEvidence(
       "The cited supporting statement has no content words to verify.",
     )
 
-  // Lexical pass: content-word overlap on stems, so inflected forms still match.
   const ranked = passages
     .map((passage) => ({
       passage,
@@ -202,7 +182,6 @@ export async function verifyEvidence(
     return { passage: bestLexical.passage, method: "lexical", score: round(bestLexical.score) }
   }
 
-  // Semantic pass: the wording differs, but the meaning may still be carried.
   const candidates = ranked.slice(0, semanticCandidateCount).map((item) => item.passage)
   const vectors =
     options.semantic === false
@@ -302,8 +281,6 @@ export async function resolveSources(
     }
   })
 
-  // A missing section-level date is normal in this corpus and says nothing
-  // about the question, so it no longer flags review. Only non-law evidence does.
   return {
     sources,
     needsReview: sources.some(
@@ -379,7 +356,6 @@ async function readSource(row: IndexRow): Promise<TaxiExamCorpusSource> {
   }
 }
 
-/** Split a source into retrievable passages: one momentti or paragraph each. */
 export function passagesOf(text: string): string[] {
   return text
     .split(/\n\s*\n+/u)
@@ -395,7 +371,6 @@ export function passagesOf(text: string): string[] {
     })
 }
 
-/** Framing a faithful paraphrase may add around a legal claim. */
 const framingPhrases = [
   "lain mukaan",
   "laissa todetaan",
@@ -439,7 +414,6 @@ function sourceScore(source: TaxiExamCorpusSource, terms: string[]) {
   return textScore(`${source.title} ${source.text}`, terms)
 }
 
-/** How many distinct terms have a stem present in the text. */
 function textScore(text: string, terms: string[]) {
   const haystack = stemsOf(words(text))
   let score = 0

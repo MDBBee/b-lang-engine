@@ -35,11 +35,6 @@ router.post(
   },
 )
 
-/**
- * Execute a tool the user confirmed in the chat panel. `requireAuth` only: the tool's
- * own access level is enforced by the registry executor, so an admin-only tool is
- * refused here for a normal user exactly as it would be over MCP.
- */
 router.post(
   "/tools/execute",
   requireAuth,

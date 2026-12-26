@@ -19,14 +19,6 @@ export interface AuthRequest extends Request {
 
 type BypassUser = NonNullable<AuthRequest["user"]>
 
-/**
- * The real user that test requests act as, looked up once by email and kept.
- *
- * A real row, not a synthetic object: `jobs.userId` and the content tables are foreign
- * keys, so an invented user would fail on the first write and make the bypass useless for
- * testing anything that stores something. Its role is read from the database too, so the
- * bypass grants exactly that user's privileges and does not quietly promote anybody.
- */
 let bypassUser: BypassUser | null = null
 
 async function testUser(): Promise<BypassUser | null> {
@@ -42,8 +34,6 @@ async function testUser(): Promise<BypassUser | null> {
       role: userTable.role,
     })
     .from(userTable)
-    // Case-insensitive, matching how `shares/service.ts` resolves a recipient: an address
-    // typed into an env file should not have to match the stored casing.
     .where(eq(sql`lower(${userTable.email})`, env.TEST_USER_EMAIL.trim().toLowerCase()))
     .limit(1)
 
@@ -58,21 +48,6 @@ async function testUser(): Promise<BypassUser | null> {
   return bypassUser
 }
 
-/**
- * Requires a signed-in user, unless an admin has switched authentication off for testing
- * **and** this engine was started in a way that permits that.
- *
- * The bypass is two independent conditions, and both have to hold:
- * `testingControlsAvailable` (`NODE_ENV=test` and `TEST_USER_EMAIL` set — an environment
- * fact no request can change) and the stored admin toggle. The environment half is what
- * makes the Settings switch safe to expose: on an ordinary engine it cannot do anything,
- * so a stolen admin session is not a way in.
- *
- * Checked before the session lookup, because skipping that round trip is most of the
- * point — a test should measure the app, not Better Auth's session query.
- *
- * Use `requireSessionAuth` instead for anything that must know who is *really* calling.
- */
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
   if (testingControlsAvailable) {
     const { authBypassEnabled } = await runtimeFlags()
@@ -82,25 +57,12 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         req.user = actingAs
         return next()
       }
-      // Configured but unusable. Falling through to the real check is the safe
-      // direction: a misconfigured bypass must not become an open door.
     }
   }
 
   return requireSessionAuth(req, res, next)
 }
 
-/**
- * Requires a real signed-in session, and never substitutes the test user.
- *
- * This exists for the switches themselves. `requireAuth` sets `req.user` to the test user
- * *before* consulting the session, so while the bypass is on every request — including an
- * admin's — arrives as that user. For the two routes that read and write these flags that
- * is the wrong answer twice over: if the test account is not an admin, the real admin is
- * met with 403 and **cannot turn the bypass back off from the UI**; if it is an admin,
- * then any anonymous request may flip the switches. Both are avoided by authenticating
- * the session here regardless of the flags.
- */
 export async function requireSessionAuth(req: AuthRequest, res: Response, next: NextFunction) {
   const session = await auth.api.getSession({
     headers: fromNodeHeaders(req.headers),

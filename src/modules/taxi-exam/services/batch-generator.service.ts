@@ -22,18 +22,10 @@ import {
 } from "./knowledge-base.service.js"
 import { shapeQuestion } from "./question-shaper.service.js"
 
-/** Passages handed to the model as evidence for one question. */
 const passageLimit = 8
-/** One repair attempt after a schema or evidence failure, then give up. */
 const maxGenerationAttempts = 2
-/**
- * The structured answer itself is ~700 tokens. The headroom is for models that
- * emit reasoning tokens first: those count against max_tokens, and a tight cap
- * made them return finish_reason "length" with no content at all.
- */
 const maxOutputTokens = 6000
 
-/** Loose shape used to salvage a valid question from a flaky model response. */
 const looseResponseSchema = z.object({
   questions: z.array(z.unknown()),
   sourceGap: z
@@ -47,7 +39,6 @@ const looseResponseSchema = z.object({
 
 const factory = LLMClientFactory.getInstance()
 
-/** Generate one validated, grounded question for a section. */
 export async function generateQuestion(
   input: GenerateTaxiExamInput,
   sectionId: TaxiExamSectionId,
@@ -72,11 +63,6 @@ export async function generateQuestion(
   )
 }
 
-/**
- * One question, one LLM call. The engine retrieves the evidence first, so the
- * model no longer spends a round-trip choosing a search query it cannot
- * influence anyway. A schema or evidence failure gets one targeted repair.
- */
 async function generateOne(
   client: OpenAI,
   input: GenerateTaxiExamInput,
@@ -149,7 +135,6 @@ async function generateOne(
 
       if (signal?.aborted) throw error
       correction = correctionForGenerationError(error)
-      // Only a correctable failure is worth another call.
       if (!correction || attempt === maxGenerationAttempts) break
       logDevelopmentEvent("taxi_exam.generation_repair", {
         model: input.model,
@@ -203,10 +188,6 @@ async function requestQuestion(
     toolCount: 0,
   })
 
-  // `provider` is an OpenRouter extension the OpenAI SDK does not type. Without
-  // require_parameters a provider may silently drop response_format, which is
-  // what produced the invalid-JSON failures. Casting keeps the non-streaming
-  // return type that a bare @ts-expect-error would widen to a union.
   const body = {
     model: input.model,
     messages,
@@ -299,7 +280,6 @@ function parseQuestion(
   }
   throw new Error("No question in the model response passed validation.")
 }
-/** Turns a failed generation attempt into an instruction that fixes the next one. */
 export function correctionForGenerationError(error: unknown): string | undefined {
   if (error instanceof TaxiExamSourceEvidenceError) {
     return `${error.message} Cite a path from the supplied passages and make the supporting statement say what that passage says. Do not add rules the passages do not state.`

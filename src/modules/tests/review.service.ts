@@ -22,7 +22,6 @@ const reviewSchema = z.object({
   score: z.union([z.literal(0), z.literal(1)]),
 })
 
-/** Both English readings of one review. `literal` first — see `TRANSLATION_READINGS_RULE`. */
 const feedbackTranslationSchema = z.object({
   literal: z.string().max(4000),
   logical: z.string().max(4000),
@@ -30,43 +29,12 @@ const feedbackTranslationSchema = z.object({
 
 export type FeedbackTranslation = z.infer<typeof feedbackTranslationSchema>
 
-/**
- * The budget for one review or one translation of it.
- *
- * Both answers are small — three or four sentences, or two English readings of them,
- * perhaps 400 tokens. 1000 and 1200 were set against that figure and were the wrong
- * numbers for the same reason `tutorials/translation.service.ts` documents in detail:
- * OpenRouter counts reasoning tokens against `max_tokens`, and every model eligible for
- * this task reasons at length, because no free OpenRouter model is both non-reasoning
- * and JSON-schema capable. Measured there on real content, the reasoning ran from 924 to
- * 11116 tokens for 560-1026 tokens of answer, and the same input measured at both 6236
- * and 12142 — so a cap near the expected cost is a coin flip, which is exactly how this
- * surfaced: one review translated, the next did not.
- *
- * The cap is also missed in the worst way. `.parse()` raises `LengthFinishReasonError`
- * while the model is still reasoning, before a single character of the answer exists, so
- * nothing arrives truncated — it arrives as a 500 the error handler masks as "Something
- * went wrong on our side". A ceiling is not a bill: the reasoning is charged whether or
- * not the cap lets it finish, so the old number only bought a failure that still cost
- * money. 8000 is ~20x the answer and under every eligible model's own completion limit.
- */
 const MAX_REVIEW_TOKENS = 8000
 
-/** Only an open-ended answer needs a tutor's judgement; the rest compare to a string. */
 export function isReviewable(questionType: string): boolean {
   return questionType === "open_ended"
 }
 
-/**
- * Review one answer while the test is still being taken.
- *
- * Separate from `evaluateTestStream`, which judges a whole finished test. This runs on a
- * test in progress, one question at a time, and settles that question's score as well as
- * its feedback, because completeTest will not finish a test with an unscored question.
- *
- * Not streamed: the mark and the prose arrive together as structured output, which is
- * simpler than parsing a score out of a token stream and cannot deliver half of itself.
- */
 export async function reviewQuestion(testId: string, questionId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
 
@@ -139,9 +107,6 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
                 test.difficulty as TestDifficulty,
                 question.question,
                 answer,
-                // Only a heard question: telling the examiner "WHAT THE STUDENT HEARD"
-                // about a writing prompt that happens to carry a passage would have it
-                // mark a reply against text that was never played.
                 isHeardSkill(skill)
                   ? { passage: question.passage, reference: question.correctAnswer }
                   : undefined,
@@ -174,8 +139,6 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
     throw new TestError("The model could not review this answer.", "REVIEW_FAILED", 502)
   }
 
-  // A fresh review clears any earlier translation, which would otherwise be the English of
-  // feedback the student can no longer see.
   const [updated] = await db
     .update(testQuestions)
     .set({ feedback: parsed.feedback, score: parsed.score, feedbackTranslation: null })
@@ -185,13 +148,6 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
   return { question: updated }
 }
 
-/**
- * The English of one review, in both readings, translated once and then cached.
- *
- * The lesson translator batches dozens of markdown blocks and keys a cache on a content
- * hash because a lesson is long and expensive. A review is three or four sentences, so one
- * request returning both readings is the right shape here.
- */
 export async function translateFeedback(testId: string, questionId: string, userId: string) {
   const [test] = await db.select().from(testSessions).where(eq(testSessions.id, testId)).limit(1)
 
@@ -221,9 +177,6 @@ export async function translateFeedback(testId: string, questionId: string, user
   const cached = question.feedbackTranslation as FeedbackTranslation | null
   if (cached) return { translation: cached, cached: true, fallback: null }
 
-  // The `translation` task's own pool, not the generate model: a review's English may
-  // come from a different model than the questions do, which is what
-  // `app_settings.translateModel` exists for. The user's choice is first in the list.
   const models = await translationModels(userId)
   if (models.length === 0) {
     throw new TestError(
@@ -257,8 +210,6 @@ export async function translateFeedback(testId: string, questionId: string, user
       .set({ feedbackTranslation: parsed })
       .where(eq(testQuestions.id, questionId))
 
-    // Named only when the student's own choice was not the one that answered. The view
-    // says so rather than letting a silent substitution look like the chosen model's work.
     const fallback = model === models[0] ? null : { chosen: models[0], used: model }
     return { translation: parsed, cached: false, fallback }
   }
@@ -275,7 +226,6 @@ export async function translateFeedback(testId: string, questionId: string, user
   )
 }
 
-/** One model's attempt. Null when it answered with nothing the schema accepts. */
 async function translateOnce(
   factory: LLMClientFactory,
   model: string,

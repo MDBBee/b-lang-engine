@@ -35,8 +35,6 @@ function document(
 
 describe("captionableImages", () => {
   it("keeps one copy of a repeated masthead", () => {
-    // kokeet_697114.pdf: 7 embedded rasters, 6 of them the same logo. The path this
-    // replaces made seven paid vision calls.
     const kept = captionableImages(
       document([
         image({ id: "p1_1", page: 1 }),
@@ -57,7 +55,6 @@ describe("captionableImages", () => {
   })
 
   it("skips a raster on a page that is itself one big scan", () => {
-    // Its text is already in that page's own text, so captioning it pays twice.
     const kept = captionableImages(
       document([image({ id: "p2_1", page: 2 }), image({ id: "p3_1", page: 3 })], [2]),
     )
@@ -66,9 +63,6 @@ describe("captionableImages", () => {
   })
 
   it("keeps a large photograph, which covers most of its page but is not the page", () => {
-    // Measured on traficom_avustava_koira.pdf: the page-1 photo covers 71% of the page
-    // and is genuine content. A bbox ratio would have discarded it; fullPageImage is
-    // false there, which is why that is the signal used.
     const photo = image({
       id: "p1_1",
       page: 1,

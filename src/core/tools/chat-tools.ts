@@ -1,9 +1,3 @@
-/**
- * Bridge between the tool catalogue and the chat completions API: declare tools to a
- * model, and reassemble the tool calls it streams back as deltas.
- *
- * Kept apart from the loop itself so the streaming bookkeeping is testable on its own.
- */
 import { z } from "zod"
 import type OpenAI from "openai"
 import type { ToolDefinition } from "./registry.js"
@@ -16,7 +10,6 @@ const emptyParameters = (): JsonSchema => ({
   additionalProperties: false,
 })
 
-/** JSON Schema for one tool's arguments; a no-argument tool gets an empty object. */
 function parametersFor(tool: ToolDefinition): JsonSchema {
   if (!tool.inputSchema) return emptyParameters()
   const schema = z.toJSONSchema(z.object(tool.inputSchema)) as JsonSchema
@@ -39,10 +32,6 @@ export function toolDeclarations(
 
 export type AccumulatedToolCall = { id: string; name: string; arguments: string }
 
-/**
- * Collects `delta.tool_calls` fragments into whole calls. The arguments arrive as a
- * stream of string pieces keyed by index, so they are concatenated, never replaced.
- */
 export class ToolCallAccumulator {
   private byIndex = new Map<number, AccumulatedToolCall>()
 
@@ -72,7 +61,6 @@ export class ToolCallAccumulator {
   }
 }
 
-/** Parse a streamed arguments string. Malformed JSON is a tool error, not a crash. */
 export function parseToolArguments(call: AccumulatedToolCall): Record<string, unknown> {
   if (!call.arguments.trim()) return {}
   const parsed: unknown = JSON.parse(call.arguments)

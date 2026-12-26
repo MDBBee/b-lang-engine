@@ -15,19 +15,10 @@ import {
 } from "./scenarios.js"
 import { assertUploadWithinCap } from "../limits/service.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
-// The same schema the app-wide `/api/tts` validates with: one short phrase, trimmed.
 import { speakSchema } from "../tts/validation.js"
 
 const router = Router()
 
-/**
- * The scenario catalogue, so the dialog renders the engine's list rather than keeping a
- * second copy of these values in the view. A mismatch between the two would only show
- * up as a validation error after the student had filled the form in.
- *
- * Above the ownership-checked routes but still behind requireAuth: it is app config,
- * identical for every user.
- */
 router.get("/scenarios", requireAuth, (_req: AuthRequest, res: Response) => {
   res.json({
     scenarios: [
@@ -72,7 +63,6 @@ router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   res.json(lecture)
 })
 
-// PATCH /api/lectures/:id/shared - admin only: show this lecture to every user, or stop
 const sharedSchema = z.object({ isDefault: z.boolean() })
 
 router.patch("/:id/shared", requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
@@ -111,10 +101,6 @@ router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Respon
 
   const input = signUploadSchema.parse(req.body)
 
-  // Before `createFileRecord`, not after: a refusal that left a `pending` file behind
-  // would disable that lecture's Generate button for good, since `canGenerateTutorial`
-  // requires every file to have finished extracting. Checking at signing time is enough —
-  // the size is bound into the URL below, so S3 refuses a body of any other length.
   await assertUploadWithinCap(req.user!.id, input.size)
 
   const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
@@ -125,9 +111,6 @@ router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Respon
     input.pageCount,
   )
 
-  // The declared size is signed into the URL, so S3 refuses a body of any other
-  // length. Validating it against MAX_FILE_SIZE and then not binding it left the
-  // bucket open to an upload of any size for the life of the URL.
   const uploadUrl = await getUploadUrl(storageKey, input.contentType, input.size, 600)
 
   res.json({
@@ -162,11 +145,6 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
   const fileUrl = await getFileUrl(fileRecord.storageKey, 3600 * 24 * 7)
   const completedFile = await service.completeFileRecord(fileId, fileUrl)
 
-  // Queued rather than fired and forgotten. This used to be a `setImmediate` whose only
-  // failure handling was a `console.error`, so a file that failed to extract left no
-  // row, nothing in the tray and nothing in the history — the upload simply looked done.
-  // The `ocr` lane also bounds this: extracting a picture-per-page PDF is the heaviest
-  // work in the app, and several uploads at once used to run unbounded.
   await enqueueJob(
     {
       userId: req.user!.id,
@@ -187,15 +165,6 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
   res.json(completedFile)
 })
 
-/**
- * POST /api/lectures/:id/tts - Finnish audio for one word or phrase in this lecture's
- * vocabulary table.
- *
- * POST rather than GET because a miss spends real CPU, or a real bill on a cloud voice -
- * the same reasoning as `/api/tts`, and it carries that endpoint's rate limit too. It
- * shares that endpoint's storage as well: a word is recorded once for the whole app, so
- * the lecture here is only the access check, not the owner of the audio.
- */
 router.post(
   "/:id/tts",
   requireAuth,

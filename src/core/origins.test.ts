@@ -51,8 +51,6 @@ describe("pickOrigin", () => {
 
 describe("cookieDomainFor", () => {
   it("is left off when the engine is on localhost", () => {
-    // The bug this exists for: the browser discards the whole cookie, so a sign-in
-    // succeeds and then immediately asks to sign in again.
     expect(cookieDomainFor("bobbyugbebor.store", "http://localhost:3001")).toBeNull()
     expect(cookieDomainFor("bobbyugbebor.store", "http://127.0.0.1:3001")).toBeNull()
   })
@@ -74,7 +72,6 @@ describe("cookieDomainFor", () => {
 
   it("is left off for an unrelated domain, and is not fooled by a suffix match", () => {
     expect(cookieDomainFor("bobbyugbebor.store", "https://engine.onrender.com")).toBeNull()
-    // "notbobbyugbebor.store" ends with the string but is a different site.
     expect(cookieDomainFor("bobbyugbebor.store", "https://notbobbyugbebor.store")).toBeNull()
   })
 

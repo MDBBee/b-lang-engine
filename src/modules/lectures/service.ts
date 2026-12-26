@@ -43,11 +43,6 @@ function safeFilename(name: string): string {
   return `${crypto.randomUUID().slice(0, 8)}-${base}`
 }
 
-/**
- * A refusal the error handler in app.ts turns into `{ error, code }` with this status.
- * The lectures module had no error class of its own because nothing here needed to
- * refuse a request before now.
- */
 export class LectureError extends Error {
   constructor(
     message: string,
@@ -60,8 +55,6 @@ export class LectureError extends Error {
 }
 
 export async function createLecture(userId: string, input: CreateLectureInput) {
-  // Checked here as well as by the unique index, so the student gets a sentence they can
-  // act on rather than a constraint violation.
   const [clash] = await db
     .select({ id: lectures.id })
     .from(lectures)
@@ -75,8 +68,6 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
     )
   }
 
-  // The scenario columns stay null for an upload, so a lecture never claims a situation
-  // it was not created from.
   const [lecture] = await db
     .insert(lectures)
     .values({
@@ -97,78 +88,54 @@ export async function createLecture(userId: string, input: CreateLectureInput) {
   return lecture
 }
 
-/**
- * The lectures this user can open: their own, plus whatever an admin has shared.
- *
- * Carries three derived flags so the library card can explain itself instead of showing
- * an entry that merely looks empty:
- *
- * - `hasTutorial` — whether a lesson exists at all. An `exists` subquery rather than a
- *   join, so nothing can duplicate a card, and `tutorials.content` is never read: it is
- *   the largest column in the database and no card shows it.
- * - `hasFailedFiles` — an upload whose extraction failed. That one is a dead end on its
- *   own: generation stays disabled while any file is not `completed`, so without this the
- *   card would say "finish processing" for ever.
- * - `generationError` — **only on the viewer's own lectures.** A shared lecture belongs to
- *   an admin, and its failure text is the provider's own message; handing that to every
- *   student would leak how the app is configured and whose key ran out.
- */
 export async function getUserLectures(userId: string) {
-  return (
-    db
-      .select({
-        id: lectures.id,
-        userId: lectures.userId,
-        name: lectures.name,
-        source: lectures.source,
-        scenario: lectures.scenario,
-        scenarioDescription: lectures.scenarioDescription,
-        scenarioPages: lectures.scenarioPages,
-        difficulty: lectures.difficulty,
-        isDefault: lectures.isDefault,
-        createdAt: lectures.createdAt,
-        generationError: sql<
-          string | null
-        >`case when ${lectures.userId} = ${userId} then ${lectures.generationError} else null end`,
-        hasTutorial: exists(
-          db
-            .select({ one: sql`1` })
-            .from(tutorials)
-            .where(eq(tutorials.lectureId, lectures.id)),
-        ),
-        // Private sharing, both directions. Each is an accepted share only, so a pending
-        // offer never labels the content — that lives in the Shared content dialog.
-        sharedWithMe: sharedWithUser(userId, contentShares.lectureId, lectures.id),
-        sharedByMe: sharedByUser(userId, contentShares.lectureId, lectures.id),
-        hasFailedFiles: exists(
-          db
-            .select({ one: sql`1` })
-            .from(lectureFiles)
-            .where(
-              and(
-                eq(lectureFiles.lectureId, lectures.id),
-                eq(lectureFiles.extractionStatus, "failed"),
-              ),
+  return db
+    .select({
+      id: lectures.id,
+      userId: lectures.userId,
+      name: lectures.name,
+      source: lectures.source,
+      scenario: lectures.scenario,
+      scenarioDescription: lectures.scenarioDescription,
+      scenarioPages: lectures.scenarioPages,
+      difficulty: lectures.difficulty,
+      isDefault: lectures.isDefault,
+      createdAt: lectures.createdAt,
+      generationError: sql<
+        string | null
+      >`case when ${lectures.userId} = ${userId} then ${lectures.generationError} else null end`,
+      hasTutorial: exists(
+        db
+          .select({ one: sql`1` })
+          .from(tutorials)
+          .where(eq(tutorials.lectureId, lectures.id)),
+      ),
+      sharedWithMe: sharedWithUser(userId, contentShares.lectureId, lectures.id),
+      sharedByMe: sharedByUser(userId, contentShares.lectureId, lectures.id),
+      hasFailedFiles: exists(
+        db
+          .select({ one: sql`1` })
+          .from(lectureFiles)
+          .where(
+            and(
+              eq(lectureFiles.lectureId, lectures.id),
+              eq(lectureFiles.extractionStatus, "failed"),
             ),
-        ),
-      })
-      .from(lectures)
-      // Three ways a lecture reaches this list: it is theirs, an admin published it to
-      // everybody, or somebody handed it to them privately and they accepted. The taxi
-      // study lecture is `isDefault` too but is not an ordinary lecture, so it is kept out
-      // — it has its own entry point under /app/taxi-exam.
-      .where(
-        and(
-          ne(lectures.source, "taxi"),
-          or(
-            eq(lectures.userId, userId),
-            eq(lectures.isDefault, true),
-            lectureSharedWith(userId, lectures.id),
           ),
+      ),
+    })
+    .from(lectures)
+    .where(
+      and(
+        ne(lectures.source, "taxi"),
+        or(
+          eq(lectures.userId, userId),
+          eq(lectures.isDefault, true),
+          lectureSharedWith(userId, lectures.id),
         ),
-      )
-      .orderBy(desc(lectures.createdAt))
-  )
+      ),
+    )
+    .orderBy(desc(lectures.createdAt))
 }
 
 export async function getLectureWithFiles(userId: string, lectureId: string) {
@@ -197,9 +164,6 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
         })),
       )
 
-      // Signed fresh on every read, exactly as the extracted images above are. A URL
-      // cannot be stored: it expires, which is why the `fileUrls` column is no use for
-      // opening a file. Null while the upload is unfinished — there is no object yet.
       const viewUrl = file.status === "completed" ? await getFileUrl(file.storageKey) : null
 
       return { ...file, viewUrl, images: imagesWithUrls }
@@ -226,20 +190,6 @@ export async function verifyLectureAccess(userId: string, lectureId: string) {
   )
 }
 
-/**
- * A playable URL for one Finnish word or phrase from this lecture, synthesised on the
- * first ask and reused on every later one.
- *
- * Stored in the app-wide content-addressed cache, NOT under the lecture. A word is a word:
- * "sinä" is the same sound in every lecture and for every user, so it is recorded once and
- * shared by all of them. That also means a lecture does not own it and `purgeLecture` must
- * never delete it - the grammar reference and a listening question may be pointing at the
- * very same object.
- *
- * Read access, not ownership: the vocabulary of a public or privately-shared lecture has
- * to be audible to the person reading it. The lecture is only the gate on being allowed to
- * ask; the recording that comes back belongs to the app.
- */
 export async function speakLectureVocabulary(
   userId: string,
   lectureId: string,
@@ -291,11 +241,6 @@ export async function completeFileRecord(fileId: string, fileUrl: string) {
   return file
 }
 
-/**
- * Admin only: show this lecture to every user, or stop showing it.
- *
- * Un-sharing leaves tests people generated from it alone — those are their own records.
- */
 export async function setLectureShared(lectureId: string, isDefault: boolean) {
   const [updated] = await db
     .update(lectures)
@@ -309,31 +254,12 @@ export async function deleteLecture(userId: string, lectureId: string) {
   const [lecture] = await db.select().from(lectures).where(eq(lectures.id, lectureId)).limit(1)
 
   if (!lecture || lecture.userId !== userId) return false
-  // Shared content is locked while it is shared: un-share it first. Cheaper than a
-  // separate lock column, which every delete path would have to remember to check.
   if (lecture.isDefault) return "shared" as const
 
   await purgeLecture(lectureId)
   return true
 }
 
-/**
- * Drop a lecture and the S3 objects behind it, with no ownership check.
- *
- * Callers do their own authorisation first. Tests generated from it survive, because
- * test_sessions.lectureId is set-null rather than cascading.
- */
-/**
- * Every S3 key behind this user's own lectures.
- *
- * For `users/service.ts`, which deletes a user's lectures with one statement rather than
- * through `purgeLecture`, and so needs the keys read out before the rows that name them
- * disappear. Shared lectures are **excluded**: that delete hands `isDefault` content to
- * the admin doing it, so those objects have to survive.
- *
- * The bucket has no `s3:ListBucket`, so a key not read here is an object nothing can ever
- * find again.
- */
 export async function userLectureObjectKeys(userId: string): Promise<string[]> {
   const owned = await db
     .select({ id: lectures.id })
@@ -343,9 +269,6 @@ export async function userLectureObjectKeys(userId: string): Promise<string[]> {
 
   const lectureIds = owned.map((lecture) => lecture.id)
 
-  // Read before the files, and NOT behind their early return below: a lecture whose
-  // vocabulary has been listened to but which holds no uploaded file - a scenario lesson -
-  // still owns audio, and returning `[]` there would strand every object it made.
   const audio = await db
     .select({ storageKey: lectureAudio.storageKey })
     .from(lectureAudio)
@@ -368,7 +291,6 @@ export async function userLectureObjectKeys(userId: string): Promise<string[]> {
       ),
     )
 
-  // Holds a storage key, despite the column name.
   return [
     ...files.map((file) => file.storageKey),
     ...images.map((image) => image.imageUrl),
@@ -377,11 +299,6 @@ export async function userLectureObjectKeys(userId: string): Promise<string[]> {
 }
 
 export async function purgeLecture(lectureId: string) {
-  // LEGACY ONLY. Vocabulary audio is now shared app-wide and owned by nobody, so nothing
-  // new is written here. These rows are the lecture-scoped recordings made before that
-  // change - safe to delete, because only this lecture ever pointed at them. Never insert
-  // a shared `tts/fi/` key into this table: purging one lecture would then silently 404
-  // the grammar reference and every listening question using the same word.
   const audio = await db
     .select({ storageKey: lectureAudio.storageKey })
     .from(lectureAudio)
@@ -402,7 +319,6 @@ export async function purgeLecture(lectureId: string) {
       .where(eq(lectureImages.lectureFileId, file.id))
 
     for (const img of images) {
-      // Holds a storage key, despite the column name.
       await forgetFile(img.imageUrl, "lecture image")
     }
   }
@@ -424,7 +340,6 @@ export async function deleteFile(userId: string, lectureId: string, fileId: stri
 
   await forgetFile(file.storageKey, "lecture file")
   for (const img of images) {
-    // Holds a storage key, despite the column name.
     await forgetFile(img.imageUrl, "lecture image")
   }
   await db.delete(lectureFiles).where(eq(lectureFiles.id, fileId))
@@ -475,21 +390,10 @@ export async function extractFileContent(
     const buffer = await downloadBuffer(storageKey)
 
     if (/\.(png|jpe?g|webp)$/i.test(title)) {
-      // The original bytes, never a re-encode. Converting to PNG first costs accuracy:
-      // measured 1108 -> 1018 characters on a phone photo and 1494 -> 1433 on a webp,
-      // because the re-encode drops the density the raster was tagged with. PNG input is
-      // unaffected either way, which is what made this easy to miss. All three formats
-      // the upload allowlist accepts parse natively, webp included.
-      //
-      // `text`, not `markdown`: a two-column vocabulary page reflows into prose as
-      // markdown and stays aligned as text. A PDF wants the opposite, below.
       const document = await extractDocument(buffer)
       const ocrText = document.pages.map((page) => page.text).join("\n\n")
-      // describeImage alone needs PNG, because it builds a `data:image/png` URL.
       const pngBuffer = await sharp(buffer).png().toBuffer()
       const visionDescription = await describeImageSafe(pngBuffer)
-      // The fallback is load-bearing: a photograph carrying no text OCRs to nothing, and
-      // an empty `extractedText` on a lecture's only file fails generation outright.
       const extractedText = ocrText.trim() || visionDescription.trim()
 
       await updateExtractedText(fileId, extractedText)
@@ -498,12 +402,7 @@ export async function extractFileContent(
       return
     }
 
-    // Text and Markdown need no extraction: the file is already the text. Decoded here
-    // rather than handed to the parser below, which is what every non-image file would
-    // otherwise reach.
     if (/\.(txt|md|markdown)$/i.test(title)) {
-      // Editors on Windows prepend a byte-order mark, which would otherwise show up as
-      // a stray character at the top of the lesson.
       const text = buffer.toString("utf8").replace(/^﻿/, "")
 
       await updateExtractedText(fileId, text)
@@ -513,20 +412,11 @@ export async function extractFileContent(
 
     const document = await extractDocument(buffer)
 
-    // Markdown here, because a multi-column page reflows correctly as markdown and
-    // splices its columns together as plain text.
     await updateExtractedText(fileId, document.pages.map((page) => page.markdown).join("\n\n"))
 
     for (const image of captionableImages(document)) {
-      // Between images, not mid-image: each one is an OCR pass plus a vision call, so this
-      // is where a cancelled job can actually stop. Thrown rather than returned, because
-      // the queue reads a throw plus an aborted signal as "cancelled" — returning would
-      // record the extraction as finished with images still unread.
       if (signal?.aborted) throw new Error("Extraction cancelled")
 
-      // An embedded raster keeps its own encoding - jpg as often as png - while both the
-      // upload and describeImage state PNG. The OCR pass below reads the original bytes
-      // for the same reason the image branch above does.
       const pngBuffer = await sharp(image.bytes).png().toBuffer()
       const imageStorageKey = `${storageKey}/images/${crypto.randomUUID().slice(0, 8)}.png`
 
@@ -537,13 +427,6 @@ export async function extractFileContent(
         .trim()
       const visionDescription = await describeImageSafe(pngBuffer)
 
-      // Uploaded last, immediately before the row that names it. The upload used to come
-      // first, with an OCR pass and a vision call — seconds each — in between: a cancelled
-      // job or a failed call in that window left an object in a bucket that cannot be
-      // listed, so nothing could ever find it again. Neither step needs the object, only
-      // the buffer, so the order costs nothing. What remains is an upload that succeeds and
-      // an insert that does not, which is as small as this window gets without a
-      // transaction S3 cannot join.
       await uploadBuffer(imageStorageKey, pngBuffer, "image/png")
       await storeImage(fileId, imageStorageKey, ocrText, visionDescription, image.page)
     }

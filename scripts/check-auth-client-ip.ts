@@ -1,24 +1,3 @@
-/**
- * What Better Auth resolves as the client IP, for the `x-forwarded-for` shapes a real
- * deployment produces. Run it before changing `advanced.ipAddress` in `core/auth/auth.ts`.
- *
- *   pnpm tsx scripts/check-auth-client-ip.ts
- *
- * Why this exists: the rule in `getIPFromHeader` is not the obvious one. With no
- * `trustedProxies` configured, Better Auth trusts a forwarded header **only when it holds a
- * single value** — a multi-hop header resolves to `null`, and the rate limiter then falls
- * back to one shared bucket per path for every caller at once (it logs a warning saying so).
- * It does *not* take the spoofable leftmost value. So the failure mode behind a proxy that
- * appends is a collapsed limiter, not a bypassed one.
- *
- * The implementation is resolved **through the installed `better-auth`**, and the version it
- * loaded is printed, so the numbers below always belong to the version in the lockfile. An
- * earlier draft hardcoded a `.pnpm` hash path and silently kept reading the previous copy
- * after an upgrade — which is exactly how a stale measurement gets written into a doc.
- *
- * Note `scripts/` is outside `tsconfig.json`'s `include` (`src/**` only), so nothing here is
- * typechecked by `pnpm typecheck`. Run it; don't trust it on sight.
- */
 import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
 import path from "node:path"
@@ -29,11 +8,9 @@ const { getIPFromHeader } = (await import(
   path.sep === "\\" ? `file:///${ipModulePath.replace(/\\/g, "/")}` : ipModulePath
 )) as { getIPFromHeader: (value: string, options?: { trustedProxies?: string[] }) => string | null }
 
-/** dist/utils/ip.mjs -> the package root that owns it. */
 const corePackage = path.resolve(path.dirname(ipModulePath), "..", "..", "package.json")
 const coreVersion = (JSON.parse(readFileSync(corePackage, "utf8")) as { version: string }).version
 
-/** Placeholder private ranges, NOT a verified proxy list for any deployment. */
 const PROXY_CIDRS = ["10.0.0.0/8", "172.16.0.0/12"]
 
 const cases: [string, string][] = [

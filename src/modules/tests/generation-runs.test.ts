@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import type { Response } from "express"
 import * as runs from "./generation-runs.js"
 
-/** A response that records the SSE frames written to it. */
 function fakeResponse() {
   const frames: { event: string; data: Record<string, unknown> }[] = []
   let ended = false

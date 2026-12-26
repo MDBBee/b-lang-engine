@@ -1,15 +1,7 @@
-/**
- * Proves the app's own driver reaches the local Postgres through the wsproxy.
- *
- * Uses `core/database/index.js` itself, so it exercises the real gate and the real
- * connection rather than a hand-built client that could differ from the engine's.
- */
 import { sql } from "drizzle-orm"
 import { db } from "../src/core/database/index.js"
 
 try {
-  // `db.execute` returns a result object, not an array — destructuring it throws
-  // "(intermediate value) is not iterable", which reads like a connection fault.
   const result = await db.execute(
     sql`select current_database() as db, current_setting('server_version') as version,
                (select count(*) from "user") as users,
@@ -18,8 +10,6 @@ try {
   console.log("OK", JSON.stringify(result.rows[0]))
   process.exit(0)
 } catch (error) {
-  // The driver wraps the real reason two levels down, in an ErrorEvent whose own
-  // `message` is an object. Walk it rather than printing the whole socket.
   const seen: string[] = []
   let node: unknown = error
   for (let depth = 0; node && depth < 6; depth += 1) {

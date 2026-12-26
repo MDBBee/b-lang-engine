@@ -1,9 +1,3 @@
-/**
- * Read-only: full live-database vs schema.ts comparison, both directions.
- *
- * Run before any `db:push`, because push resolves differences by changing the database.
- * Anything the database has that the schema lacks is what push would DROP.
- */
 import { sql } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
 import { db } from "../src/core/database/index.js"

@@ -59,8 +59,6 @@ export async function preparePlan(
         sectionId: batch.sectionId,
         sectionTitle: TAXI_EXAM_SECTIONS.find((section) => section.id === batch.sectionId)!.title,
         passages: passagesBySection.get(batch.sectionId) ?? [],
-        // Whole-bank scope: avoid repeating any recent question, not just this section
-        // and difficulty. The 300-row cap stays upstream in getRecentTaxiQuestions.
         avoid: existing.map((question) => question.finnish),
         objectives: batch.objectives,
       }),
@@ -107,7 +105,6 @@ function createBatchPlan(
         ?.filter((question) => question.topic === section.id)
         .map((question) => question.learningObjective) ?? []
 
-    // One task per question.
     while (remaining > 0) {
       batches.push({
         sectionId: section.id,
@@ -168,7 +165,6 @@ async function shapeGeneratedBatch(
     }
   }
 
-  // Same shaping, grounding check and shuffle as the cloud path.
   return Promise.all(
     result.data.questions.map((question) => shapeQuestion({ sectionId, question, sources })),
   )

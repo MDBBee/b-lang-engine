@@ -1,14 +1,3 @@
-/**
- * Measures two things the docstrings disagree about:
- *   1. How long Finnish synthesis actually takes.
- *   2. Whether generateAsync blocks the event loop (and whether generate does).
- *
- * Method: a 20ms heartbeat runs throughout. If the loop is blocked, the largest
- * gap between heartbeats will be roughly the synthesis duration. If the work is
- * genuinely offloaded, the gap stays near 20ms.
- *
- * Run: node scripts/tmp-tts-bench.mjs
- */
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
 
@@ -26,7 +15,6 @@ const DIALOGUE = [
   "Noin kaksikymmentä euroa, riippuen liikenteestä.",
 ].join(" ")
 
-/** Tracks the worst delay the event loop suffered while `fn` ran. */
 async function watchLoop(label, fn) {
   let last = performance.now()
   let worstGap = 0
@@ -43,9 +31,6 @@ async function watchLoop(label, fn) {
     samples = await fn()
     elapsed = performance.now() - started
   } finally {
-    // Let the loop turn once before stopping the heartbeat. Without this, a stall
-    // caused by a synchronous call is never recorded: clearInterval runs in the
-    // same tick, cancelling the pending callback that would have measured it.
     await new Promise((r) => setTimeout(r, 40))
     clearInterval(beat)
   }

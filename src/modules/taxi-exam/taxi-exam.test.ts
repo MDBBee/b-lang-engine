@@ -196,7 +196,6 @@ describe("resolveSources and needsReview", () => {
 })
 
 describe("verifyEvidence", () => {
-  // Reads the real corpus, so it also proves the corpus is still parseable.
   const path = "laki_320-2017/151.md"
 
   it("accepts a verbatim quote", async () => {
@@ -224,10 +223,6 @@ describe("verifyEvidence", () => {
     expect(match.score).toBeGreaterThanOrEqual(0.6)
   })
 
-  // The semantic pass is skipped so the suite stays offline and deterministic.
-  // Its threshold was validated against live embeddings: a faithful paraphrase
-  // scored 0.9+ lexically, while this unrelated claim scored 0.375 lexically and
-  // 0.589 semantically, both below their thresholds.
   it("rejects an unrelated claim", async () => {
     await expect(
       kb.verifyEvidence(

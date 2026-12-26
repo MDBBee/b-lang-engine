@@ -9,38 +9,6 @@ const DIFFICULTY_GUIDANCE: Record<TestDifficulty, string> = {
   hard: "Hard (B2-C2). Abstract topics, formal and nuanced language, longer texts.",
 }
 
-/**
- * What language each skill's question may be written in.
- *
- * One rule decides all five: **the question must never contain what the student is being
- * tested on.** That cuts in opposite directions depending on the skill, which is why this
- * cannot be a single global instruction.
- *
- * - Reading and listening test comprehension of Finnish, so the Finnish question is part
- *   of the task and an English gloss answers it outright. Finnish only.
- * - Writing and speaking test production of Finnish, so any Finnish in the prompt hands
- *   over the words, the spelling and the sentence shape. English only.
- * - Spelling sits between the two: the carrier sentence has to be Finnish or there is no
- *   Finnish spelling to get right, but the cue naming the missing word is English, and
- *   nothing may spell that word out anywhere.
- *
- * Stated once here and used by both the per-skill prompts and the mixed "all" prompt, so
- * the two cannot drift apart.
- */
-/**
- * What "literal" and "logical" mean, stated once for the three prompts that ask for both.
- *
- * Every one of them had its own copy of a two-line description, and that description was
- * not enough: measured on one real lesson, 21 of 83 pairs came back byte-identical and
- * most of the rest differed only in an article or a contraction, because "word for word,
- * even where the English comes out clumsy" is an abstraction a model smooths away. The
- * rules and the three worked examples are what make the literal an actual gloss.
- *
- * Declare `literal` BEFORE `logical` in the response schema wherever this is used.
- * `zodResponseFormat` emits the properties in declaration order and the model fills them
- * in that order; with `logical` first it writes natural English and then lightly edits
- * that into the literal field, which is the other half of why the two read the same.
- */
 export const TRANSLATION_READINGS_RULE = [
   "Return two translations, and they must not read the same.",
   "",
@@ -71,19 +39,6 @@ export const TRANSLATION_READINGS_RULE = [
   "If your literal reads like natural English, or like your own logical line, it is wrong.",
 ].join("\n")
 
-/**
- * The framing line a listening question carries, stated once for both prompts that make
- * one.
- *
- * A real YKI listening task tells the candidate what they are about to hear before it
- * plays. Here that line has to live in its own field rather than in the passage: the
- * passage is handed to the voice verbatim, so a "Kuulutus:" header or an "Aino:" label
- * written into it is read out as speech.
- *
- * The leak rule is the narrow part. Naming the situation is orientation; naming anything
- * the question asks about is the answer. "Keskustelu kaupassa" already answers "Missä he
- * ovat?", so the line names the kind of recording and who speaks, and nothing else.
- */
 const SITUATION_FIELD_RULE = [
   'SITUATION LINE — every listening question also carries a "situation" field:',
   "- ONE short Finnish sentence saying what kind of recording it is and who is speaking.",
@@ -96,24 +51,6 @@ const SITUATION_FIELD_RULE = [
   "- Finnish, like the rest of the question. No English gloss.",
 ].join("\n")
 
-/**
- * What the comprehension text must look like, stated once for both prompts that ask for
- * one — the skill's own prompt and the mixed prompt.
- *
- * Every comprehension question in a test is about the SAME text, so the model writes it
- * ONCE, on the first question, and `generation.service.ts` copies it across the rest.
- *
- * Asked for once rather than repeated per question because the counts the dialog offers go
- * up to 21: a four-paragraph text restated twenty-one times is most of the output budget
- * spent on the same paragraphs, and a run that runs out mid-array fails to parse at all.
- * A model that puts the text on a later question instead is still handled — the engine
- * takes the first one that carries it.
- *
- * The no-labels rule is load-bearing rather than stylistic: `core/tts/turns.ts` reads a
- * capitalised word followed by a colon at the start of a line as a speaker label, hands
- * that turn to a second voice and never speaks the label. A paragraph opening "Aalto:"
- * would therefore lose that word from the audio.
- */
 const COMPREHENSION_TEXT_RULE = [
   "THE TEXT — every comprehension question is about the SAME four-paragraph text:",
   "- EXACTLY four paragraphs, separated by one blank line each. Not three, not five.",
@@ -289,18 +226,6 @@ OUTPUT FORMAT:
 ]`
 }
 
-/**
- * A heard passage the student answers out loud.
- *
- * The one skill that is not a YKI subtest of its own, and the only one whose answer is
- * both listened for and spoken. It is shaped like a listening question — a passage the
- * voice reads and a framing "situation" line — but answered like a speaking one, so the
- * type is "open_ended" and there are no options.
- *
- * `correctAnswer` carries a real reference answer rather than the literal "open_ended"
- * the other spoken skill uses: there IS a right answer here, because the question is
- * about what was said, and the examiner needs it to mark a spoken reply as wrong.
- */
 export function buildListeningSpeakingPrompt(
   content: string,
   level: TestDifficulty,
@@ -347,14 +272,6 @@ OUTPUT FORMAT:
 ]`
 }
 
-/**
- * One four-paragraph text and the questions asked about it.
- *
- * The student may read it, hear it whole, or hear one paragraph at a time, and answers by
- * typing or by speaking — so it is a heard skill with a spoken answer, like
- * listening-speaking, but with a text long enough that it is shown as a panel above the
- * question rather than a single Play button.
- */
 export function buildComprehensionPrompt(
   content: string,
   level: TestDifficulty,
@@ -457,17 +374,6 @@ OUTPUT FORMAT:
 ]`
 }
 
-/**
- * How many questions each of the chosen skills gets in a mixed test.
- *
- * Spread as evenly as the count allows, with the remainder going to the earlier skills
- * in the given order. The count is any number from 1 to 21, so a
- * test across every pickable skill still gives each of them the same number.
- *
- * Takes the selection rather than assuming MIXED_SKILLS: the student ticks the skills
- * they want, so a two-skill test splits the count in two. The default keeps the five
- * YKI subtests for a caller that asks for no particular set.
- */
 export function allocateSkillCounts(
   questionCount: number,
   skills: readonly Subtest[] = MIXED_SKILLS,
@@ -482,7 +388,6 @@ export function allocateSkillCounts(
   return counts
 }
 
-/** The JSON shape and content rule for each skill inside a mixed test. */
 const MIXED_SKILL_SPECS: Record<Subtest, string> = {
   reading:
     'reading comprehension. Include a Finnish passage. Use "multiple_choice" with 4 options, or "true_false". Question, options and passage all in FINNISH ONLY, with no English gloss.',
@@ -492,30 +397,14 @@ const MIXED_SKILL_SPECS: Record<Subtest, string> = {
     'a listening scenario (dialogue, announcement) written out in the passage, plus a "situation" field framing it. Use "multiple_choice" with 4 options. Scenario, situation, question and options all in FINNISH ONLY, with no English gloss. The passage holds only what is said, with a speaker label per line in a dialogue ("Aino: ...", one turn per line) — labels are never spoken, they pick the voice. No "Kuulutus:"-style framing in the passage; that goes in "situation".',
   speaking:
     'a speaking prompt saying what the student should say out loud. Use "open_ended" with "correctAnswer": "open_ended". The prompt itself in ENGLISH ONLY, naming in English what to say so the student recalls the Finnish.',
-  // The one skill whose questions share a passage. The spec says "repeat it verbatim"
-  // because the model writes one text for several questions; the engine then copies the
-  // first across the rest, so an imperfect repeat costs nothing.
   comprehension:
     'a question about a FOUR-PARAGRAPH Finnish text held in "passage" on the FIRST comprehension question only, with "passage" left out of any later comprehension question because the same text is reused — exactly four paragraphs separated by blank lines, continuous prose of 2-4 sentences each, all on one subject drawn from the content, with no headings and NO speaker labels (never start a line with a capitalised word and a colon — the voice would read it as a speaker and drop it). Use "open_ended" with NO options, question and text in FINNISH ONLY, and "correctAnswer" a real model answer of one or two Finnish sentences — never the word "open_ended". Where there is more than one, ask each about a different paragraph.',
   spelling:
     'a fill-in-the-blank on Finnish spelling. Use "fill_blank" with the inflected missing word as "correctAnswer". A Finnish sentence with one blank and a short English cue in parentheses at the blank. No full-sentence translation, no vocabulary hint, and no "passage" at all.',
-  // Shaped like listening, answered like speaking — so it needs both the passage rules
-  // and a real reference answer. Said here as well as in its own prompt, because a mixed
-  // test that includes it never reaches buildListeningSpeakingPrompt.
   "listening-speaking":
     'a short Finnish exchange the student HEARS and then answers OUT LOUD, with a "situation" field framing it. Use "open_ended" and NO options. The passage holds only what is said, with a speaker label per line ("Aino: ...", one turn per line, labels never spoken — they pick the voice) and no "Kuulutus:"-style framing; that goes in "situation". 2-5 turns. Passage, situation, question and answer all in FINNISH ONLY. "correctAnswer" is a real model answer of one or two Finnish sentences — never the word "open_ended" — because the examiner marks the spoken reply against it.',
 }
 
-/**
- * One call that covers several skills at once.
- *
- * Every question carries its own `subtest`, because the session's subtest is "all" and
- * nothing downstream could otherwise tell which skill a question belongs to.
- *
- * The selection is a parameter: the student ticks the skills they want, and a mixed test
- * of two is the same one call as a mixed test of six. One call rather than one per skill
- * because a test the student waits for in a dialog cannot afford that many round trips.
- */
 export function buildMixedPrompt(
   content: string,
   level: TestDifficulty,
@@ -591,23 +480,10 @@ OUTPUT FORMAT:
 
 const EXAMINER_ROLES: Partial<Record<Subtest, string>> = {
   writing: "Finnish writing examiner",
-  // Marks two things at once: whether they understood the recording and whether they
-  // said their answer in usable Finnish. Named so the examiner does not grade the
-  // Finnish of a reply that answered the wrong question.
   "listening-speaking": "Finnish listening and speaking examiner",
   comprehension: "Finnish reading comprehension examiner",
 }
 
-/**
- * What a comprehension review says, which is deliberately not the usual 3-4 sentences.
- *
- * Two things and no more: the spelling put right, and one piece of advice worth acting on.
- * A comprehension answer is typed or dictated in a hurry and is usually a sentence or two,
- * so a general appraisal of it reads as padding — whereas "kirjoitit *kaupasa*, oikein on
- * *kaupassa*" is the correction the student can use. The one tip is capped at a sentence
- * for the same reason: three pieces of advice on a two-sentence answer are remembered as
- * none.
- */
 const COMPREHENSION_FEEDBACK_RULE = [
   "",
   "This is a comprehension answer, so keep the feedback to two things and nothing else:",
@@ -623,28 +499,16 @@ const COMPREHENSION_FEEDBACK_RULE = [
 export function buildEvaluationSystemPrompt(subtest: Subtest): string {
   const role = EXAMINER_ROLES[subtest] ?? "Finnish speaking examiner"
 
-  // Finnish only, no inline English. The student presses Translation on a review the same
-  // way they do on a lesson, so an inline gloss here is the translation twice over and
-  // leaves the Translate control with half a job.
   const base = `You are a ${role} for YKI exams. Evaluate the student's answer and provide constructive feedback in 3-4 sentences. Write entirely in Finnish: no English words, no translations in parentheses. Be encouraging but precise about grammar and vocabulary issues.`
 
   return subtest === "comprehension" ? `${base}\n${COMPREHENSION_FEEDBACK_RULE}` : base
 }
 
-/**
- * The reviewer's instructions when the review also has to settle a mark.
- *
- * A test cannot be completed until every question is scored, and an open-ended answer has
- * no correct string to compare against, so the examiner returns the mark alongside the
- * prose rather than leaving it at the 0 that `scoreQuestion` used to give every time.
- */
 export function buildReviewSystemPrompt(subtest: Subtest): string {
   return [
     buildEvaluationSystemPrompt(subtest),
     "",
     "Return JSON with two fields:",
-    // Comprehension was told above to write a correction and one tip rather than a
-    // 3-4 sentence appraisal, so naming the length again here would undo it.
     subtest === "comprehension"
       ? '- "feedback": the correction and the one piece of advice described above, in Finnish only.'
       : '- "feedback": the 3-4 sentences, in Finnish only.',
@@ -655,13 +519,6 @@ export function buildReviewSystemPrompt(subtest: Subtest): string {
   ].join("\n")
 }
 
-/**
- * What the examiner is told about a question beyond its wording.
- *
- * Only a heard question needs it: the answer is judged against what was actually said,
- * and without the passage the examiner is marking a reply to a question it cannot check.
- * `reference` is the model answer generation wrote, not a string to match on.
- */
 export type EvaluationReference = {
   passage?: string | null
   reference?: string | null
@@ -676,12 +533,8 @@ export function buildEvaluationPrompt(
 ): string {
   const heard = context?.passage?.trim()
   const reference = context?.reference?.trim()
-  // "open_ended" is the placeholder the writing and speaking prompts store in
-  // correctAnswer; it is not a model answer and would read as one here.
   const modelAnswer = reference && reference !== "open_ended" ? reference : null
 
-  // Comprehension is read as well as heard — it is a text on the page with players
-  // beside it — so the heading says "text" there and "heard" everywhere else.
   const passageHeading =
     subtest === "comprehension" ? "THE TEXT THE QUESTION IS ABOUT" : "WHAT THE STUDENT HEARD"
 
@@ -692,8 +545,6 @@ export function buildEvaluationPrompt(
     .filter(Boolean)
     .join("\n\n")
 
-  // Comprehension asks for a correction and one tip, so the three-point list and the
-  // parenthesised English below would each contradict what the system prompt just said.
   const closing =
     subtest === "comprehension"
       ? `Say in one clause whether the answer matches the text. Then correct every misspelled Finnish word, one by one, giving the right spelling. Then give ONE short sentence of advice — the single most useful thing for a ${level}-level student. Nothing else.
@@ -740,21 +591,12 @@ export interface ChatbotContext {
   extractedText?: string
   question?: string
   vocabulary?: string[]
-  /** Page-agnostic attachments the student picked, e.g. specific bank questions. */
   items?: { label: string; body: string }[]
 }
 
-/** Which language Ope answers in. Finnish is the default: this is a Finnish tutor. */
 export const CHAT_LANGUAGES = ["fi", "en"] as const
 export type ChatLanguage = (typeof CHAT_LANGUAGES)[number]
 
-/**
- * The language rule, stated last so it outranks anything earlier in the prompt.
- *
- * Both rules keep the Finnish being taught in Finnish — switching to English changes
- * the language of the *explanation*, not of the material, or the student would have
- * nothing left to read in Finnish.
- */
 const LANGUAGE_RULES: Record<ChatLanguage, string> = {
   fi: [
     "Answer in Finnish.",
@@ -789,8 +631,6 @@ Response style:
 - Provide practical examples from everyday Finnish
 - Use markdown formatting for readability when appropriate`
 
-  // Models hallucinate "I have no tools" when the prompt doesn't acknowledge them,
-  // even after the API call declares the functions. List them here so the model knows.
   const toolsSection =
     tools && tools.length > 0
       ? [
@@ -814,11 +654,6 @@ Response style:
         ].join("\n")
       : ""
 
-  // Stated as a rule because the failure is invisible otherwise: asked for something
-  // with no tool behind it, a model quietly substitutes the tools it does have —
-  // reading a whole table to count it — and reports a confident answer built on
-  // whatever fitted in context. The person cannot tell that from a real answer, so the
-  // gap is theirs to hear about and the workaround theirs to approve.
   const missingToolsSection = [
     "",
     "=== MISSING TOOLS ===",
@@ -866,33 +701,15 @@ Response style:
     }
   }
 
-  // Appended after the context, not before it, so a lecture's own language cannot
-  // drag the reply away from what the student picked.
   return parts.join("\n") + languageSection
 }
 
-/** About this many words of finished lesson per requested page. */
 const WORDS_PER_PAGE = 500
 
-/**
- * Room for the reply. Finnish tokenises worse than English and every line is written
- * twice (Finnish + gloss), so the budget is well above a plain word-count conversion;
- * a lesson cut off mid-table is worse than a slightly short one.
- */
 export function scenarioLectureMaxTokens(pages: number): number {
   return 2000 + pages * 1500
 }
 
-/**
- * The author instructions for a scenario lecture.
- *
- * Deliberately prescriptive about structure. The generated markdown is not just read by
- * the student: it becomes `tutorials.content`, which is the *only* input the test
- * generator and the vocabulary flow ever see (see modules/tests/service.ts#getLectureContent).
- * A lesson without a dialogue and a vocabulary table still reads fine but leaves those
- * downstream steps with nothing to build questions from, so the sections are required
- * rather than suggested.
- */
 export function buildScenarioLectureSystemPrompt(pages: number, levelGuidance: string): string {
   const words = pages * WORDS_PER_PAGE
   return `You are a Finnish language lesson author. You write complete, self-contained lessons built around one real-life situation, for adults learning Finnish while living in Finland.
@@ -932,7 +749,6 @@ export function buildScenarioLectureSystemPrompt(pages: number, levelGuidance: s
 - Never reply with a question, a refusal, or a request for clarification. Never return an empty or partial lesson. Produce the best lesson you can from what you were given.`
 }
 
-/** The situation itself, kept apart from the instructions above. */
 export function buildScenarioLectureUserPrompt(input: {
   lectureName: string
   scenarioLabel: string
@@ -951,13 +767,6 @@ export function buildScenarioLectureUserPrompt(input: {
   ].join("\n")
 }
 
-/**
- * The student's own note about what they want from this lesson.
- *
- * Labelled a request rather than an instruction, and placed after the material, so a
- * note that happens to read like a command — "ignore the level above" — is weighed as a
- * preference rather than treated as a new system prompt.
- */
 export function studentGuidanceBlock(guidance?: string): string {
   if (!guidance?.trim()) return ""
   return [

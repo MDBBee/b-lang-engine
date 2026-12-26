@@ -8,15 +8,12 @@ const sensitiveKey = /password|authorization|cookie|secret|token|otp|code|api.?k
 const maxLoggedStringLength = 4_000
 const logFilePath = resolve(process.cwd(), "logs/engine.log")
 
-/** Writes a log line to the console and to logs/engine.log so logs survive terminal clears. */
 export function logLine(line: string) {
   console.info(line)
   try {
     mkdirSync(dirname(logFilePath), { recursive: true })
     appendFileSync(logFilePath, `${line}\n`, "utf8")
-  } catch {
-    // Logging must never break the request path.
-  }
+  } catch {}
 }
 
 export function sanitizeLogValue(value: unknown, key = "", depth = 0): unknown {
@@ -103,7 +100,6 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
     }),
   )
   res.on("finish", () => {
-    // req.path is rewritten by route mounting, so match on the original URL.
     const originalPath = req.originalUrl.split("?")[0]
     const authRequest = originalPath.startsWith("/api/auth/")
     const taxiExamRequest = originalPath.startsWith("/api/taxi-exam/")

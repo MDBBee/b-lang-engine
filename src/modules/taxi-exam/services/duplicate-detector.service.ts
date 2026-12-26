@@ -15,9 +15,6 @@ export type ExistingTaxiExamQuestion = Pick<
   setTitle: string
 }
 
-/**
- * Create hash for exact matching
- */
 function stemHash(
   question: Pick<TaxiExamQuestion, "topic" | "finnish">,
   difficulty: TaxiExamDifficulty,
@@ -27,11 +24,6 @@ function stemHash(
     .digest("hex")
 }
 
-/**
- * A prior question with the same normalized stem, anywhere — the match the whole-bank
- * save guard will refuse, so the generator avoids wasting attempts on it. Section and
- * difficulty are intentionally ignored: a repeat is a repeat for the learner.
- */
 export function findExactDuplicate(
   question: TaxiExamQuestion,
   _difficulty: TaxiExamDifficulty,
@@ -48,16 +40,12 @@ export function findExactDuplicate(
   )
 }
 
-/**
- * Find duplicate warnings using hash-based and semantic similarity
- */
 export async function findDuplicateWarnings(
   questions: TaxiExamQuestion[],
   existing: ExistingTaxiExamQuestion[],
   difficulty: TaxiExamDifficulty,
   useSemanticCheck: boolean = true,
 ): Promise<{ warnings: TaxiExamDuplicateWarning[]; semanticChecked: boolean }> {
-  // Hash-based exact matching
   const oldByHash = new Map(
     existing.map((question) => [stemHash(question, question.difficulty), question]),
   )
@@ -82,7 +70,6 @@ export async function findDuplicateWarnings(
     newByHash.set(hash, question)
   }
 
-  // Semantic similarity check
   const uniqueExisting = existing
     .filter((question) => question.difficulty === difficulty)
     .slice(0, 200)
@@ -110,7 +97,6 @@ export async function findDuplicateWarnings(
     for (let index = 0; index < questions.length; index += 1) {
       let best: { score: number; existing: ExistingTaxiExamQuestion } | null = null
 
-      // Check against existing questions
       for (let oldIndex = 0; oldIndex < uniqueExisting.length; oldIndex += 1) {
         if (uniqueExisting[oldIndex].topic !== questions[index].topic) continue
         const score = cosineSimilarity(newVectors[index], oldVectors[oldIndex])
@@ -119,7 +105,6 @@ export async function findDuplicateWarnings(
         }
       }
 
-      // Check within current batch
       for (let previous = 0; previous < index; previous += 1) {
         if (questions[previous].topic !== questions[index].topic) continue
         const score = cosineSimilarity(newVectors[index], newVectors[previous])

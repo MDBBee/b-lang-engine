@@ -18,10 +18,6 @@ export class VisionError extends LLMError {
   }
 }
 
-/**
- * An OpenRouter client. Pass the model's own key from `catalogue.apiKeyFor(model)`;
- * without one it falls back to OPENROUTER_API_KEY.
- */
 export function createLLMClient(apiKey: string | undefined = env.OPENROUTER_API_KEY): OpenAI {
   if (!apiKey) {
     throw new LLMError("OPENROUTER_API_KEY not configured", "LLM_NOT_CONFIGURED")
