@@ -1,5 +1,6 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm"
 import { db } from "../../../core/database/index.js"
+import { nameTag } from "../../../core/name-tag.js"
 import { lockBank, stemKey } from "./question-uniqueness.service.js"
 import { questionTail, recordTails, tailKey, takenTails } from "./question-tail.service.js"
 import { taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js"
@@ -220,16 +221,11 @@ export async function createBankExam(
     )
   }
 
-  const [made] = await db
-    .select({ value: count() })
-    .from(taxiExamSets)
-    .where(eq(taxiExamSets.userId, userId))
-
   const [set] = await db
     .insert(taxiExamSets)
     .values({
       userId,
-      title: `Taxi practice ${(made?.value ?? 0) + 1} · ${questions.length} questions`,
+      title: `Taxi practice ${nameTag()} · ${questions.length} questions`,
       difficulty: input.difficulty === "hard" ? "hard" : "normal",
       provider: "question_bank",
       model: "question-bank",
