@@ -4,7 +4,6 @@ import { cachedSettingsRow, forgetSettingsRows } from "../../core/settings-cache
 import { STT_SERVICE_OFF_REASON, sttServiceEnabled } from "../../core/services.js"
 import { appSettings, user } from "../../core/database/schema.js"
 import {
-  getModelList,
   getModelsForTask,
   isModelOfferedFor,
   getModelsForApplication,
@@ -527,18 +526,26 @@ export async function getSttChoice(userId: string) {
   return { sttProvider, sttModel }
 }
 
+async function offeredChain(task: LlmTask, role: string, chosen: string): Promise<string[]> {
+  const chain = (await getModelsForTask(task))
+    .filter((model) => offeredTo(model, role))
+    .map((model) => model.value)
+
+  if (chain.length === 0) return chosen ? [chosen] : []
+  if (!chosen || !chain.includes(chosen)) return chain
+  return [chosen, ...chain.filter((model) => model !== chosen)]
+}
+
 export async function generationModels(userId: string, task: LlmTask): Promise<string[]> {
-  const chain = await getModelList(task)
+  const role = await userRole(userId)
   const { generateModel } = await getUserSettings(userId)
-  if (!generateModel || !chain.includes(generateModel)) return chain
-  return [generateModel, ...chain.filter((model) => model !== generateModel)]
+  return offeredChain(task, role, generateModel)
 }
 
 export async function translationModels(userId: string): Promise<string[]> {
-  const chain = await getModelList(TRANSLATE_TASK)
+  const role = await userRole(userId)
   const { translateModel } = await getUserSettings(userId)
-  if (!translateModel || !chain.includes(translateModel)) return chain
-  return [translateModel, ...chain.filter((model) => model !== translateModel)]
+  return offeredChain(TRANSLATE_TASK, role, translateModel)
 }
 
 export async function savedChatModel(userId: string, role: string): Promise<string | null> {

@@ -145,7 +145,12 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
   const fileUrl = await getFileUrl(fileRecord.storageKey, 3600 * 24 * 7)
   const completedFile = await service.completeFileRecord(fileId, fileUrl)
 
-  await enqueueJob(
+  if (!completedFile) {
+    res.json(fileRecord)
+    return
+  }
+
+  const queued = await enqueueJob(
     {
       userId: req.user!.id,
       type: "lecture-extract",
@@ -161,6 +166,10 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
         signal,
       ),
   )
+
+  queued.signal.addEventListener("abort", () => {
+    void service.failQueuedExtraction(fileId)
+  })
 
   res.json(completedFile)
 })

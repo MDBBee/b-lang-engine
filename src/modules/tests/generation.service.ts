@@ -28,6 +28,16 @@ interface GeneratedQuestion {
   correctAnswer: string
 }
 
+function isWellFormed(question: GeneratedQuestion): boolean {
+  return (
+    typeof question?.type === "string" &&
+    typeof question.question === "string" &&
+    question.question.trim().length > 0 &&
+    typeof question.correctAnswer === "string" &&
+    (question.options == null || Array.isArray(question.options))
+  )
+}
+
 function resolveChoiceAnswer(options: string[] | undefined, correctAnswer: string): string {
   const answer = correctAnswer.trim()
   if (!options || options.length === 0) return answer
@@ -275,7 +285,7 @@ export async function generateTest(
     throw new TestError("Failed to parse test questions", "TEST_PARSE_FAILED", 500)
   }
 
-  if (!Array.isArray(questions) || questions.length === 0) {
+  if (!Array.isArray(questions) || questions.length === 0 || !questions.every(isWellFormed)) {
     throw new TestError("Generated questions are invalid", "TEST_INVALID_QUESTIONS", 500)
   }
 
@@ -294,37 +304,41 @@ export async function generateTest(
     )
   }
 
-  const [testSession] = await db
-    .insert(testSessions)
-    .values({
-      userId,
-      lectureId,
-      name,
-      subtest,
-      skills,
-      difficulty,
-      status: "in_progress",
-    })
-    .returning()
+  const { testSession, insertedQuestions } = await db.transaction(async (tx) => {
+    const [session] = await tx
+      .insert(testSessions)
+      .values({
+        userId,
+        lectureId,
+        name,
+        subtest,
+        skills,
+        difficulty,
+        status: "in_progress",
+      })
+      .returning()
 
-  const insertedQuestions = await db
-    .insert(testQuestions)
-    .values(
-      questions.map((q) => {
-        const skill = questionSkill(q, skills)
-        return {
-          sessionId: testSession.id,
-          subtest: skill,
-          questionType: q.type,
-          question: q.question,
-          passage: isComprehensionSkill(skill ?? skills[0]) ? sharedPassage : q.passage || null,
-          situation: withoutAnswerLeak(q.situation, q.options, q.correctAnswer),
-          options: q.options || null,
-          correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
-        }
-      }),
-    )
-    .returning()
+    const saved = await tx
+      .insert(testQuestions)
+      .values(
+        questions.map((q) => {
+          const skill = questionSkill(q, skills)
+          return {
+            sessionId: session.id,
+            subtest: skill,
+            questionType: q.type,
+            question: q.question,
+            passage: isComprehensionSkill(skill ?? skills[0]) ? sharedPassage : q.passage || null,
+            situation: withoutAnswerLeak(q.situation, q.options, q.correctAnswer),
+            options: q.options || null,
+            correctAnswer: resolveChoiceAnswer(q.options, q.correctAnswer),
+          }
+        }),
+      )
+      .returning()
+
+    return { testSession: session, insertedQuestions: saved }
+  })
 
   warmListeningAudio({
     userId,

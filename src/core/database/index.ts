@@ -10,3 +10,7 @@ if (env.NODE_ENV !== "production" && env.DATABASE_WS_PROXY) {
 }
 
 export const db = drizzle(env.DATABASE_URL, { schema })
+
+db.$client.on("error", (error: Error) => {
+  console.error("[database] connection error outside a query:", error.message)
+})

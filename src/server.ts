@@ -5,6 +5,7 @@ import { declareUndeclaredModels } from "./core/llm/verify.js"
 import { sttInstalled } from "./core/stt/orukeet.js"
 import { laneSnapshots, onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
+import { failInterruptedExtractions } from "./modules/lectures/service.js"
 import { applyLaneLimits, applyStartupTuning } from "./modules/jobs/queue-settings.js"
 
 const app = createApp()
@@ -47,6 +48,14 @@ app.listen(env.PORT, () => {
     })
     .catch((error: Error) => {
       console.error(`[jobs] could not reconcile interrupted jobs: ${error.message}`)
+    })
+
+  failInterruptedExtractions()
+    .then((count) => {
+      if (count > 0) console.log(`[lectures] marked ${count} interrupted extraction(s) as failed`)
+    })
+    .catch((error: Error) => {
+      console.error(`[lectures] could not reconcile interrupted extractions: ${error.message}`)
     })
 
   runRetentionCleanup()

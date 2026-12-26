@@ -236,9 +236,9 @@ export async function completeFileRecord(fileId: string, fileUrl: string) {
   const [file] = await db
     .update(lectureFiles)
     .set({ status: "completed", fileUrls: [fileUrl] })
-    .where(eq(lectureFiles.id, fileId))
+    .where(and(eq(lectureFiles.id, fileId), eq(lectureFiles.status, "uploading")))
     .returning()
-  return file
+  return file ?? null
 }
 
 export async function setLectureShared(lectureId: string, isDefault: boolean) {
@@ -355,6 +355,27 @@ export async function updateExtractionStatus(
   status: "pending" | "processing" | "completed" | "failed",
 ) {
   await db.update(lectureFiles).set({ extractionStatus: status }).where(eq(lectureFiles.id, fileId))
+}
+
+export async function failInterruptedExtractions(): Promise<number> {
+  const stranded = await db
+    .update(lectureFiles)
+    .set({ extractionStatus: "failed" })
+    .where(
+      and(
+        eq(lectureFiles.status, "completed"),
+        inArray(lectureFiles.extractionStatus, ["pending", "processing"]),
+      ),
+    )
+    .returning({ id: lectureFiles.id })
+  return stranded.length
+}
+
+export async function failQueuedExtraction(fileId: string): Promise<void> {
+  await db
+    .update(lectureFiles)
+    .set({ extractionStatus: "failed" })
+    .where(and(eq(lectureFiles.id, fileId), eq(lectureFiles.extractionStatus, "pending")))
 }
 
 export async function updateExtractedText(fileId: string, extractedText: string) {

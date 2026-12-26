@@ -6,7 +6,13 @@ import { lectureSharedWith } from "../shares/access.js"
 import { LLMError } from "../../core/llm/client.js"
 import { isLocalProvider, isRateLimitError } from "../../core/llm/models.js"
 import { isQuotaError, LLMClientFactory } from "../../core/llm/factory.js"
-import { apiKeyFor, getModelList, getToolCallingChatModels } from "../../core/llm/catalogue.js"
+import {
+  apiKeyFor,
+  getModelList,
+  getModelsForTask,
+  getToolCallingChatModels,
+  offeredTo,
+} from "../../core/llm/catalogue.js"
 import {
   ToolCallAccumulator,
   parseToolArguments,
@@ -152,9 +158,18 @@ export async function streamChatMessage(
 
   const availableModels = await getModelList("chatbot")
   const settings = await getUserSettings(user.id)
-  const model = availableModels.includes(settings.defaultModel)
-    ? settings.defaultModel
-    : availableModels[0]
+  const unlocked = (await getModelsForTask("chatbot")).find((entry) =>
+    offeredTo(entry, user.role),
+  )?.value
+  const model = availableModels.includes(settings.defaultModel) ? settings.defaultModel : unlocked
+
+  if (!model) {
+    throw new ChatbotError(
+      "No chat model is available on your account. Ask an admin to unlock one.",
+      "NO_MODEL_AVAILABLE",
+      409,
+    )
+  }
 
   const requested = await savedChatModel(user.id, user.role)
   const switched = requested !== null && requested !== model ? requested : null
