@@ -348,6 +348,7 @@ export const llmModels = pgTable("llm_models", {
   declaredStructuredOutputs: boolean().default(false).notNull(),
   declaredVision: boolean().default(false).notNull(),
   declaredReasoning: boolean(),
+  declaredTemperature: boolean(),
   declaredTtsParams: jsonb(),
   declaredAt: timestamp({ withTimezone: true }),
   probedToolCalling: text(),

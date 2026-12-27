@@ -40,6 +40,7 @@ export type DeclaredCapabilities = {
   declaredStructuredOutputs: boolean
   declaredVision: boolean
   declaredReasoning: boolean
+  declaredTemperature: boolean
   pricingIn: string | null
   pricingOut: string | null
   contextWindow: number | null
@@ -204,6 +205,7 @@ function declaredFrom(
       model.reasoning?.default_effort === "none"
         ? false
         : (model.reasoning?.default_enabled ?? params.includes("reasoning")),
+    declaredTemperature: params.includes("temperature"),
     pricingIn: model.pricing?.prompt ?? null,
     pricingOut: model.pricing?.completion ?? null,
     contextWindow: model.context_length ?? null,
@@ -463,6 +465,7 @@ export async function verifyModel(value: string): Promise<LlmModel> {
       declaredStructuredOutputs: declared.declaredStructuredOutputs,
       declaredVision: declared.declaredVision,
       declaredReasoning: declared.declaredReasoning,
+      declaredTemperature: declared.declaredTemperature,
       declaredTtsParams: declared.declaredTtsParams,
       pricingIn: declared.pricingIn,
       pricingOut: declared.pricingOut,
@@ -496,7 +499,13 @@ export async function declareUndeclaredModels(): Promise<{
       declaredAt: llmModels.declaredAt,
     })
     .from(llmModels)
-    .where(or(isNull(llmModels.declaredAt), isNull(llmModels.declaredReasoning)))
+    .where(
+      or(
+        isNull(llmModels.declaredAt),
+        isNull(llmModels.declaredReasoning),
+        isNull(llmModels.declaredTemperature),
+      ),
+    )
 
   if (rows.length === 0) return { declared: [], missing: [], filledReasoning: [] }
 
@@ -520,7 +529,11 @@ export async function declareUndeclaredModels(): Promise<{
     if (declaredAt) {
       await db
         .update(llmModels)
-        .set({ declaredReasoning: capabilities.declaredReasoning, updatedAt: now })
+        .set({
+          declaredReasoning: capabilities.declaredReasoning,
+          declaredTemperature: capabilities.declaredTemperature,
+          updatedAt: now,
+        })
         .where(eq(llmModels.value, value))
       forgetModelCatalogue()
       filledReasoning.push(value)
@@ -567,6 +580,7 @@ export async function declareUndeclaredModels(): Promise<{
         declaredStructuredOutputs: capabilities.declaredStructuredOutputs,
         declaredVision: capabilities.declaredVision,
         declaredReasoning: capabilities.declaredReasoning,
+        declaredTemperature: capabilities.declaredTemperature,
         declaredTtsParams: capabilities.declaredTtsParams,
         pricingIn: capabilities.pricingIn,
         pricingOut: capabilities.pricingOut,

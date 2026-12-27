@@ -194,13 +194,15 @@ async function requestQuestion(
     toolCount: 0,
   })
 
-  const thinks = (await findModel(input.model))?.declaredReasoning === true
+  const declared = await findModel(input.model)
+  const thinks = declared?.declaredReasoning === true
+  const takesTemperature = declared?.declaredTemperature === true
 
   const body = {
     model: input.model,
     messages,
     response_format: zodResponseFormat(taxiExamGeneratedResponseSchema, "taxi_exam_question"),
-    temperature,
+    ...(takesTemperature ? { temperature } : {}),
     max_tokens: maxOutputTokens,
     provider: { require_parameters: true },
     ...(thinks ? { reasoning: { effort } } : {}),

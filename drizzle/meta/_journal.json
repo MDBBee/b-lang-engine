@@ -169,6 +169,13 @@
       "when": 1798328928849,
       "tag": "0023_new_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798331594039,
+      "tag": "0024_powerful_dakota_north",
+      "breakpoints": true
     }
   ]
 }
