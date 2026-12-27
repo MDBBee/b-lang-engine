@@ -36,6 +36,7 @@ export async function describeImage(imageBuffer: Buffer): Promise<string> {
         },
       ],
       max_tokens: 500,
+      reasoning_effort: "low",
     })
 
     const content = response.choices[0]?.message?.content ?? null

@@ -7,7 +7,8 @@ import { taxiSetSharedWith } from "../../shares/access.js"
 import { LLMClientFactory } from "../../../core/llm/factory.js"
 import { apiKeyFor, isModelEnabledFor } from "../../../core/llm/catalogue.js"
 import { TRANSLATION_READINGS_RULE } from "../../../core/llm/prompts.js"
-import { generationModels } from "../../settings/service.js"
+import { generationModels, thinkingFor } from "../../settings/service.js"
+import type { ThinkingEffort } from "../../settings/service.js"
 import { TaxiExamError } from "../errors.js"
 import type { TaxiExamQuestion, TaxiExamQuestionHelp } from "../questions.js"
 
@@ -74,7 +75,7 @@ export async function getOrGenerateTaxiExamQuestionHelp(
       )
     }
   }
-  const parsed = await generateQuestionHelp(question, model)
+  const parsed = await generateQuestionHelp(question, model, await thinkingFor(userId, "generate"))
   const translations = { questionTranslation: parsed.question, optionTranslations: parsed.options }
 
   const [savedHelp] = existingHelp
@@ -104,6 +105,7 @@ function helpRow(
 export async function generateQuestionHelp(
   question: TaxiExamQuestion,
   model: string,
+  effort: ThinkingEffort,
 ): Promise<TaxiExamGeneratedHelp> {
   const operation = "taxi_exam.generate_question_help"
   const factory = LLMClientFactory.getInstance()
@@ -142,6 +144,7 @@ export async function generateQuestionHelp(
         response_format: zodResponseFormat(questionHelpSchema, "taxi_exam_question_help"),
         temperature: 0.2,
         max_tokens: MAX_HELP_TOKENS,
+        reasoning_effort: effort,
         messages,
       }),
     { model, operation },

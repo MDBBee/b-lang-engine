@@ -12,7 +12,8 @@ import {
   TRANSLATION_READINGS_RULE,
 } from "../../core/llm/prompts.js"
 import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
-import { getUserSettings, translationModels } from "../settings/service.js"
+import { getUserSettings, translationModels, thinkingFor } from "../settings/service.js"
+import type { ThinkingEffort } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
 import { TestError } from "./errors.js"
 import { isHeardSkill } from "./validation.js"
@@ -91,6 +92,8 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
   const factory = LLMClientFactory.getInstance()
   const client = factory.getClient(await apiKeyFor(model))
 
+  const effort = await thinkingFor(userId, "generate")
+
   const completion = await factory
     .executeWithRetry(
       () =>
@@ -98,6 +101,7 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
           model,
           response_format: zodResponseFormat(reviewSchema, "test_question_review"),
           max_tokens: MAX_REVIEW_TOKENS,
+          reasoning_effort: effort,
           messages: [
             { role: "system", content: buildReviewSystemPrompt(skill) },
             {
@@ -188,11 +192,12 @@ export async function translateFeedback(testId: string, questionId: string, user
   }
 
   const operation = "tests.translate_feedback"
+  const translateEffort = await thinkingFor(userId, "translate")
   const factory = LLMClientFactory.getInstance()
   let lastError: unknown = null
 
   for (const model of models) {
-    const parsed = await translateOnce(factory, model, feedback, operation).catch(
+    const parsed = await translateOnce(factory, model, feedback, operation, translateEffort).catch(
       (error: unknown) => {
         logDevelopmentEvent("llm.request_failed", {
           operation,
@@ -231,6 +236,7 @@ async function translateOnce(
   model: string,
   feedback: string,
   operation: string,
+  effort: ThinkingEffort,
 ): Promise<FeedbackTranslation | null> {
   const client = factory.getClient(await apiKeyFor(model))
   const completion = await factory.executeWithRetry(
@@ -239,6 +245,7 @@ async function translateOnce(
         model,
         response_format: zodResponseFormat(feedbackTranslationSchema, "feedback_translation"),
         max_tokens: MAX_REVIEW_TOKENS,
+        reasoning_effort: effort,
         messages: [
           {
             role: "system",

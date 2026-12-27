@@ -3,7 +3,7 @@ import { db } from "../../../core/database/index.js"
 import { taxiExamQuestionBank } from "../../../core/database/schema.js"
 import { TaxiExamError, TaxiExamSourceEvidenceError } from "../errors.js"
 import { taxiExamModelRejection } from "../../../core/llm/catalogue.js"
-import { generationModels } from "../../settings/service.js"
+import { generationModels, thinkingFor } from "../../settings/service.js"
 import { generateQuestionHelp } from "./question-help.service.js"
 import type {
   TaxiExamDifficulty,
@@ -265,7 +265,11 @@ export async function questionHelp(
     )
   }
 
-  const generated = await generateQuestionHelp(question, model)
+  const generated = await generateQuestionHelp(
+    question,
+    model,
+    await thinkingFor(userId, "generate"),
+  )
   const merged: TaxiExamQuestion = {
     ...question,
     translation: generated.question,
@@ -444,6 +448,7 @@ export async function generateQuestions(userId: string, input: GenerateBankQuest
   let savedCount = 0
   let skippedCount = 0
 
+  const effort = await thinkingFor(userId, "generate")
   const MAX_ROUNDS = 2
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const needed = input.count - savedCount
@@ -452,7 +457,7 @@ export async function generateQuestions(userId: string, input: GenerateBankQuest
     const questions: TaxiExamQuestion[] = []
     for (let index = 0; index < needed; index += 1) {
       try {
-        const question = await generateQuestion(settings, input.sectionId, avoid, [])
+        const question = await generateQuestion(settings, input.sectionId, avoid, [], effort)
         questions.push(question)
         avoid.push(question.finnish)
       } catch (error) {

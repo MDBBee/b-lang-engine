@@ -29,7 +29,7 @@ import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/pr
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
-import { getUserSettings, savedChatModel } from "../settings/service.js"
+import { getUserSettings, savedChatModel, thinkingFor } from "../settings/service.js"
 
 export class ChatbotError extends Error {
   constructor(
@@ -243,6 +243,8 @@ export async function streamChatMessage(
     let proposed = false
     let rounds = 0
 
+    const effort = await thinkingFor(user.id, "chat")
+
     while (true) {
       const accumulator = new ToolCallAccumulator()
       let roundContent = ""
@@ -254,6 +256,7 @@ export async function streamChatMessage(
             messages,
             stream: true,
             max_tokens: 4000,
+            reasoning_effort: effort,
             ...(toolsEnabled ? { tools: declarations } : {}),
           }),
         { operation: "chatbot.send_message", model },

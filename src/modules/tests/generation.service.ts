@@ -12,7 +12,7 @@ import type { Subtest } from "../../core/llm/prompts.js"
 import { SUBTESTS, isComprehensionSkill, sessionSubtestFor } from "./validation.js"
 import type { CreateTestInput } from "./validation.js"
 import { verifyLectureAccess } from "../lectures/service.js"
-import { getUserSettings } from "../settings/service.js"
+import { getUserSettings, thinkingFor } from "../settings/service.js"
 import { withoutAnswerLeak } from "./situation.js"
 import { lectureSharedWith } from "../shares/access.js"
 import { TestError } from "./errors.js"
@@ -213,6 +213,8 @@ export async function generateTest(
   let usage: CompletionUsage | undefined
   let reportedModel = model
 
+  const effort = await thinkingFor(userId, "generate")
+
   const response = await factory
     .executeWithRetry(
       async () => {
@@ -235,6 +237,7 @@ export async function generateTest(
               },
             ],
             temperature: 0.7,
+            reasoning_effort: effort,
             stream: true,
             stream_options: { include_usage: true },
           },

@@ -8,7 +8,7 @@ import {
   isEmptyBreakdownError,
   type BreakdownDepth,
 } from "./breakdown.js"
-import { generationModels } from "../settings/service.js"
+import { generationModels, thinkingFor } from "../settings/service.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 
@@ -200,6 +200,7 @@ export async function saveVocabularyBreakdown(
     return getVocabulary(entry.id, userId)
   }
 
+  const effort = await thinkingFor(userId, "generate")
   const models = await generationModels(userId, "tutorial")
   if (models.length === 0) {
     throw new VocabularyError(
@@ -213,7 +214,7 @@ export async function saveVocabularyBreakdown(
   let lastError: unknown = null
   for (const model of models) {
     try {
-      result = await generateVocabularyBreakdown({ word: shared.word, depth, model })
+      result = await generateVocabularyBreakdown({ word: shared.word, depth, model, effort })
       break
     } catch (error) {
       lastError = error

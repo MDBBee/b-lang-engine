@@ -41,6 +41,18 @@ export const TRANSLATE_TASK: LlmTask = "translation"
 
 export const ADMIN_TIER_ID = "__admin_tier__"
 
+export const THINKING_EFFORTS = ["low", "medium", "high"] as const
+export type ThinkingEffort = (typeof THINKING_EFFORTS)[number]
+const THINKING_DEFAULT: ThinkingEffort = "low"
+
+const THINKING_COLUMN = {
+  chat: "defaultThinking",
+  generate: "generateThinking",
+  translate: "translateThinking",
+} as const
+
+export type ThinkingCategory = keyof typeof THINKING_COLUMN
+
 async function catalogueDefault(task: LlmTask, role: string): Promise<string> {
   const models = await getModelsForTask(task)
   return models.find((model) => offeredTo(model, role))?.value ?? ""
@@ -138,13 +150,36 @@ async function tierRowsFor(role: string) {
 
 type SettingsRow = Awaited<ReturnType<typeof settingsRow>>
 
+function pickThinking(
+  rows: SettingsRow[],
+  column: (typeof THINKING_COLUMN)[ThinkingCategory],
+): ThinkingEffort {
+  for (const row of rows) {
+    const value = row?.[column]
+    if (value && (THINKING_EFFORTS as readonly string[]).includes(value))
+      return value as ThinkingEffort
+  }
+  return THINKING_DEFAULT
+}
+
+export async function thinkingFor(
+  userId: string,
+  category: ThinkingCategory,
+): Promise<ThinkingEffort> {
+  const rows = await tierRowsFor(await userRole(userId))
+  return pickThinking(rows, THINKING_COLUMN[category])
+}
+
 type ModelSelectionView = {
   defaultProvider: string
   defaultModel: string
+  defaultThinking: ThinkingEffort
   generateProvider: string
   generateModel: string
+  generateThinking: ThinkingEffort
   translateProvider: string
   translateModel: string
+  translateThinking: ThinkingEffort
   ttsProvider: string
   ttsModel: string
   ttsVoice: string | null
@@ -262,10 +297,13 @@ async function tierSelection(role: string): Promise<ModelSelectionView> {
   return {
     defaultProvider: chat.provider,
     defaultModel: chat.model,
+    defaultThinking: pickThinking(rows, "defaultThinking"),
     generateProvider: generate.provider,
     generateModel: generate.model,
+    generateThinking: pickThinking(rows, "generateThinking"),
     translateProvider: translate.provider,
     translateModel: translate.model,
+    translateThinking: pickThinking(rows, "translateThinking"),
     ttsProvider: tts.provider,
     ttsModel: tts.model,
     ttsVoice: tts.voice,
@@ -350,16 +388,22 @@ async function stampTierDefaults(input: UpdateSettingsInput) {
       const ok = await usable(provider, want.defaultModel, CHAT_TASK, role)
       patch.defaultProvider = ok ? provider : "openrouter"
       patch.defaultModel = ok ? want.defaultModel : ""
+      if (want.defaultThinking !== undefined)
+        patch.defaultThinking = ok ? want.defaultThinking : null
     }
     if (want.generateModel !== undefined) {
       const ok = await usable("openrouter", want.generateModel, GENERATE_TASK, role)
       patch.generateProvider = engineProvider(want.generateProvider)
       patch.generateModel = ok ? want.generateModel : ""
+      if (want.generateThinking !== undefined)
+        patch.generateThinking = ok ? want.generateThinking : null
     }
     if (want.translateModel !== undefined) {
       const ok = await usable("openrouter", want.translateModel, TRANSLATE_TASK, role)
       patch.translateProvider = engineProvider(want.translateProvider)
       patch.translateModel = ok ? want.translateModel : ""
+      if (want.translateThinking !== undefined)
+        patch.translateThinking = ok ? want.translateThinking : null
     }
     if (want.ttsModel !== undefined) {
       const provider = want.ttsProvider ?? LOCAL_TTS_PROVIDER
@@ -465,8 +509,18 @@ export async function updateUserSettings(userId: string, input: UpdateSettingsIn
     await assertSttServiceOn(sttModel, settingsRowFor(role, userId))
   }
 
+  const thinking =
+    role === "admin"
+      ? {
+          defaultThinking: input.defaultThinking,
+          generateThinking: input.generateThinking,
+          translateThinking: input.translateThinking,
+        }
+      : {}
+
   const values = {
     ...chat,
+    ...thinking,
     generateProvider: input.generateProvider,
     generateModel,
     translateProvider: input.translateProvider,

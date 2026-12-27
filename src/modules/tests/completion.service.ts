@@ -11,7 +11,8 @@ import { buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/l
 import type { EvaluationReference } from "../../core/llm/prompts.js"
 import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
-import { generationModels } from "../settings/service.js"
+import { generationModels, thinkingFor } from "../settings/service.js"
+import type { ThinkingEffort } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
 import { TestError } from "./errors.js"
 import { isReviewable } from "./review.service.js"
@@ -170,6 +171,7 @@ export async function evaluateTestStream(
       })}\n\n`,
     )
 
+    const effort = await thinkingFor(userId, "generate")
     let feedback = ""
     const skill = (question.subtest as Subtest | null) ?? (test.subtest as Subtest)
 
@@ -179,6 +181,7 @@ export async function evaluateTestStream(
         feedback = await streamEvaluation(
           client,
           model,
+          effort,
           skill,
           test.difficulty as TestDifficulty,
           question.question,
@@ -222,6 +225,7 @@ function failStream(res: Response, message: string): void {
 async function streamEvaluation(
   client: ReturnType<typeof createLLMClient>,
   model: string,
+  effort: ThinkingEffort,
   subtest: Subtest,
   difficulty: TestDifficulty,
   question: string,
@@ -244,6 +248,7 @@ async function streamEvaluation(
       ],
       stream: true,
       max_tokens: 1000,
+      reasoning_effort: effort,
     })
     .catch((error: unknown) => {
       logDevelopmentEvent("llm.request_failed", {

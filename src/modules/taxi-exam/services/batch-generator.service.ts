@@ -2,7 +2,8 @@ import OpenAI from "openai"
 import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import { LLMClientFactory } from "../../../core/llm/factory.js"
-import { apiKeyFor } from "../../../core/llm/catalogue.js"
+import { apiKeyFor, findModel } from "../../../core/llm/catalogue.js"
+import type { ThinkingEffort } from "../../settings/service.js"
 import { logDevelopmentEvent } from "../../../core/logging.js"
 import { TaxiExamSourceEvidenceError } from "../errors.js"
 import type { TaxiExamQuestion, TaxiExamSectionId } from "../questions.js"
@@ -44,6 +45,7 @@ export async function generateQuestion(
   sectionId: TaxiExamSectionId,
   avoid: string[],
   objectives: string[],
+  effort: ThinkingEffort,
   instructions?: string,
   signal?: AbortSignal,
 ): Promise<TaxiExamQuestion> {
@@ -58,6 +60,7 @@ export async function generateQuestion(
     avoid,
     objectives,
     sources,
+    effort,
     instructions,
     signal,
   )
@@ -71,6 +74,7 @@ async function generateOne(
   avoid: string[],
   objectives: string[],
   sources: TaxiExamCorpusSource[],
+  effort: ThinkingEffort,
   instructions?: string,
   signal?: AbortSignal,
 ): Promise<TaxiExamQuestion> {
@@ -93,6 +97,7 @@ async function generateOne(
         input,
         sectionId,
         sectionTitle,
+        effort,
         passages,
         avoid,
         objectives,
@@ -153,6 +158,7 @@ async function requestQuestion(
   input: GenerateTaxiExamInput,
   sectionId: TaxiExamSectionId,
   sectionTitle: string,
+  effort: ThinkingEffort,
   passages: TaxiExamEvidencePassage[],
   avoid: string[],
   objectives: string[],
@@ -188,6 +194,8 @@ async function requestQuestion(
     toolCount: 0,
   })
 
+  const thinks = (await findModel(input.model))?.declaredReasoning === true
+
   const body = {
     model: input.model,
     messages,
@@ -195,6 +203,7 @@ async function requestQuestion(
     temperature,
     max_tokens: maxOutputTokens,
     provider: { require_parameters: true },
+    ...(thinks ? { reasoning: { effort } } : {}),
   } as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
 
   const response = await factory.executeWithRetry(

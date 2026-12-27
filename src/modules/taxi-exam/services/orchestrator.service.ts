@@ -14,6 +14,7 @@ import {
 } from "./duplicate-detector.service.js"
 import { saveGeneratedQuestionsToBank } from "./bank-exam.service.js"
 import type { GenerateTaxiExamInput } from "../validators/index.js"
+import { thinkingFor } from "../../settings/service.js"
 import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js"
 import { TAXI_EXAM_SECTIONS } from "../questions.js"
 import { db } from "../../../core/database/index.js"
@@ -48,6 +49,7 @@ export async function streamGeneration(
   } = {},
 ): Promise<TaxiExamGenerationSummary> {
   const { existingQuestions: existingQuestionsOverride, blueprint, clientRequestId } = options
+  const effort = await thinkingFor(userId, "generate")
   logLine(
     `[taxi-exam] stream.opened ${JSON.stringify({ clientRequestId, userId, provider: input.provider, model: input.model, sectionId: input.sectionId, questionCount: input.questionCount })}`,
   )
@@ -226,6 +228,7 @@ export async function streamGeneration(
                 task.section.id,
                 categoryAvoid(),
                 objectives,
+                effort,
                 instructions,
                 abort.signal,
               )

@@ -11,7 +11,8 @@ import {
   studentGuidanceBlock,
   scenarioLectureMaxTokens,
 } from "../../core/llm/prompts.js"
-import { generationModels } from "../settings/service.js"
+import { generationModels, thinkingFor } from "../settings/service.js"
+import type { ThinkingEffort } from "../settings/service.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
 import { assertWithinLimit, recordUsage } from "../limits/service.js"
 import {
@@ -413,6 +414,7 @@ async function runModels(
 ): Promise<void> {
   const { models, systemPrompt, fullContent, maxTokens } = request
   const lectureId = run.lectureId
+  const effort = await thinkingFor(run.userId, "generate")
   let lastError: Error | null = null
   let saved: unknown
 
@@ -430,6 +432,7 @@ async function runModels(
         fullContent,
         maxTokens,
         run,
+        effort,
       )
 
       const [existing] = await db
@@ -520,6 +523,7 @@ async function streamTutorialGeneration(
   userContent: string,
   maxTokens: number,
   run: runs.TutorialRun,
+  effort: ThinkingEffort,
 ): Promise<{ fullContent: string }> {
   const stream = await client.chat.completions.create(
     {
@@ -530,6 +534,7 @@ async function streamTutorialGeneration(
       ],
       stream: true,
       max_tokens: maxTokens,
+      reasoning_effort: effort,
     },
     { signal: run.abort.signal },
   )

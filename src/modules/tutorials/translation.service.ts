@@ -11,7 +11,8 @@ import { LLMClientFactory } from "../../core/llm/factory.js"
 import { TRANSLATION_READINGS_RULE } from "../../core/llm/prompts.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { LLMError } from "../../core/llm/client.js"
-import { translationModels } from "../settings/service.js"
+import { translationModels, thinkingFor } from "../settings/service.js"
+import type { ThinkingEffort } from "../settings/service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { canManageTutorial } from "./permissions.js"
 import { TutorialError } from "./service.js"
@@ -155,6 +156,7 @@ data: ${JSON.stringify(payload)}
   }
 
   const [model] = await translationModels(userId)
+  const effort = await thinkingFor(userId, "translate")
   if (!model) {
     throw new TutorialError(
       "No model in the catalogue can translate this lesson. Translation needs a model " +
@@ -194,7 +196,7 @@ data: ${JSON.stringify(payload)}
       for (let attempt = 0; attempt < 2 && pending.length > 0; attempt += 1) {
         let parsed: z.infer<typeof translationSchema>
         try {
-          parsed = await translateBatch(pending, model)
+          parsed = await translateBatch(pending, model, effort)
         } catch (error) {
           if (error instanceof LLMError && error.code === "QUOTA_EXCEEDED") throw error
 
@@ -266,6 +268,7 @@ data: ${JSON.stringify(payload)}
 async function translateBatch(
   batch: { index: number; text: string }[],
   model: string,
+  effort: ThinkingEffort,
 ): Promise<z.infer<typeof translationSchema>> {
   const operation = "tutorial.translate_blocks"
   const factory = LLMClientFactory.getInstance()
@@ -304,6 +307,7 @@ async function translateBatch(
         response_format: zodResponseFormat(translationSchema, "tutorial_translation"),
         temperature: 0.2,
         max_tokens: MAX_BATCH_TOKENS,
+        reasoning_effort: effort,
         messages,
       }),
     { model, operation },
