@@ -7,6 +7,7 @@ import {
   session,
   taxiExamAttempts,
   taxiExamQuestionBank,
+  ykiTasks,
   taxiExamSets,
   testQuestions,
   testSessions,
@@ -335,6 +336,7 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
       .update(taxiExamQuestionBank)
       .set({ createdBy: actorId })
       .where(eq(taxiExamQuestionBank.createdBy, targetId))
+    await tx.update(ykiTasks).set({ createdBy: actorId }).where(eq(ykiTasks.createdBy, targetId))
     await tx
       .update(lectures)
       .set({ userId: actorId })

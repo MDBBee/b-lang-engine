@@ -89,3 +89,15 @@ export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction
 
   next()
 }
+
+export function requirePro(req: AuthRequest, res: Response, next: NextFunction) {
+  const role = req.user?.role
+  if (role !== "pro" && role !== "admin") {
+    return res.status(403).json({
+      error: "YKI exam is part of the Pro account. Upgrade to Pro to use it.",
+      code: "PRO_REQUIRED",
+    })
+  }
+
+  next()
+}

@@ -2,6 +2,7 @@ import { z } from "zod"
 import {
   LIMIT_ACTIVITIES,
   LIMIT_WINDOWS,
+  MAX_RECORDING_SECONDS_CEILING,
   MAX_UPLOAD_MB_CEILING,
   UPLOAD_ACTIVITY,
   USER_LIMIT_ACTIVITIES,
@@ -19,7 +20,7 @@ export type RoleLimitInput = z.infer<typeof roleLimitSchema>
 export const roleLimitsSchema = z.object({
   role: z.enum(["user", "pro"]),
   window: z.enum(LIMIT_WINDOWS),
-  limits: z.record(z.enum(LIMIT_ACTIVITIES), z.number().int().min(0).max(100000).nullable()),
+  limits: z.partialRecord(z.enum(LIMIT_ACTIVITIES), z.number().int().min(0).max(100000).nullable()),
 })
 
 export type RoleLimitsInput = z.infer<typeof roleLimitsSchema>
@@ -29,6 +30,12 @@ export const uploadCapSchema = z.object({
 })
 
 export type UploadCapInput = z.infer<typeof uploadCapSchema>
+
+export const recordingCapSchema = z.object({
+  maxRecordingSeconds: z.number().int().min(10).max(MAX_RECORDING_SECONDS_CEILING),
+})
+
+export type RecordingCapInput = z.infer<typeof recordingCapSchema>
 
 export const userLimitsSchema = z
   .object({

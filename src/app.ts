@@ -24,6 +24,7 @@ import jobRoutes from "./modules/jobs/routes.js"
 import limitRoutes from "./modules/limits/routes.js"
 import transcribeRoutes from "./modules/transcribe/routes.js"
 import shareRoutes from "./modules/shares/routes.js"
+import ykiRoutes from "./modules/yki/routes.js"
 import authMethodRoutes from "./modules/auth-methods/routes.js"
 
 export function createApp() {
@@ -95,6 +96,7 @@ export function createApp() {
   app.use("/api/jobs", jobRoutes)
   app.use("/api/role-limits", limitRoutes)
   app.use("/api/shares", shareRoutes)
+  app.use("/api/yki", ykiRoutes)
 
   app.use(errorHandler())
 

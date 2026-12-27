@@ -4,14 +4,22 @@ import {
   ACTIVITY_LABELS,
   LIMIT_ACTIVITIES,
   LIMIT_WINDOWS,
+  MAX_RECORDING_SECONDS_CEILING,
   MAX_UPLOAD_MB_CEILING,
   WINDOW_LABELS,
 } from "../../core/limits/activities.js"
-import { roleLimitsSchema, uploadCapSchema, userLimitsSchema } from "./validation.js"
 import {
+  recordingCapSchema,
+  roleLimitsSchema,
+  uploadCapSchema,
+  userLimitsSchema,
+} from "./validation.js"
+import {
+  appMaxRecordingSeconds,
   appUploadCapMb,
   listRoleLimits,
   myLimits,
+  setAppMaxRecordingSeconds,
   setAppUploadCapMb,
   setRoleLimits,
   setUserLimits,
@@ -37,6 +45,8 @@ admin.get("/", async (_req: AuthRequest, res: Response) => {
     windows: LIMIT_WINDOWS.map((window) => ({ value: window, label: WINDOW_LABELS[window] })),
     uploadMb: await appUploadCapMb(),
     uploadCeilingMb: MAX_UPLOAD_MB_CEILING,
+    recordingSeconds: await appMaxRecordingSeconds(),
+    recordingCeilingSeconds: MAX_RECORDING_SECONDS_CEILING,
   })
 })
 
@@ -48,6 +58,11 @@ admin.put("/", async (req: AuthRequest, res: Response) => {
 admin.put("/upload", async (req: AuthRequest, res: Response) => {
   const input = uploadCapSchema.parse(req.body)
   res.json({ uploadMb: await setAppUploadCapMb(input.maxUploadMb) })
+})
+
+admin.put("/recording", async (req: AuthRequest, res: Response) => {
+  const input = recordingCapSchema.parse(req.body)
+  res.json({ recordingSeconds: await setAppMaxRecordingSeconds(input.maxRecordingSeconds) })
 })
 
 admin.get("/users/:userId", async (req: AuthRequest, res: Response) => {

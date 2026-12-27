@@ -5,6 +5,7 @@ import {
   WINDOW_MS,
   WINDOW_LABELS,
   ACTIVITY_LABELS,
+  DEFAULT_MAX_RECORDING_SECONDS,
   DEFAULT_MAX_UPLOAD_MB,
   DEFAULT_WINDOW,
   LIMIT_ACTIVITIES,
@@ -131,6 +132,10 @@ function usageRead(
       return { used: row.testCount, since: row.testWindowStart }
     case "taxi-exam":
       return { used: row.taxiExamCount, since: row.taxiExamWindowStart }
+    case "yki-exam":
+      return { used: row.ykiExamCount, since: row.ykiExamWindowStart }
+    case "yki-grading":
+      return { used: row.ykiGradingCount, since: row.ykiGradingWindowStart }
   }
 }
 
@@ -142,6 +147,10 @@ function usageWindowColumn(activity: LimitActivity) {
       return userUsage.testWindowStart
     case "taxi-exam":
       return userUsage.taxiExamWindowStart
+    case "yki-exam":
+      return userUsage.ykiExamWindowStart
+    case "yki-grading":
+      return userUsage.ykiGradingWindowStart
   }
 }
 
@@ -153,6 +162,10 @@ function usageReset(activity: LimitActivity, since: Date) {
       return { testCount: 0, testWindowStart: since }
     case "taxi-exam":
       return { taxiExamCount: 0, taxiExamWindowStart: since }
+    case "yki-exam":
+      return { ykiExamCount: 0, ykiExamWindowStart: since }
+    case "yki-grading":
+      return { ykiGradingCount: 0, ykiGradingWindowStart: since }
   }
 }
 
@@ -164,6 +177,10 @@ function usageIncrement(activity: LimitActivity) {
       return { testCount: sql`${userUsage.testCount} + 1` }
     case "taxi-exam":
       return { taxiExamCount: sql`${userUsage.taxiExamCount} + 1` }
+    case "yki-exam":
+      return { ykiExamCount: sql`${userUsage.ykiExamCount} + 1` }
+    case "yki-grading":
+      return { ykiGradingCount: sql`${userUsage.ykiGradingCount} + 1` }
   }
 }
 
@@ -292,6 +309,34 @@ export async function setAppUploadCapMb(mb: number): Promise<number> {
   }
   forgetSettingsRows()
   return mb
+}
+
+export async function appMaxRecordingSeconds(): Promise<number> {
+  const [row] = await db
+    .select({ seconds: appSettings.maxRecordingSeconds })
+    .from(appSettings)
+    .where(eq(appSettings.userId, ADMIN_TIER_ID))
+    .limit(1)
+  return row?.seconds ?? DEFAULT_MAX_RECORDING_SECONDS
+}
+
+export async function setAppMaxRecordingSeconds(seconds: number): Promise<number> {
+  const updated = await db
+    .update(appSettings)
+    .set({ maxRecordingSeconds: seconds, updatedAt: new Date() })
+    .where(eq(appSettings.userId, ADMIN_TIER_ID))
+    .returning({ id: appSettings.id })
+
+  if (updated.length === 0) {
+    await db.insert(appSettings).values({
+      userId: ADMIN_TIER_ID,
+      defaultModel: "",
+      ttsProvider: LOCAL_TTS_PROVIDER,
+      maxRecordingSeconds: seconds,
+    })
+  }
+  forgetSettingsRows()
+  return seconds
 }
 
 export async function assertUploadWithinCap(userId: string, bytes: number): Promise<void> {

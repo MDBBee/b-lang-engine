@@ -325,6 +325,7 @@ export const appSettings = pgTable("app_settings", {
   sttModel: text(),
   jobRetentionDays: integer(),
   maxUploadMb: integer(),
+  maxRecordingSeconds: integer(),
   jobGenerateConcurrency: integer(),
   jobOcrConcurrency: integer(),
   jobVoiceConcurrency: integer(),
@@ -503,6 +504,52 @@ export const taxiExamAttempts = pgTable(
   ],
 )
 
+export const ykiTasks = pgTable(
+  "yki_tasks",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    level: text().notNull(),
+    part: text().notNull(),
+    taskType: text("task_type").notNull(),
+    cefr: text().notNull(),
+    topic: text().notNull(),
+    title: text().notNull(),
+    content: jsonb().notNull(),
+    audioKeys: jsonb("audio_keys").$type<string[]>(),
+    titleKey: text("title_key").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("yki_tasks_level_part_title_key_uq").on(t.level, t.part, t.titleKey),
+    index("yki_tasks_level_part_task_type_idx").on(t.level, t.part, t.taskType),
+  ],
+)
+
+export const ykiAttempts = pgTable(
+  "yki_attempts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    level: text().notNull(),
+    part: text().notNull(),
+    status: text().notNull().default("in_progress"),
+    tasks: jsonb().notNull(),
+    answers: jsonb().notNull(),
+    result: jsonb(),
+    startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    deadlineAt: timestamp({ withTimezone: true }),
+    submittedAt: timestamp({ withTimezone: true }),
+    updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("yki_attempts_user_started_idx").on(t.userId, t.startedAt)],
+)
+
 export const appSettingsRelations = relations(appSettings, ({ one }) => ({
   user: one(user, { fields: [appSettings.userId], references: [user.id] }),
 }))
@@ -606,9 +653,13 @@ export const userUsage = pgTable("user_usage", {
   lectureCount: integer().notNull().default(0),
   testCount: integer().notNull().default(0),
   taxiExamCount: integer().notNull().default(0),
+  ykiExamCount: integer().notNull().default(0),
+  ykiGradingCount: integer().notNull().default(0),
   lectureWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   testWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   taxiExamWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  ykiExamWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  ykiGradingWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp({ withTimezone: true })
     .defaultNow()

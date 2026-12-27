@@ -1,4 +1,4 @@
-export const LIMIT_ACTIVITIES = ["lecture", "test", "taxi-exam"] as const
+export const LIMIT_ACTIVITIES = ["lecture", "test", "taxi-exam", "yki-exam", "yki-grading"] as const
 
 export type LimitActivity = (typeof LIMIT_ACTIVITIES)[number]
 
@@ -10,6 +10,8 @@ export const ACTIVITY_LABELS: Record<LimitActivity, string> = {
   lecture: "Lesson generations",
   test: "Test generations",
   "taxi-exam": "Taxi exams started",
+  "yki-exam": "YKI exams started",
+  "yki-grading": "YKI AI gradings",
 }
 
 export const WINDOW_LABELS: Record<LimitWindow, string> = {
@@ -37,5 +39,9 @@ export type UserLimitActivity = (typeof USER_LIMIT_ACTIVITIES)[number]
 export const DEFAULT_MAX_UPLOAD_MB = 50
 
 export const MAX_UPLOAD_MB_CEILING = 200
+
+export const DEFAULT_MAX_RECORDING_SECONDS = 120
+
+export const MAX_RECORDING_SECONDS_CEILING = 180
 
 export const MB = 1024 * 1024

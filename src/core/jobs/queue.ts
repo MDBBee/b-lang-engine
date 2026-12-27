@@ -11,6 +11,7 @@ export const JOB_LANES = {
   "lecture-extract": "ocr",
   "tutorial-generate": "generate",
   "vocabulary-breakdown": "generate",
+  "yki-generate": "generate",
   "tts-synthesize": "voice",
 } as const
 
