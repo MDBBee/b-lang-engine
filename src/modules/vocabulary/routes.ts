@@ -10,9 +10,11 @@ import {
   createVocabularyCollectionSchema,
   generateBreakdownSchema,
 } from "./validation.js"
+import { enqueueJob } from "../../core/jobs/queue.js"
 import {
   createVocabulary,
   getUserVocabulary,
+  getVocabulary,
   updateVocabulary,
   deleteVocabulary,
   reviewVocabulary,
@@ -49,6 +51,11 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
   res.status(201).json({ vocabulary: entry })
 })
 
+router.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  const entry = await getVocabulary(req.params.id as string, req.user!.id)
+  res.json({ vocabulary: entry })
+})
+
 router.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   const id = req.params.id as string
   const userId = req.user!.id
@@ -74,6 +81,28 @@ router.post(
     const { depth, force } = generateBreakdownSchema.parse(req.body)
     const entry = await saveVocabularyBreakdown(id, userId, depth, force)
     res.json({ vocabulary: entry })
+  },
+)
+
+router.post(
+  "/:id/breakdown/queue",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const id = req.params.id as string
+    const userId = req.user!.id
+    const { depth, force } = generateBreakdownSchema.parse(req.body)
+    const entry = await getVocabulary(id, userId)
+
+    const job = await enqueueJob(
+      { userId, type: "vocabulary-breakdown", label: `Breakdown: ${entry.word}` },
+      async ({ signal }) => {
+        await saveVocabularyBreakdown(id, userId, depth, force, signal)
+        return { vocabularyId: id }
+      },
+    )
+
+    res.status(202).json({ jobId: job.id })
   },
 )
 

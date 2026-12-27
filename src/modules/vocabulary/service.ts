@@ -191,6 +191,7 @@ export async function saveVocabularyBreakdown(
   userId: string,
   depth: BreakdownDepth,
   force = false,
+  signal?: AbortSignal,
 ) {
   const { entry, shared } = await getEntryWithWord(id, userId)
   const column = depth === "deep" ? "deepBreakdown" : "shallowBreakdown"
@@ -213,8 +214,15 @@ export async function saveVocabularyBreakdown(
   let result: Awaited<ReturnType<typeof generateVocabularyBreakdown>> | null = null
   let lastError: unknown = null
   for (const model of models) {
+    signal?.throwIfAborted()
     try {
-      result = await generateVocabularyBreakdown({ word: shared.word, depth, model, effort })
+      result = await generateVocabularyBreakdown({
+        word: shared.word,
+        depth,
+        model,
+        effort,
+        signal,
+      })
       break
     } catch (error) {
       lastError = error
@@ -242,6 +250,8 @@ export async function saveVocabularyBreakdown(
       502,
     )
   }
+
+  signal?.throwIfAborted()
 
   const gloss =
     result.translation && (force || !shared.translation.trim())

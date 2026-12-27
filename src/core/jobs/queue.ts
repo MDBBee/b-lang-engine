@@ -10,6 +10,7 @@ export const JOB_LANES = {
   "test-generate": "generate",
   "lecture-extract": "ocr",
   "tutorial-generate": "generate",
+  "vocabulary-breakdown": "generate",
   "tts-synthesize": "voice",
 } as const
 

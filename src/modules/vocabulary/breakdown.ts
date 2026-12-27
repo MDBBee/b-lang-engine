@@ -10,6 +10,7 @@ interface BreakdownInput {
   depth: BreakdownDepth
   model: string
   effort: ThinkingEffort
+  signal?: AbortSignal
 }
 
 export interface BreakdownResult {
@@ -145,6 +146,7 @@ export async function generateVocabularyBreakdown({
   depth,
   model,
   effort,
+  signal,
 }: BreakdownInput): Promise<BreakdownResult> {
   const operation = `vocabulary.breakdown.${depth}`
   const factory = LLMClientFactory.getInstance()
@@ -160,13 +162,16 @@ export async function generateVocabularyBreakdown({
   const startedAt = Date.now()
   const completion = await factory.executeWithRetry(
     () =>
-      client.chat.completions.create({
-        model,
-        temperature: 0.3,
-        max_tokens: maxTokens,
-        reasoning_effort: effort,
-        messages,
-      }),
+      client.chat.completions.create(
+        {
+          model,
+          temperature: 0.3,
+          max_tokens: maxTokens,
+          reasoning_effort: effort,
+          messages,
+        },
+        { signal },
+      ),
     { model, operation },
   )
   const content = completion.choices[0]?.message?.content?.trim()
