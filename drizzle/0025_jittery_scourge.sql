@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "vocabulary_user_word_uq" ON "vocabulary" USING btree ("userId","word_id");

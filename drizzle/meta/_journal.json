@@ -176,6 +176,13 @@
       "when": 1798331594039,
       "tag": "0024_powerful_dakota_north",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798336136126,
+      "tag": "0025_jittery_scourge",
+      "breakpoints": true
     }
   ]
 }

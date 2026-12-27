@@ -287,6 +287,7 @@ export const vocabulary = pgTable(
     index("vocabulary_user_id_idx").on(t.userId),
     index("vocabulary_next_review_idx").on(t.nextReview),
     index("vocabulary_word_id_idx").on(t.wordId),
+    uniqueIndex("vocabulary_user_word_uq").on(t.userId, t.wordId),
   ],
 )
 

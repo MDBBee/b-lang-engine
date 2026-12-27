@@ -94,6 +94,14 @@ export async function createVocabulary(
   if (collectionId) await getVocabularyCollection(collectionId, userId)
   const shared = await ensureVocabularyWord(word)
 
+  const [existing] = await db
+    .select({ id: vocabulary.id })
+    .from(vocabulary)
+    .where(and(eq(vocabulary.userId, userId), eq(vocabulary.wordId, shared.id)))
+    .limit(1)
+
+  if (existing) return { entry: await getVocabulary(existing.id, userId), created: false }
+
   const [created] = await db
     .insert(vocabulary)
     .values({
@@ -107,7 +115,7 @@ export async function createVocabulary(
     })
     .returning({ id: vocabulary.id })
 
-  return getVocabulary(created!.id, userId)
+  return { entry: await getVocabulary(created!.id, userId), created: true }
 }
 
 export async function getUserVocabulary(userId: string, filters: ListVocabularyQuery) {
