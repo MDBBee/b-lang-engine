@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest"
 import {
   BLUEPRINT,
   cefrBelongsToLevel,
-  ENABLED_LEVELS,
-  isEnabledLevel,
   needsAudio,
+  nextPart,
   tasksPerAttempt,
 } from "./blueprint.js"
 import { contentSchemaFor, finishContent, itemCountsFor, modelSchemaFor } from "./content.js"
@@ -50,11 +49,12 @@ describe("blueprint", () => {
     expect(BLUEPRINT.reading.minutes).toBe(60)
   })
 
-  it("enables intermediate alone", () => {
-    expect(ENABLED_LEVELS).toEqual(["intermediate"])
-    expect(isEnabledLevel("intermediate")).toBe(true)
-    expect(isEnabledLevel("basic")).toBe(false)
-    expect(isEnabledLevel("advanced")).toBe(false)
+  it("walks the four parts in the official order", () => {
+    expect(nextPart([])).toBe("listening")
+    expect(nextPart(["listening"])).toBe("speaking")
+    expect(nextPart(["listening", "speaking"])).toBe("reading")
+    expect(nextPart(["listening", "speaking", "reading"])).toBe("writing")
+    expect(nextPart(["writing", "reading", "speaking", "listening"])).toBeNull()
   })
 
   it("ties each CEFR tag to its level", () => {
@@ -72,11 +72,11 @@ describe("blueprint", () => {
 
 describe("contentSchemaFor", () => {
   it("refuses a task type that does not belong to the part", () => {
-    expect(() => contentSchemaFor("reading", "dialogue")).toThrow(YkiError)
-    expect(() => contentSchemaFor("writing", "true_false")).toThrow(YkiError)
-    expect(() => contentSchemaFor("writing", "monologue")).toThrow(YkiError)
-    expect(() => contentSchemaFor("speaking", "informal_message")).toThrow(YkiError)
-    expect(() => contentSchemaFor("listening", "opinion_text")).toThrow(YkiError)
+    expect(() => contentSchemaFor("intermediate", "reading", "dialogue")).toThrow(YkiError)
+    expect(() => contentSchemaFor("intermediate", "writing", "true_false")).toThrow(YkiError)
+    expect(() => contentSchemaFor("intermediate", "writing", "monologue")).toThrow(YkiError)
+    expect(() => contentSchemaFor("intermediate", "speaking", "informal_message")).toThrow(YkiError)
+    expect(() => contentSchemaFor("intermediate", "listening", "opinion_text")).toThrow(YkiError)
   })
 
   it("refuses the same bad pairs for the model schema", () => {
@@ -85,7 +85,7 @@ describe("contentSchemaFor", () => {
   })
 
   it("accepts a valid reading text and refuses too short a passage", () => {
-    const schema = contentSchemaFor("reading", "true_false")
+    const schema = contentSchemaFor("intermediate", "reading", "true_false")
     const items = [ID_A, ID_B, ID_C, ID_A, ID_B].map((id) => ({
       id,
       statement: "Väite.",
@@ -97,7 +97,7 @@ describe("contentSchemaFor", () => {
   })
 
   it("accepts a valid listening audio task and refuses four segments", () => {
-    const schema = contentSchemaFor("listening", "multiple_choice")
+    const schema = contentSchemaFor("intermediate", "listening", "multiple_choice")
     const segment = {
       passage: "Aino: Hei.",
       answerSeconds: 20,
@@ -112,7 +112,7 @@ describe("contentSchemaFor", () => {
   })
 
   it("accepts a valid message and refuses three points", () => {
-    const schema = contentSchemaFor("writing", "informal_message")
+    const schema = contentSchemaFor("intermediate", "writing", "informal_message")
     expect(
       schema.safeParse({ prompt: "Kirjoita.", points: ["a", "b", "c", "d"], minWords: 40 }).success,
     ).toBe(true)
@@ -122,21 +122,21 @@ describe("contentSchemaFor", () => {
   })
 
   it("accepts a valid opinion text and refuses one topic", () => {
-    const schema = contentSchemaFor("writing", "opinion_text")
+    const schema = contentSchemaFor("intermediate", "writing", "opinion_text")
     const topic = { title: "Asuminen", questions: ["a", "b", "c"] }
     expect(schema.safeParse({ topics: [topic, topic], minWords: 70 }).success).toBe(true)
     expect(schema.safeParse({ topics: [topic], minWords: 70 }).success).toBe(false)
   })
 
   it("accepts a valid monologue and refuses four questions", () => {
-    const schema = contentSchemaFor("speaking", "monologue")
+    const schema = contentSchemaFor("intermediate", "speaking", "monologue")
     const base = { topic: "Työ", prepSeconds: 60, speakSeconds: 90 }
     expect(schema.safeParse({ ...base, questions: ["a", "b", "c", "d", "e"] }).success).toBe(true)
     expect(schema.safeParse({ ...base, questions: ["a", "b", "c", "d"] }).success).toBe(false)
   })
 
   it("accepts a valid dialogue and refuses a lowercase partner", () => {
-    const schema = contentSchemaFor("speaking", "dialogue")
+    const schema = contentSchemaFor("intermediate", "speaking", "dialogue")
     const turns = Array.from({ length: 6 }, () => ({
       partnerLine: "Aino: Hei.",
       instruction: "Vastaa.",
@@ -149,13 +149,13 @@ describe("contentSchemaFor", () => {
   })
 
   it("accepts a valid situation and refuses 45 speaking seconds", () => {
-    const schema = contentSchemaFor("speaking", "situation")
+    const schema = contentSchemaFor("intermediate", "speaking", "situation")
     expect(schema.safeParse({ prompt: "Pyydä apua.", speakSeconds: 25 }).success).toBe(true)
     expect(schema.safeParse({ prompt: "Pyydä apua.", speakSeconds: 45 }).success).toBe(false)
   })
 
   it("accepts a valid opinion talk and refuses four questions in a topic", () => {
-    const schema = contentSchemaFor("speaking", "opinion_talk")
+    const schema = contentSchemaFor("intermediate", "speaking", "opinion_talk")
     const good = { title: "Media", questions: ["a", "b", "c", "d", "e"] }
     const short = { title: "Media", questions: ["a", "b", "c", "d"] }
     const fixed = { prepSeconds: 120, speakSeconds: 120 }
@@ -165,13 +165,42 @@ describe("contentSchemaFor", () => {
   })
 })
 
+describe("exam levels", () => {
+  const reading = (count: number) => ({
+    passage: words(count),
+    items: Array.from({ length: 5 }, () => ({ id: ID_A, statement: "Väite", answer: true })),
+  })
+
+  it("holds each level to its own passage length", () => {
+    expect(contentSchemaFor("basic", "reading", "true_false").safeParse(reading(30)).success).toBe(
+      true,
+    )
+    expect(
+      contentSchemaFor("intermediate", "reading", "true_false").safeParse(reading(30)).success,
+    ).toBe(false)
+    expect(
+      contentSchemaFor("advanced", "reading", "true_false").safeParse(reading(300)).success,
+    ).toBe(true)
+  })
+
+  it("asks for longer writing at a higher level", () => {
+    const output = { prompt: "p", points: [] }
+    expect(finishContent("basic", "writing", "formal_message", output)).toMatchObject({
+      minWords: 20,
+    })
+    expect(finishContent("advanced", "writing", "formal_message", output)).toMatchObject({
+      minWords: 80,
+    })
+  })
+})
+
 describe("finishContent", () => {
   it("gives every reading item an id the model did not supply", () => {
     const output = modelSchemaFor("reading", "short_answer").parse({
       passage: words(60),
       items: [{ question: "Mitä?", acceptedAnswers: ["kissa"], points: 1 }],
     })
-    const finished = finishContent("reading", "short_answer", output) as {
+    const finished = finishContent("intermediate", "reading", "short_answer", output) as {
       items: { id: string }[]
     }
 
@@ -179,7 +208,7 @@ describe("finishContent", () => {
   })
 
   it("gives every listening item in every segment an id", () => {
-    const finished = finishContent("listening", "true_false", {
+    const finished = finishContent("intermediate", "listening", "true_false", {
       situation: "Kuulutus.",
       segments: [
         { passage: "a", answerSeconds: 20, items: [{ statement: "x", answer: true }] },
@@ -192,26 +221,34 @@ describe("finishContent", () => {
   })
 
   it("sets the fixed values the model never writes", () => {
-    expect(finishContent("writing", "informal_message", { prompt: "p", points: [] })).toMatchObject(
-      {
-        minWords: 40,
-      },
-    )
-    expect(finishContent("writing", "opinion_text", { topics: [] })).toMatchObject({ minWords: 70 })
-    expect(finishContent("speaking", "monologue", { topic: "t", questions: [] })).toMatchObject({
+    expect(
+      finishContent("intermediate", "writing", "informal_message", { prompt: "p", points: [] }),
+    ).toMatchObject({
+      minWords: 40,
+    })
+    expect(finishContent("intermediate", "writing", "opinion_text", { topics: [] })).toMatchObject({
+      minWords: 70,
+    })
+    expect(
+      finishContent("intermediate", "speaking", "monologue", { topic: "t", questions: [] }),
+    ).toMatchObject({
       prepSeconds: 60,
       speakSeconds: 90,
     })
-    expect(finishContent("speaking", "opinion_talk", { topics: [] })).toMatchObject({
-      prepSeconds: 120,
-      speakSeconds: 120,
-    })
+    expect(finishContent("intermediate", "speaking", "opinion_talk", { topics: [] })).toMatchObject(
+      {
+        prepSeconds: 120,
+        speakSeconds: 120,
+      },
+    )
   })
 
   it("leaves a dialogue and a situation alone", () => {
     const dialogue = { title: "t", scene: "s", partner: "Aino", turns: [], closingLine: "c" }
-    expect(finishContent("speaking", "dialogue", dialogue)).toEqual(dialogue)
-    expect(finishContent("speaking", "situation", { prompt: "p", speakSeconds: 25 })).toEqual({
+    expect(finishContent("intermediate", "speaking", "dialogue", dialogue)).toEqual(dialogue)
+    expect(
+      finishContent("intermediate", "speaking", "situation", { prompt: "p", speakSeconds: 25 }),
+    ).toEqual({
       prompt: "p",
       speakSeconds: 25,
     })

@@ -1,23 +1,10 @@
 import { z } from "zod"
-import { taskTypesFor, YKI_LEVELS, YKI_PARTS, YKI_TASK_TYPES } from "./blueprint.js"
+import { YKI_LEVELS, YKI_PARTS, YKI_TASK_TYPES } from "./blueprint.js"
 
-export const generateYkiSchema = z
-  .object({
-    level: z.enum(YKI_LEVELS),
-    part: z.enum(YKI_PARTS),
-    taskType: z.union([z.enum(YKI_TASK_TYPES), z.literal("all")]),
-    cefr: z.string().min(2).max(2),
-    count: z.number().int().min(1).max(20),
-    model: z.string().min(1),
-  })
-  .refine((input) => input.taskType !== "all" || input.count <= 3, {
-    message: "A full blueprint run is limited to 3 sets.",
-    path: ["count"],
-  })
-  .refine(
-    (input) => input.taskType === "all" || taskTypesFor(input.part).includes(input.taskType),
-    { message: "That task type does not belong to that exam part.", path: ["taskType"] },
-  )
+export const generateYkiSchema = z.object({
+  level: z.enum(YKI_LEVELS),
+  model: z.string().min(1),
+})
 
 export type GenerateYkiInput = z.infer<typeof generateYkiSchema>
 
@@ -67,13 +54,8 @@ export const saveAnswersSchema = z.object({
   answers: z.record(z.string().min(1), answerValue),
 })
 
-export const startAttemptSchema = z.object({
+export const startExamSchema = z.object({
   level: z.enum(YKI_LEVELS),
-  part: z.enum(YKI_PARTS),
-})
-
-export const overviewQuerySchema = z.object({
-  level: z.enum(YKI_LEVELS).default("intermediate"),
 })
 
 export const audioParamsSchema = z.object({

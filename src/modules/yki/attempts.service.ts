@@ -1,16 +1,18 @@
-import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm"
+import { randomUUID } from "node:crypto"
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { ykiAttempts, ykiTasks } from "../../core/database/schema.js"
 import { playbackUrl } from "../../core/tts/cache.js"
 import { appMaxRecordingSeconds, assertWithinLimit, recordUsage } from "../limits/service.js"
 import {
-  assertLevelEnabled,
   BLUEPRINT,
-  ENABLED_LEVELS,
+  LEVEL_CEFR,
   LEVEL_LABELS,
   needsAudio,
+  nextPart,
   tasksPerAttempt,
   YKI_LEVELS,
+  YKI_PARTS,
   type YkiLevel,
   type YkiPart,
   type YkiTaskType,
@@ -22,7 +24,7 @@ import { scoreClosedItems } from "./scoring.js"
 
 const GRACE_MS = 30 * 1000
 
-const RECENT_ATTEMPTS = 10
+const RECENT_EXAMS = 10
 
 export type AttemptRow = typeof ykiAttempts.$inferSelect
 
@@ -48,6 +50,18 @@ export async function attemptFor(id: string, userId: string): Promise<AttemptRow
   return row ?? notFound()
 }
 
+async function examParts(examId: string, userId: string) {
+  const rows = await db
+    .select({ id: ykiAttempts.id, part: ykiAttempts.part, status: ykiAttempts.status })
+    .from(ykiAttempts)
+    .where(and(eq(ykiAttempts.examId, examId), eq(ykiAttempts.userId, userId)))
+
+  return YKI_PARTS.map((part) => {
+    const row = rows.find((candidate) => candidate.part === part)
+    return { part, attemptId: row?.id ?? null, status: row?.status ?? null }
+  })
+}
+
 export async function serializeAttempt(attempt: AttemptRow) {
   const open = attempt.status === "in_progress"
   const tasks = snapshotOf(attempt)
@@ -55,6 +69,7 @@ export async function serializeAttempt(attempt: AttemptRow) {
   return {
     id: attempt.id,
     level: attempt.level,
+    levelLabel: LEVEL_LABELS[attempt.level as YkiLevel],
     part: attempt.part,
     status: attempt.status,
     minutes: BLUEPRINT[attempt.part as YkiPart].minutes,
@@ -62,6 +77,7 @@ export async function serializeAttempt(attempt: AttemptRow) {
     deadlineAt: attempt.deadlineAt,
     submittedAt: attempt.submittedAt,
     maxRecordingSeconds: await appMaxRecordingSeconds(),
+    examParts: attempt.examId ? await examParts(attempt.examId, attempt.userId) : null,
     tasks: open ? tasks.map(publicTask) : tasks,
     answers: attempt.answers,
     result: attempt.result,
@@ -121,7 +137,7 @@ async function readinessFor(level: YkiLevel) {
     .where(eq(ykiTasks.level, level))
     .groupBy(ykiTasks.part, ykiTasks.taskType)
 
-  return Object.values(BLUEPRINT).map((blueprint) => {
+  return YKI_PARTS.map((part) => BLUEPRINT[part]).map((blueprint) => {
     const ready = blueprint.tasks.every((entry) => {
       const row = rows.find(
         (candidate) => candidate.part === blueprint.part && candidate.taskType === entry.taskType,
@@ -140,68 +156,83 @@ async function readinessFor(level: YkiLevel) {
   })
 }
 
-export async function overview(userId: string, level: YkiLevel) {
-  assertLevelEnabled(level)
-
-  const attempts = await db
+export async function overview(userId: string) {
+  const rows = await db
     .select({
       id: ykiAttempts.id,
+      examId: ykiAttempts.examId,
       level: ykiAttempts.level,
       part: ykiAttempts.part,
       status: ykiAttempts.status,
       startedAt: ykiAttempts.startedAt,
-      submittedAt: ykiAttempts.submittedAt,
-      result: ykiAttempts.result,
     })
     .from(ykiAttempts)
     .where(eq(ykiAttempts.userId, userId))
     .orderBy(desc(ykiAttempts.startedAt))
-    .limit(RECENT_ATTEMPTS)
+
+  const exams = new Map<string, typeof rows>()
+  for (const row of rows) {
+    const key = row.examId ?? row.id
+    exams.set(key, [...(exams.get(key) ?? []), row])
+  }
+
+  const levels = await Promise.all(
+    YKI_LEVELS.map(async (level) => {
+      const parts = await readinessFor(level)
+      const latest = rows.find((row) => row.examId !== null && row.level === level)
+      const taken = latest ? exams.get(latest.examId!)! : []
+      const handedIn = taken.filter((row) => row.status !== "in_progress").length
+
+      return {
+        value: level,
+        label: LEVEL_LABELS[level],
+        cefr: LEVEL_CEFR[level],
+        parts,
+        ready: parts.every((part) => part.ready),
+        openExam: latest && handedIn < YKI_PARTS.length ? { handedIn } : null,
+      }
+    }),
+  )
 
   return {
-    levels: YKI_LEVELS.map((value) => ({
-      value,
-      label: LEVEL_LABELS[value],
-      enabled: ENABLED_LEVELS.includes(value),
+    levels,
+    exams: [...exams.entries()].slice(0, RECENT_EXAMS).map(([id, taken]) => ({
+      id,
+      levelLabel: LEVEL_LABELS[taken[0]!.level as YkiLevel],
+      startedAt: taken.at(-1)!.startedAt,
+      parts: YKI_PARTS.flatMap((part) => {
+        const row = taken.find((candidate) => candidate.part === part)
+        return row ? [{ part, attemptId: row.id, status: row.status }] : []
+      }),
     })),
-    level,
-    parts: await readinessFor(level),
-    attempts,
-    maxRecordingSeconds: await appMaxRecordingSeconds(),
   }
 }
 
-export async function startAttempt(userId: string, level: YkiLevel, part: YkiPart) {
-  assertLevelEnabled(level)
-
-  const [open] = await db
-    .select()
+async function latestExam(userId: string, level: YkiLevel): Promise<AttemptRow[]> {
+  const [latest] = await db
+    .select({ examId: ykiAttempts.examId })
     .from(ykiAttempts)
     .where(
       and(
         eq(ykiAttempts.userId, userId),
         eq(ykiAttempts.level, level),
-        eq(ykiAttempts.part, part),
-        eq(ykiAttempts.status, "in_progress"),
+        isNotNull(ykiAttempts.examId),
       ),
     )
     .orderBy(desc(ykiAttempts.startedAt))
     .limit(1)
 
-  if (open && !expired(open)) return open
+  if (!latest?.examId) return []
+  return db.select().from(ykiAttempts).where(eq(ykiAttempts.examId, latest.examId))
+}
 
-  await assertWithinLimit(userId, "yki-exam")
-
+async function startPart(userId: string, level: YkiLevel, part: YkiPart, examId: string) {
   const pool = await availablePool(level, part)
   const seen = await seenTaskIds(userId, level, part)
   const { drawn, short } = drawTasks(part, pool, seen)
 
   if (short.length > 0) {
-    throw new YkiError(
-      "There are not enough tasks in the bank for this part yet.",
-      "YKI_BANK_INSUFFICIENT",
-      409,
-    )
+    throw new YkiError("This exam is not ready yet.", "YKI_BANK_INSUFFICIENT", 409)
   }
 
   const minutes = BLUEPRINT[part].minutes
@@ -209,16 +240,44 @@ export async function startAttempt(userId: string, level: YkiLevel, part: YkiPar
     .insert(ykiAttempts)
     .values({
       userId,
+      examId,
       level,
       part,
       tasks: drawn,
       answers: {},
       deadlineAt: minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000),
     })
+    .onConflictDoNothing()
     .returning()
+  if (created) return created
 
-  if (!created) notFound()
+  const [existing] = await db
+    .select()
+    .from(ykiAttempts)
+    .where(and(eq(ykiAttempts.examId, examId), eq(ykiAttempts.part, part)))
+  return existing ?? notFound()
+}
 
+export async function startOrContinueExam(userId: string, level: YkiLevel): Promise<AttemptRow> {
+  const taken = await latestExam(userId, level)
+  const part = nextPart(taken.map((row) => row.part))
+  const live = taken.find((row) => row.status === "in_progress")
+
+  if (live && !expired(live)) return live
+  if (live) {
+    const closed = await submitAttempt(live.id, userId)
+    if (!part) return closed
+  }
+  if (taken.length > 0 && part) return startPart(userId, level, part, taken[0]!.examId!)
+
+  await assertWithinLimit(userId, "yki-exam")
+
+  const parts = await readinessFor(level)
+  if (!parts.every((entry) => entry.ready)) {
+    throw new YkiError("This exam is not ready yet.", "YKI_BANK_INSUFFICIENT", 409)
+  }
+
+  const created = await startPart(userId, level, YKI_PARTS[0], randomUUID())
   await recordUsage(userId, "yki-exam")
   return created
 }

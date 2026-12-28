@@ -1,12 +1,8 @@
-import { YkiError } from "./errors.js"
-
 export const YKI_LEVELS = ["basic", "intermediate", "advanced"] as const
 
 export type YkiLevel = (typeof YKI_LEVELS)[number]
 
-export const ENABLED_LEVELS: readonly YkiLevel[] = ["intermediate"]
-
-export const YKI_PARTS = ["reading", "listening", "writing", "speaking"] as const
+export const YKI_PARTS = ["listening", "speaking", "reading", "writing"] as const
 
 export type YkiPart = (typeof YKI_PARTS)[number]
 
@@ -35,6 +31,12 @@ export const LEVEL_CEFR: Record<YkiLevel, readonly string[]> = {
   basic: ["A1", "A2"],
   intermediate: ["B1", "B2"],
   advanced: ["C1", "C2"],
+}
+
+export const LEVEL_ESTIMATES: Record<YkiLevel, readonly [string, string, string]> = {
+  basic: ["below-1", "1", "2"],
+  intermediate: ["below-3", "3", "4"],
+  advanced: ["below-5", "5", "6"],
 }
 
 export const PART_LABELS: Record<YkiPart, string> = {
@@ -113,15 +115,8 @@ export function tasksPerAttempt(part: YkiPart): number {
   return BLUEPRINT[part].tasks.reduce((sum, entry) => sum + entry.count, 0)
 }
 
-export function isEnabledLevel(level: string): level is YkiLevel {
-  return (ENABLED_LEVELS as readonly string[]).includes(level)
-}
-
-export function assertLevelEnabled(level: string): YkiLevel {
-  if (!isEnabledLevel(level)) {
-    throw new YkiError(`The ${level} level is not available yet.`, "YKI_LEVEL_UNAVAILABLE", 409)
-  }
-  return level
+export function nextPart(taken: readonly string[]): YkiPart | null {
+  return YKI_PARTS.find((part) => !taken.includes(part)) ?? null
 }
 
 export function cefrBelongsToLevel(level: YkiLevel, cefr: string): boolean {

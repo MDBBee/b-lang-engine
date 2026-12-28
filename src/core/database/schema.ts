@@ -536,6 +536,7 @@ export const ykiAttempts = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    examId: uuid("exam_id"),
     level: text().notNull(),
     part: text().notNull(),
     status: text().notNull().default("in_progress"),
@@ -547,7 +548,10 @@ export const ykiAttempts = pgTable(
     submittedAt: timestamp({ withTimezone: true }),
     updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("yki_attempts_user_started_idx").on(t.userId, t.startedAt)],
+  (t) => [
+    index("yki_attempts_user_started_idx").on(t.userId, t.startedAt),
+    uniqueIndex("yki_attempts_exam_part_uq").on(t.examId, t.part),
+  ],
 )
 
 export const appSettingsRelations = relations(appSettings, ({ one }) => ({

@@ -8,6 +8,7 @@ import {
   cefrBelongsToLevel,
   needsAudio,
   taskTypesFor,
+  YKI_PARTS,
   type YkiLevel,
   type YkiPart,
   type YkiTaskType,
@@ -83,7 +84,7 @@ export async function bankSummary(level: YkiLevel) {
     .where(eq(ykiTasks.level, level))
     .groupBy(ykiTasks.part, ykiTasks.taskType)
 
-  const byPart = Object.values(BLUEPRINT).map((blueprint) => {
+  const byPart = YKI_PARTS.map((part) => BLUEPRINT[part]).map((blueprint) => {
     const entries = blueprint.tasks.map((entry) => {
       const row = rows.find(
         (candidate) => candidate.part === blueprint.part && candidate.taskType === entry.taskType,
@@ -137,7 +138,7 @@ export async function updateTask(id: string, userId: string, input: UpdateTaskIn
 
   let spokenChanged = false
   if (input.content !== undefined) {
-    const parsed = contentSchemaFor(part, taskType).parse(input.content)
+    const parsed = contentSchemaFor(task.level as YkiLevel, part, taskType).parse(input.content)
     changes.content = parsed
     spokenChanged =
       needsAudio(part, taskType) &&
@@ -187,7 +188,7 @@ export async function deleteTask(id: string) {
 }
 
 export function blueprintForOptions() {
-  return Object.values(BLUEPRINT).map((blueprint) => ({
+  return YKI_PARTS.map((part) => BLUEPRINT[part]).map((blueprint) => ({
     part: blueprint.part,
     minutes: blueprint.minutes,
     taskTypes: taskTypesFor(blueprint.part),

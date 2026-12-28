@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { YkiError } from "./errors.js"
-import { taskTypesFor, type YkiPart, type YkiTaskType } from "./blueprint.js"
+import { taskTypesFor, type YkiLevel, type YkiPart, type YkiTaskType } from "./blueprint.js"
 
-export const MESSAGE_MIN_WORDS = 40
-export const OPINION_TEXT_MIN_WORDS = 70
+export const LEVEL_LENGTHS: Record<
+  YkiLevel,
+  { passageWords: [number, number]; messageMinWords: number; opinionMinWords: number }
+> = {
+  basic: { passageWords: [20, 90], messageMinWords: 20, opinionMinWords: 35 },
+  intermediate: { passageWords: [40, 180], messageMinWords: 40, opinionMinWords: 70 },
+  advanced: { passageWords: [120, 400], messageMinWords: 80, opinionMinWords: 150 },
+}
+
 export const MONOLOGUE_PREP_SECONDS = 60
 export const MONOLOGUE_SPEAK_SECONDS = 90
 export const OPINION_TALK_PREP_SECONDS = 120
@@ -95,12 +102,13 @@ function readingModelSchema(taskType: ItemTaskType) {
   })
 }
 
-function readingStoredSchema(taskType: ItemTaskType) {
+function readingStoredSchema(level: YkiLevel, taskType: ItemTaskType) {
   const [min, max] = READING_ITEM_COUNTS[taskType]
+  const [shortest, longest] = LEVEL_LENGTHS[level].passageWords
   return z.object({
     passage: text.refine(
-      (value) => countWords(value) >= 40 && countWords(value) <= 180,
-      "A reading passage must be 40 to 180 words.",
+      (value) => countWords(value) >= shortest && countWords(value) <= longest,
+      `A reading passage must be ${shortest} to ${longest} words.`,
     ),
     items: z.array(ITEM_SCHEMAS[taskType].stored).min(min).max(max),
   })
@@ -141,7 +149,7 @@ const modelMessage = z.object({ prompt: loose, points: z.array(loose) })
 const storedMessage = z.object({
   prompt: text,
   points: z.array(text).min(4).max(5),
-  minWords: z.literal(MESSAGE_MIN_WORDS),
+  minWords: z.number().int().positive(),
 })
 
 const modelOpinionText = z.object({
@@ -150,7 +158,7 @@ const modelOpinionText = z.object({
 
 const storedOpinionText = z.object({
   topics: z.array(z.object({ title: text, questions: z.array(text).min(3).max(4) })).length(2),
-  minWords: z.literal(OPINION_TEXT_MIN_WORDS),
+  minWords: z.number().int().positive(),
 })
 
 const modelMonologue = z.object({ topic: loose, questions: z.array(loose) })
@@ -239,12 +247,12 @@ export function modelSchemaFor(part: YkiPart, taskType: YkiTaskType) {
   return simple.model
 }
 
-export function contentSchemaFor(part: YkiPart, taskType: YkiTaskType) {
+export function contentSchemaFor(level: YkiLevel, part: YkiPart, taskType: YkiTaskType) {
   if (!taskTypesFor(part).includes(taskType)) refusePair(part, taskType)
 
   if (part === "reading") {
     if (!isItemTaskType(taskType)) refusePair(part, taskType)
-    return readingStoredSchema(taskType)
+    return readingStoredSchema(level, taskType)
   }
 
   if (part === "listening") {
@@ -261,7 +269,12 @@ function withIds(items: unknown[]): unknown[] {
   return items.map((item) => ({ id: randomUUID(), ...(item as object) }))
 }
 
-export function finishContent(part: YkiPart, taskType: YkiTaskType, output: unknown): unknown {
+export function finishContent(
+  level: YkiLevel,
+  part: YkiPart,
+  taskType: YkiTaskType,
+  output: unknown,
+): unknown {
   const value = output as Record<string, unknown>
 
   if (part === "reading") {
@@ -281,9 +294,9 @@ export function finishContent(part: YkiPart, taskType: YkiTaskType, output: unkn
   switch (taskType) {
     case "informal_message":
     case "formal_message":
-      return { ...value, minWords: MESSAGE_MIN_WORDS }
+      return { ...value, minWords: LEVEL_LENGTHS[level].messageMinWords }
     case "opinion_text":
-      return { ...value, minWords: OPINION_TEXT_MIN_WORDS }
+      return { ...value, minWords: LEVEL_LENGTHS[level].opinionMinWords }
     case "monologue":
       return {
         ...value,

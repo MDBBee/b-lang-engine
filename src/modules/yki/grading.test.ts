@@ -175,8 +175,8 @@ describe("clampPoints", () => {
 })
 
 describe("emptyTaskFeedback", () => {
-  it("is below-3 and is written by the code, not the model", () => {
-    expect(emptyTaskFeedback(ID_A)).toMatchObject({
+  it("is the lowest estimate given and is written by the code, not the model", () => {
+    expect(emptyTaskFeedback(ID_A, "below-3")).toMatchObject({
       taskId: ID_A,
       estimatedLevel: "below-3",
       corrections: [],

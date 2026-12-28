@@ -1,12 +1,11 @@
-import type { YkiLevel, YkiPart, YkiTaskType } from "./blueprint.js"
+import { LEVEL_LABELS, type YkiLevel, type YkiPart, type YkiTaskType } from "./blueprint.js"
 import {
   itemCountsFor,
-  MESSAGE_MIN_WORDS,
+  LEVEL_LENGTHS,
   MONOLOGUE_PREP_SECONDS,
   MONOLOGUE_SPEAK_SECONDS,
   OPINION_TALK_PREP_SECONDS,
   OPINION_TALK_SPEAK_SECONDS,
-  OPINION_TEXT_MIN_WORDS,
 } from "./content.js"
 
 export const YKI_TOPICS = [
@@ -53,19 +52,17 @@ const SHAPE_RULES: Record<YkiTaskType, string[]> = {
   informal_message: [
     "Write a prompt for a short informal message to a friend or a relative.",
     "Give 4 or 5 points the writer must cover.",
-    `The learner writes at least ${MESSAGE_MIN_WORDS} words, so the points must be answerable in that space.`,
+    "The points must be answerable within the stated minimum length.",
     "Address the learner as sinä and keep the tone familiar.",
   ],
   formal_message: [
     "Write a prompt for a short formal message to an official, a landlord, a school or a company.",
     "Give 4 or 5 points the writer must cover.",
-    `The learner writes at least ${MESSAGE_MIN_WORDS} words.`,
     "The situation must call for polite, formal Finnish.",
   ],
   opinion_text: [
     "Write exactly 2 topics the learner may choose between.",
     "Each topic has a short title and 3 or 4 guiding questions.",
-    `The learner writes at least ${OPINION_TEXT_MIN_WORDS} words on the topic they pick.`,
     "Both topics must invite an opinion, not a description of facts.",
   ],
   monologue: [
@@ -106,10 +103,16 @@ function itemCountRule(part: YkiPart, taskType: YkiTaskType): string | null {
   return `Write ${many} ${what}${where}. This is a hard limit: a task with any other number is thrown away.`
 }
 
-function partRules(part: YkiPart): string[] {
+function writingLength(level: YkiLevel, taskType: YkiTaskType): number {
+  const lengths = LEVEL_LENGTHS[level]
+  return taskType === "opinion_text" ? lengths.opinionMinWords : lengths.messageMinWords
+}
+
+function partRules(level: YkiLevel, part: YkiPart, taskType: YkiTaskType): string[] {
   if (part === "reading") {
+    const [shortest, longest] = LEVEL_LENGTHS[level].passageWords
     return [
-      `Write one Finnish reading passage of 40 to 180 words in the style of a ${GENRES}.`,
+      `Write one Finnish reading passage of ${shortest} to ${longest} words in the style of a ${GENRES}.`,
       "The passage must stand on its own and need no outside knowledge.",
     ]
   }
@@ -124,7 +127,10 @@ function partRules(part: YkiPart): string[] {
   }
 
   if (part === "writing") {
-    return ["Write a writing task. The learner answers in Finnish by typing."]
+    return [
+      "Write a writing task. The learner answers in Finnish by typing.",
+      `The learner writes at least ${writingLength(level, taskType)} words.`,
+    ]
   }
 
   return ["Write a speaking task. The learner answers in Finnish out loud and is recorded."]
@@ -142,14 +148,14 @@ export type YkiPromptInput = {
 export function buildYkiPrompt(input: YkiPromptInput): { system: string; user: string } {
   const countRule = itemCountRule(input.part, input.taskType)
   const rules = [
-    ...partRules(input.part),
+    ...partRules(input.level, input.part, input.taskType),
     ...(countRule ? [countRule] : []),
     ...SHAPE_RULES[input.taskType],
     ...COMMON_RULES,
   ]
 
   const system = [
-    "You write practice tasks for the Finnish National Certificate of Language Proficiency (YKI), intermediate level.",
+    `You write practice tasks for the Finnish National Certificate of Language Proficiency (YKI). Exam level: ${LEVEL_LABELS[input.level]}.`,
     "You are a Finnish language teacher writing fresh material. Everything you write is your own.",
     "",
     "Rules:",

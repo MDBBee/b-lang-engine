@@ -1,15 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { plannedTaskTotal, plannedTasks, titleKey } from "./generation.service.js"
-import type { GenerateTasksInput } from "./generation.service.js"
-
-const base: GenerateTasksInput = {
-  level: "intermediate",
-  part: "reading",
-  taskType: "true_false",
-  cefr: "B1",
-  count: 1,
-  model: "some/model",
-}
+import { plannedTasks, titleKey } from "./generation.service.js"
 
 describe("titleKey", () => {
   it("lowercases the title", () => {
@@ -33,34 +23,32 @@ describe("titleKey", () => {
   })
 })
 
-describe("plannedTaskTotal", () => {
-  it("is the count itself for a single task type", () => {
-    expect(plannedTaskTotal({ ...base, count: 7 })).toBe(7)
+describe("plannedTasks", () => {
+  const planned = plannedTasks("basic")
+  const typesOf = (part: string) =>
+    planned.filter((task) => task.part === part).map((task) => task.taskType)
+
+  it("plans one full exam in the official part order", () => {
+    expect(planned).toHaveLength(28)
+    expect([...new Set(planned.map((task) => task.part))]).toEqual([
+      "listening",
+      "speaking",
+      "reading",
+      "writing",
+    ])
   })
 
-  it("is one full blueprint set per count for all", () => {
-    expect(plannedTaskTotal({ ...base, taskType: "all", count: 1 })).toBe(8)
-    expect(plannedTaskTotal({ ...base, taskType: "all", count: 3 })).toBe(24)
+  it("plans every part exactly as the blueprint asks", () => {
+    expect(typesOf("listening")).toHaveLength(8)
+    expect(typesOf("speaking")).toHaveLength(9)
+    expect(typesOf("reading").filter((type) => type === "true_false")).toHaveLength(2)
+    expect(typesOf("reading").filter((type) => type === "multiple_choice")).toHaveLength(3)
+    expect(typesOf("reading").filter((type) => type === "short_answer")).toHaveLength(3)
+    expect(typesOf("writing")).toEqual(["informal_message", "formal_message", "opinion_text"])
   })
 
-  it("counts a full speaking set as 9 tasks", () => {
-    expect(plannedTaskTotal({ ...base, part: "speaking", taskType: "all", count: 2 })).toBe(18)
-  })
-
-  it("counts a full writing set as 3 tasks", () => {
-    expect(plannedTaskTotal({ ...base, part: "writing", taskType: "all", count: 1 })).toBe(3)
-  })
-
-  it("plans the blueprint's task types in order", () => {
-    expect(
-      plannedTasks({ ...base, part: "writing", taskType: "all", count: 1 }).map((t) => t.taskType),
-    ).toEqual(["informal_message", "formal_message", "opinion_text"])
-  })
-
-  it("repeats each task type as many times as the blueprint asks", () => {
-    const types = plannedTasks({ ...base, taskType: "all", count: 1 }).map((t) => t.taskType)
-    expect(types.filter((t) => t === "true_false")).toHaveLength(2)
-    expect(types.filter((t) => t === "multiple_choice")).toHaveLength(3)
-    expect(types.filter((t) => t === "short_answer")).toHaveLength(3)
+  it("shares the tasks between both CEFR tags of the level", () => {
+    expect(planned.filter((task) => task.cefr === "A1")).toHaveLength(14)
+    expect(planned.filter((task) => task.cefr === "A2")).toHaveLength(14)
   })
 })

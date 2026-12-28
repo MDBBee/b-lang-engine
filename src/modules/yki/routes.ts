@@ -13,9 +13,6 @@ import { logDevelopmentEvent } from "../../core/logging.js"
 import { getUserSettings } from "../settings/service.js"
 import { ensureTaskAudio } from "./audio.service.js"
 import {
-  assertLevelEnabled,
-  cefrBelongsToLevel,
-  ENABLED_LEVELS,
   LEVEL_CEFR,
   LEVEL_LABELS,
   PART_LABELS,
@@ -37,20 +34,19 @@ import {
   overview,
   saveAnswers,
   serializeAttempt,
-  startAttempt,
+  startOrContinueExam,
   submitAttempt,
 } from "./attempts.service.js"
 import { YkiError } from "./errors.js"
 import { gradeAttempt } from "./grading.service.js"
-import { generateTasks, plannedTaskTotal } from "./generation.service.js"
+import { generateExam, plannedTasks } from "./generation.service.js"
 import {
   audioParamsSchema,
   bankQuerySchema,
   bankSummaryQuerySchema,
   generateYkiSchema,
-  overviewQuerySchema,
   saveAnswersSchema,
-  startAttemptSchema,
+  startExamSchema,
   updateTaskSchema,
 } from "./validation.js"
 
@@ -78,7 +74,6 @@ router.get("/options", admin, async (req: AuthRequest, res: Response) => {
       value: level,
       label: LEVEL_LABELS[level],
       cefr: LEVEL_CEFR[level],
-      enabled: ENABLED_LEVELS.includes(level),
     })),
     parts: PART_LABELS,
     taskTypes: TASK_TYPE_LABELS,
@@ -90,30 +85,19 @@ router.post("/generate", admin, async (req: AuthRequest, res: Response) => {
   const input = generateYkiSchema.parse(req.body)
   const userId = req.user!.id
 
-  assertLevelEnabled(input.level)
-
-  if (!cefrBelongsToLevel(input.level, input.cefr)) {
-    throw new YkiError(
-      `${input.cefr} is not a CEFR tag of the ${input.level} level.`,
-      "YKI_CEFR_INVALID",
-      400,
-    )
-  }
-
   const rejection = await taxiExamModelRejection(input.model)
   if (rejection) throw new YkiError(rejection, "UNSUPPORTED_MODEL", 400)
 
-  const total = plannedTaskTotal(input)
-  const what = input.taskType === "all" ? PART_LABELS[input.part] : TASK_TYPE_LABELS[input.taskType]
+  const total = plannedTasks(input.level).length
 
   const job = await enqueueJob(
     {
       userId,
       type: "yki-generate",
-      label: `YKI ${what}: ${total} task${total === 1 ? "" : "s"}`,
+      label: `YKI exam, ${LEVEL_LABELS[input.level]}: ${total} tasks`,
       total,
     },
-    async ({ onProgress, signal }) => generateTasks(userId, input, { onProgress, signal }),
+    async ({ onProgress, signal }) => generateExam(userId, input, { onProgress, signal }),
   )
 
   logDevelopmentEvent("yki.generation.queued", { userId, jobId: job.id, total })
@@ -149,13 +133,12 @@ router.delete("/bank/:id", admin, async (req: AuthRequest, res: Response) => {
 })
 
 router.get("/overview", pro, async (req: AuthRequest, res: Response) => {
-  const { level } = overviewQuerySchema.parse(req.query)
-  res.json(await overview(req.user!.id, level as YkiLevel))
+  res.json(await overview(req.user!.id))
 })
 
-router.post("/attempts", pro, async (req: AuthRequest, res: Response) => {
-  const input = startAttemptSchema.parse(req.body)
-  const attempt = await startAttempt(req.user!.id, input.level as YkiLevel, input.part)
+router.post("/exams", pro, async (req: AuthRequest, res: Response) => {
+  const { level } = startExamSchema.parse(req.body)
+  const attempt = await startOrContinueExam(req.user!.id, level)
   res.status(201).json({ attempt: await serializeAttempt(attempt) })
 })
 

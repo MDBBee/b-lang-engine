@@ -160,10 +160,10 @@ export function clampPoints(awarded: number, max: number): number {
   return Math.max(0, Math.min(max, Math.round(awarded)))
 }
 
-export function emptyTaskFeedback(taskId: string) {
+export function emptyTaskFeedback(taskId: string, estimatedLevel: string) {
   return {
     taskId,
-    estimatedLevel: "below-3" as const,
+    estimatedLevel,
     taskCompletion: "You did not answer this task.",
     vocabulary: "Nothing to assess.",
     grammar: "Nothing to assess.",
