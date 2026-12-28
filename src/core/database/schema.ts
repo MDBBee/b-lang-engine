@@ -554,6 +554,13 @@ export const ykiAttempts = pgTable(
   ],
 )
 
+export const ykiNews = pgTable("yki_news", {
+  id: text().primaryKey(),
+  content: jsonb().notNull(),
+  changes: jsonb().notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+})
+
 export const appSettingsRelations = relations(appSettings, ({ one }) => ({
   user: one(user, { fields: [appSettings.userId], references: [user.id] }),
 }))

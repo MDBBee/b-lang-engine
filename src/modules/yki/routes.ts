@@ -40,6 +40,7 @@ import {
 import { YkiError } from "./errors.js"
 import { gradeAttempt } from "./grading.service.js"
 import { generateExam, plannedTasks } from "./generation.service.js"
+import { getNews, refreshNews } from "./news.service.js"
 import {
   audioParamsSchema,
   bankQuerySchema,
@@ -131,6 +132,20 @@ router.delete("/bank/:id", admin, async (req: AuthRequest, res: Response) => {
   await deleteTask(req.params.id as string)
   res.status(204).end()
 })
+
+router.get("/news", pro, async (_req: AuthRequest, res: Response) => {
+  res.json({ news: await getNews() })
+})
+
+router.post(
+  "/news/refresh",
+  requireAuth,
+  requireAdmin,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    res.json({ news: await refreshNews(req.user!.id) })
+  },
+)
 
 router.get("/overview", pro, async (req: AuthRequest, res: Response) => {
   res.json(await overview(req.user!.id))

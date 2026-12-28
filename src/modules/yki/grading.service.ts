@@ -122,13 +122,27 @@ function shortUserPrompt(requests: ShortAnswerRequest[]): string {
     .join("\n\n")
 }
 
-async function callModel<T>(
+export async function cloudModelFor(userId: string): Promise<string> {
+  const settings = await getUserSettings(userId)
+  const model = settings.generateModel
+  if (!model || isLocalProvider(settings.generateProvider)) {
+    throw new YkiError(
+      "This needs a cloud model. Pick a cloud generate model in Settings under AI tutor.",
+      "NO_MODEL_AVAILABLE",
+      409,
+    )
+  }
+  return model
+}
+
+export async function callModel<T>(
   userId: string,
   model: string,
   schema: z.ZodType<T>,
   name: string,
   system: string,
   user: string,
+  maxTokens = MAX_GRADING_TOKENS,
 ): Promise<T> {
   const factory = LLMClientFactory.getInstance()
   const client = factory.getClient(await apiKeyFor(model))
@@ -139,7 +153,7 @@ async function callModel<T>(
       client.chat.completions.parse({
         model,
         response_format: zodResponseFormat(schema, name),
-        max_tokens: MAX_GRADING_TOKENS,
+        max_tokens: maxTokens,
         reasoning_effort: effort,
         messages: [
           { role: "system", content: system },
@@ -151,7 +165,7 @@ async function callModel<T>(
 
   const parsed = completion.choices[0]?.message.parsed
   if (!parsed) {
-    throw new YkiError("The model returned no grading.", "YKI_GRADING_FAILED", 502)
+    throw new YkiError("The model returned no answer.", "YKI_MODEL_FAILED", 502)
   }
   return parsed
 }
@@ -272,16 +286,7 @@ async function gradeOpenPart(
 }
 
 async function runGrading(attempt: AttemptRow, userId: string): Promise<AttemptRow> {
-  const settings = await getUserSettings(userId)
-  const model = settings.generateModel
-  if (!model || isLocalProvider(settings.generateProvider)) {
-    throw new YkiError(
-      "No model in the catalogue can grade answers. Pick a cloud generate model in Settings under AI tutor.",
-      "NO_MODEL_AVAILABLE",
-      409,
-    )
-  }
-
+  const model = await cloudModelFor(userId)
   const tasks = attempt.tasks as TaskSnapshot[]
   const answers = (attempt.answers ?? {}) as Record<string, unknown>
   const part = attempt.part
