@@ -25,6 +25,10 @@ export const bankSummaryQuerySchema = z.object({
   level: z.enum(YKI_LEVELS),
 })
 
+export const recordAudioSchema = z.object({
+  level: z.enum(YKI_LEVELS),
+})
+
 export const updateTaskSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   cefr: z.string().min(2).max(2).optional(),

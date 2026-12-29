@@ -1,10 +1,17 @@
-import { eq } from "drizzle-orm"
+import { and, eq, isNull, or } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { ykiTasks } from "../../core/database/schema.js"
 import { storeFinnishAudio } from "../../core/tts/cache.js"
+import { failureCause } from "../../core/jobs/report.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 import { ttsVoiceFor } from "../settings/service.js"
-import { needsAudio, type YkiPart, type YkiTaskType } from "./blueprint.js"
+import {
+  needsAudio,
+  PART_LABELS,
+  type YkiLevel,
+  type YkiPart,
+  type YkiTaskType,
+} from "./blueprint.js"
 import { YkiError } from "./errors.js"
 
 type Content = Record<string, unknown>
@@ -44,15 +51,55 @@ export async function ensureTaskAudio(taskId: string, userId: string): Promise<s
   return keys
 }
 
-export async function tryTaskAudio(taskId: string, userId: string): Promise<boolean> {
+export async function tryTaskAudio(taskId: string, userId: string): Promise<string | null> {
   try {
     await ensureTaskAudio(taskId, userId)
-    return true
+    return null
   } catch (error) {
-    logDevelopmentEvent("yki.audio_failed", {
-      taskId,
-      message: error instanceof Error ? error.message : String(error),
-    })
-    return false
+    const reason = error instanceof Error ? error.message : String(error)
+    logDevelopmentEvent("yki.audio_failed", { taskId, message: reason })
+    return reason
   }
+}
+
+export async function tasksMissingAudio(level: YkiLevel) {
+  return db
+    .select({ id: ykiTasks.id, part: ykiTasks.part, title: ykiTasks.title })
+    .from(ykiTasks)
+    .where(
+      and(
+        eq(ykiTasks.level, level),
+        isNull(ykiTasks.audioKeys),
+        or(eq(ykiTasks.part, "listening"), eq(ykiTasks.taskType, "dialogue")),
+      ),
+    )
+}
+
+export async function recordMissingAudio(
+  userId: string,
+  tasks: Awaited<ReturnType<typeof tasksMissingAudio>>,
+  options: { onProgress: (done: number) => void; signal: AbortSignal },
+) {
+  let recorded = 0
+  const failures: { item: string; reason: string }[] = []
+
+  for (const [index, task] of tasks.entries()) {
+    if (options.signal.aborted) break
+    const reason = await tryTaskAudio(task.id, userId)
+    if (reason) {
+      failures.push({
+        item: `${PART_LABELS[task.part as YkiPart]} recording: ${task.title}`,
+        reason,
+      })
+      if (["quota", "credits"].includes(failureCause(reason))) break
+    } else {
+      recorded += 1
+    }
+    options.onProgress(index + 1)
+  }
+
+  if (recorded === 0 && failures[0]) {
+    throw new YkiError(failures[0].reason, "YKI_AUDIO_FAILED", 502)
+  }
+  return { recorded, failures }
 }

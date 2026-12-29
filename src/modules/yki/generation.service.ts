@@ -13,6 +13,8 @@ import {
   BLUEPRINT,
   LEVEL_CEFR,
   needsAudio,
+  PART_LABELS,
+  TASK_TYPE_LABELS,
   YKI_PARTS,
   type YkiLevel,
   type YkiPart,
@@ -49,12 +51,13 @@ export function plannedTasks(level: YkiLevel): PlannedTask[] {
 
 export type GenerationSummary = {
   level: YkiLevel
+  model: string
   total: number
   saved: number
   failed: number
   audioFailed: number
   cancelled: boolean
-  lastFailure: string | null
+  failures: { item: string; reason: string }[]
 }
 
 type TaskOutcome =
@@ -124,7 +127,7 @@ async function generateTask(
   const finished = finishContent(level, task.part, task.taskType, output.content)
   const content = contentSchemaFor(level, task.part, task.taskType).safeParse(finished)
   if (!content.success) {
-    const reason = `${task.taskType}: ${content.error.issues[0]?.message ?? "invalid content"}`
+    const reason = `Invalid content for ${task.taskType}: ${content.error.issues[0]?.message ?? "invalid content"}`
     logDevelopmentEvent("yki.task_invalid", { taskType: task.taskType, reason })
     return { status: "unusable", reason }
   }
@@ -165,16 +168,18 @@ export async function generateExam(
 
   const summary: GenerationSummary = {
     level,
+    model,
     total: planned.length,
     saved: 0,
     failed: 0,
     audioFailed: 0,
     cancelled: false,
-    lastFailure: null,
+    failures: [],
   }
 
   for (const [index, task] of planned.entries()) {
     const avoidTitles = titles.get(task.part)!
+    const item = `${PART_LABELS[task.part]}, ${TASK_TYPE_LABELS[task.taskType]}`
     let outcome: TaskOutcome | null = null
 
     for (let tries = 0; tries < MAX_TRIES && !options.signal?.aborted; tries += 1) {
@@ -185,12 +190,16 @@ export async function generateExam(
     if (outcome?.status === "saved") {
       summary.saved += 1
       avoidTitles.unshift(outcome.title)
-      if (needsAudio(task.part, task.taskType) && !(await tryTaskAudio(outcome.id, userId))) {
-        summary.audioFailed += 1
+      if (needsAudio(task.part, task.taskType)) {
+        const reason = await tryTaskAudio(outcome.id, userId)
+        if (reason) {
+          summary.audioFailed += 1
+          summary.failures.push({ item: `${item} recording: ${outcome.title}`, reason })
+        }
       }
     } else if (outcome) {
       summary.failed += 1
-      summary.lastFailure = outcome.reason
+      summary.failures.push({ item, reason: outcome.reason })
     }
 
     if (options.signal?.aborted) {
@@ -202,7 +211,7 @@ export async function generateExam(
 
   if (summary.saved === 0 && !summary.cancelled) {
     throw new YkiError(
-      summary.lastFailure ?? "No YKI tasks could be generated.",
+      summary.failures.at(-1)?.reason ?? "No YKI tasks could be generated.",
       "GENERATION_PRODUCED_NOTHING",
       502,
     )

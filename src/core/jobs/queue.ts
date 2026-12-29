@@ -4,6 +4,7 @@ import { db } from "../database/index.js"
 import { jobs, user } from "../database/schema.js"
 import { env } from "../config.js"
 import { logDevelopmentEvent } from "../logging.js"
+import { jobReport, type JobReport } from "./report.js"
 
 export const JOB_LANES = {
   "taxi-generate": "generate",
@@ -13,6 +14,7 @@ export const JOB_LANES = {
   "vocabulary-breakdown": "generate",
   "yki-generate": "generate",
   "tts-synthesize": "voice",
+  "yki-audio": "voice",
 } as const
 
 export type JobType = keyof typeof JOB_LANES
@@ -139,11 +141,12 @@ export async function enqueueJob(
           signal: controller.signal,
         })
 
+        const status = controller.signal.aborted ? "cancelled" : "done"
         await db
           .update(jobs)
-          .set({ status: "done", result: result ?? null, finishedAt: new Date() })
+          .set({ status, result: result ?? null, finishedAt: new Date() })
           .where(eq(jobs.id, jobId))
-        logDevelopmentEvent("job.done", { jobId, type: input.type })
+        logDevelopmentEvent(`job.${status}`, { jobId, type: input.type })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const cancelled = controller.signal.aborted
@@ -206,6 +209,7 @@ export type JobView = {
   done: number
   result: unknown
   error: string | null
+  report: JobReport
   createdAt: string
   finishedAt: string | null
 }
@@ -228,6 +232,7 @@ export async function listJobs(userId: string, limit = 30): Promise<JobView[]> {
     done: progress.get(row.id) ?? 0,
     result: row.result ?? null,
     error: row.error,
+    report: jobReport(row),
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
   }))
@@ -256,6 +261,7 @@ export async function listAllJobs(limit = 500): Promise<AdminJobView[]> {
     done: progress.get(job.id) ?? 0,
     result: job.result ?? null,
     error: job.error,
+    report: jobReport(job),
     createdAt: job.createdAt.toISOString(),
     finishedAt: job.finishedAt?.toISOString() ?? null,
     userId: job.userId,

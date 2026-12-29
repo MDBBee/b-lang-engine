@@ -11,7 +11,7 @@ import { enqueueJob } from "../../core/jobs/queue.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 import { getUserSettings } from "../settings/service.js"
-import { ensureTaskAudio } from "./audio.service.js"
+import { ensureTaskAudio, recordMissingAudio, tasksMissingAudio } from "./audio.service.js"
 import {
   LEVEL_CEFR,
   LEVEL_LABELS,
@@ -46,6 +46,7 @@ import {
   bankQuerySchema,
   bankSummaryQuerySchema,
   generateYkiSchema,
+  recordAudioSchema,
   saveAnswersSchema,
   startExamSchema,
   updateTaskSchema,
@@ -117,6 +118,26 @@ router.get("/bank/summary", admin, async (req: AuthRequest, res: Response) => {
 router.patch("/bank/:id", admin, async (req: AuthRequest, res: Response) => {
   const input = updateTaskSchema.parse(req.body)
   res.json({ task: await updateTask(req.params.id as string, req.user!.id, input) })
+})
+
+router.post("/bank/audio", admin, async (req: AuthRequest, res: Response) => {
+  const { level } = recordAudioSchema.parse(req.body)
+  const userId = req.user!.id
+  const tasks = await tasksMissingAudio(level)
+  if (tasks.length === 0) {
+    throw new YkiError("Every task already has its recording.", "YKI_AUDIO_COMPLETE", 409)
+  }
+
+  const job = await enqueueJob(
+    {
+      userId,
+      type: "yki-audio",
+      label: `YKI recordings, ${LEVEL_LABELS[level]}: ${tasks.length} tasks`,
+      total: tasks.length,
+    },
+    async ({ onProgress, signal }) => recordMissingAudio(userId, tasks, { onProgress, signal }),
+  )
+  res.status(202).json({ jobId: job.id })
 })
 
 router.post("/bank/:id/audio", admin, async (req: AuthRequest, res: Response) => {
