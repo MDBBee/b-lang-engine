@@ -8,6 +8,8 @@ models/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 *.tsbuildinfo
 *.log*
 *.md

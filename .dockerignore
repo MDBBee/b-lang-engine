@@ -1,27 +1,29 @@
+# Secrets
+**/.env*
+**/*.pem
+**/*.key
+
+# Installed or generated inside the image
+node_modules
+dist
+models
+
+# Not needed to build or run
 .git
 .gitignore
-.env*
-*.md
-!corpus2/**/*.md
-
-# Not read at runtime; the prod stage copies corpus2 only.
+.vscode
+.idea
+.claude
+.mcp.json
+opencode.json
 corpus1
 kb-builder
 data-png
+docs
+graphify-out
 scripts
 logs
-.vscode
-.idea
 coverage
-.nyc_output
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-.DS_Store
-node_modules
-models
-dist
-opencode.json
-AGENTS.md
+*.md
+!corpus2/**/*.md
