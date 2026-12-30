@@ -1,5 +1,4 @@
 import { LiteParse, models, type ExtractedImage } from "@llamaindex/liteparse"
-import { env } from "../config.js"
 import { parserWorkers } from "../runtime-tuning.js"
 
 if (process.env.LITEPARSE_MODEL_DIR === "") delete process.env.LITEPARSE_MODEL_DIR

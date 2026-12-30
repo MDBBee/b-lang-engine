@@ -8,7 +8,7 @@ import {
   isSpokenSkill,
   sessionSubtestFor,
 } from "./validation.js"
-import { allocateSkillCounts } from "../../core/llm/prompts.js"
+import { allocateSkillCounts } from "../../core/llm/test-prompts.js"
 import { getTableColumns } from "drizzle-orm"
 import { progressSummary } from "../../core/database/schema.js"
 import { SKILL_LEVEL_COLUMNS } from "../progress/service.js"

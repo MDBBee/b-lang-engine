@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { drawTasks, type DrawCandidate } from "./draw.js"
-import { tasksPerAttempt } from "./blueprint.js"
+import { drawTasks, type DrawCandidate, tasksPerAttempt } from "./blueprint.js"
 
 function pool(taskType: DrawCandidate["taskType"], count: number, prefix: string): DrawCandidate[] {
   return Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, taskType }))

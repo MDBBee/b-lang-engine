@@ -1,15 +1,20 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm"
 import { db } from "../../../core/database/index.js"
 import { nameTag } from "../../../core/name-tag.js"
-import { lockBank, stemKey } from "./question-uniqueness.service.js"
-import { questionTail, recordTails, tailKey, takenTails } from "./question-tail.service.js"
+import {
+  lockBank,
+  stemKey,
+  questionTail,
+  recordTails,
+  tailKey,
+  takenTails,
+} from "./question-uniqueness.service.js"
 import { taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js"
 import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js"
 import { TAXI_EXAM_SECTIONS } from "../questions.js"
 import { resolveSectionCounts } from "./allocation.service.js"
 import { TaxiExamError } from "../errors.js"
-import { shuffle } from "./attempt-rows.js"
-import { startTaxiExamAttempt } from "./attempt.service.js"
+import { shuffle, startTaxiExamAttempt } from "./attempt.service.js"
 
 export async function saveGeneratedQuestionsToBank(
   userId: string,

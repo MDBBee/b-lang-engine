@@ -8,7 +8,8 @@ import {
   type LlmModel,
   type LlmTask,
 } from "../../core/llm/catalogue.js"
-import { declareModel, fetchOpenRouterModels, verifyModel } from "../../core/llm/verify.js"
+import { declareModel, fetchOpenRouterModels } from "../../core/llm/declare.js"
+import { verifyModel } from "../../core/llm/verify.js"
 import type { CreateLlmModelInput, UpdateLlmModelInput } from "./validation.js"
 
 export class LlmModelError extends Error {

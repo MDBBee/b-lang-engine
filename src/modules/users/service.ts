@@ -18,7 +18,7 @@ import { isBlocked } from "../../core/auth/blocks.js"
 import { forgetFile } from "../../core/storage/s3.js"
 import { forgetSettingsRows } from "../../core/settings-cache.js"
 import { userLectureObjectKeys } from "../lectures/service.js"
-import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
+import { forgetUnusedAudio } from "../tests/audio.service.js"
 import type { BlockUserInput, UpdateUserInput } from "./validation.js"
 import type { UserRole } from "../../core/auth/roles.js"
 

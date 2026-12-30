@@ -1,11 +1,11 @@
 import { createApp } from "./app.js"
 import { testingControlsAvailable, env } from "./core/config.js"
 import { modelInstalled } from "./core/extract/liteparse.js"
-import { declareUndeclaredModels } from "./core/llm/verify.js"
+import { declareUndeclaredModels } from "./core/llm/declare.js"
 import { sttInstalled } from "./core/stt/orukeet.js"
 import { laneSnapshots, onJobEnqueued, recoverInterruptedJobs } from "./core/jobs/queue.js"
 import { runRetentionCleanup, sweepRetentionOccasionally } from "./modules/jobs/retention.js"
-import { failInterruptedExtractions } from "./modules/lectures/service.js"
+import { failInterruptedExtractions } from "./modules/lectures/extraction.service.js"
 import { applyLaneLimits, applyStartupTuning } from "./modules/jobs/queue-settings.js"
 
 const app = createApp()

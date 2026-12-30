@@ -1,4 +1,4 @@
-import { eq, and, or } from "drizzle-orm"
+import { eq, and } from "drizzle-orm"
 import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import { db } from "../../core/database/index.js"
@@ -10,8 +10,8 @@ import {
   buildEvaluationPrompt,
   buildReviewSystemPrompt,
   TRANSLATION_READINGS_RULE,
-} from "../../core/llm/prompts.js"
-import type { Subtest, TestDifficulty } from "../../core/llm/prompts.js"
+} from "../../core/llm/test-prompts.js"
+import type { Subtest, TestDifficulty } from "../../core/llm/test-prompts.js"
 import { getUserSettings, translationModels, thinkingFor } from "../settings/service.js"
 import type { ThinkingEffort } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"

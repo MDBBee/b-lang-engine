@@ -9,7 +9,7 @@ import {
 import { taxiSetSharedWith } from "../../shares/access.js"
 import type { TaxiExamDifficulty, TaxiExamQuestion } from "../questions.js"
 import type { ExistingTaxiExamQuestion } from "./duplicate-detector.service.js"
-import { getSetRow, finishAttempt, latestAttemptForSet } from "./attempt-rows.js"
+import { getSetRow, finishAttempt, latestAttemptForSet } from "./attempt.service.js"
 
 export async function getTaxiExamSets(userId: string) {
   const sets = await db

@@ -25,7 +25,7 @@ import {
   toolsForRole,
 } from "../../core/tools/registry.js"
 import { executeTool } from "../../core/tools/runners.js"
-import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/prompts.js"
+import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/chatbot-prompts.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"

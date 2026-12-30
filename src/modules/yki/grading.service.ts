@@ -19,9 +19,9 @@ import {
   shortAnswerRequests,
   type OpenAnswer,
   type ShortAnswerRequest,
+  scoreClosedItems,
 } from "./grading.js"
 import type { TaskSnapshot } from "./public-task.js"
-import { scoreClosedItems } from "./scoring.js"
 
 const MAX_GRADING_TOKENS = 8000
 

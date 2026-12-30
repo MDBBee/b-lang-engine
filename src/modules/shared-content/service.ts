@@ -8,7 +8,7 @@ import {
   user,
 } from "../../core/database/schema.js"
 import { purgeLecture } from "../lectures/service.js"
-import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
+import { forgetUnusedAudio } from "../tests/audio.service.js"
 
 export type SharedEntry = {
   id: string

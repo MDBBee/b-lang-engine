@@ -24,14 +24,13 @@ import { forgetSttModel, sttInstalled } from "../../core/stt/orukeet.js"
 import { testingControlsAvailable } from "../../core/config.js"
 import {
   getUserSettings,
-  updateUserSettings,
-  setPersonalSttChoice,
   getSttChoice,
   CHAT_TASK,
   GENERATE_TASK,
   TRANSLATE_TASK,
   tierDefaults,
 } from "./service.js"
+import { updateUserSettings, setPersonalSttChoice } from "./update.service.js"
 import { TIER_ROLES } from "./tier-defaults.js"
 import {
   LLM_PROVIDERS,

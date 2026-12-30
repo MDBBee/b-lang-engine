@@ -29,13 +29,9 @@ export const uploadCapSchema = z.object({
   maxUploadMb: z.number().int().min(1).max(MAX_UPLOAD_MB_CEILING),
 })
 
-export type UploadCapInput = z.infer<typeof uploadCapSchema>
-
 export const recordingCapSchema = z.object({
   maxRecordingSeconds: z.number().int().min(10).max(MAX_RECORDING_SECONDS_CEILING),
 })
-
-export type RecordingCapInput = z.infer<typeof recordingCapSchema>
 
 export const userLimitsSchema = z
   .object({

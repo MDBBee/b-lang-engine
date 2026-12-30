@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { CHAT_LANGUAGES } from "../../core/llm/prompts.js"
+import { CHAT_LANGUAGES } from "../../core/llm/chatbot-prompts.js"
 
 export const sendMessageSchema = z.object({
   content: z.string().min(1, "Message is required").max(10000, "Message too long"),

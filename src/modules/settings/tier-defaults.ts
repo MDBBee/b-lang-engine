@@ -14,8 +14,6 @@ export function isTierRole(role: string): role is TierRole {
   return (TIER_ROLES as readonly string[]).includes(role)
 }
 
-export type ModelChoice = { provider: string; model: string }
-
 export type Candidate<T> = { value: T; model: string; allowed: boolean }
 
 export function pickDefault<T>(candidates: Array<Candidate<T>>, fallback: T): T {

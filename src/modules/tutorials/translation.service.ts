@@ -8,7 +8,7 @@ import { lectures, tutorials, tutorialTranslations } from "../../core/database/s
 import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
-import { TRANSLATION_READINGS_RULE } from "../../core/llm/prompts.js"
+import { TRANSLATION_READINGS_RULE } from "../../core/llm/test-prompts.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { LLMError } from "../../core/llm/client.js"
 import { translationModels, thinkingFor } from "../settings/service.js"

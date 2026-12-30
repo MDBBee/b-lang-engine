@@ -6,7 +6,7 @@ import { taxiExamQuestionHelp, taxiExamSets } from "../../../core/database/schem
 import { taxiSetSharedWith } from "../../shares/access.js"
 import { LLMClientFactory } from "../../../core/llm/factory.js"
 import { apiKeyFor, isModelEnabledFor } from "../../../core/llm/catalogue.js"
-import { TRANSLATION_READINGS_RULE } from "../../../core/llm/prompts.js"
+import { TRANSLATION_READINGS_RULE } from "../../../core/llm/test-prompts.js"
 import { generationModels, thinkingFor } from "../../settings/service.js"
 import type { ThinkingEffort } from "../../settings/service.js"
 import { TaxiExamError } from "../errors.js"

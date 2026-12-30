@@ -2,6 +2,7 @@ import { Router, Response } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { createLectureSchema, signUploadSchema, confirmUploadSchema } from "./validation.js"
+import * as extraction from "./extraction.service.js"
 import * as service from "./service.js"
 import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
@@ -158,7 +159,7 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
       total: 0,
     },
     async ({ signal }) =>
-      service.extractFileContent(
+      extraction.extractFileContent(
         lectureId,
         fileId,
         fileRecord.storageKey,
@@ -168,7 +169,7 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
   )
 
   queued.signal.addEventListener("abort", () => {
-    void service.failQueuedExtraction(fileId)
+    void extraction.failQueuedExtraction(fileId)
   })
 
   res.json(completedFile)

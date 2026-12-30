@@ -1,9 +1,8 @@
-import { eq, and, or } from "drizzle-orm"
+import { eq, and } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions } from "../../core/database/schema.js"
 import { uniqueCopyName } from "../shares/permissions.js"
 import { TestError } from "./errors.js"
-import { getTestWithQuestions } from "./sessions.service.js"
 
 export async function setTestShared(testId: string, isDefault: boolean) {
   const [updated] = await db

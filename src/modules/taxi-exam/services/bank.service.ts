@@ -22,8 +22,11 @@ import {
   findDuplicateReport,
   lockBank,
   stemKey,
+  findTailOwner,
+  forgetTail,
+  questionTail,
+  setTail,
 } from "./question-uniqueness.service.js"
-import { findTailOwner, forgetTail, questionTail, setTail } from "./question-tail.service.js"
 import { saveGeneratedQuestionsToBank } from "./bank-exam.service.js"
 import { generateQuestion } from "./batch-generator.service.js"
 import { validateQuestion } from "./local-generation.service.js"

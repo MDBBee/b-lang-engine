@@ -39,7 +39,6 @@ export function isSpokenSkill(skill: string | null | undefined): boolean {
 }
 
 export const TEST_SOURCES = ["lecture", "scenario"] as const
-export type TestSource = (typeof TEST_SOURCES)[number]
 
 export const MAX_TEST_SCENARIO_LENGTH = 2000
 

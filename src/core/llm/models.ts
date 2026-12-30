@@ -75,12 +75,6 @@ export function isServerSttModel(model: string): boolean {
   return model === SERVER_STT_MODEL
 }
 
-export function sttProviderForModel(model: string): string {
-  if (isDeviceSttModel(model)) return DEVICE_STT_PROVIDER
-  if (isServerSttModel(model)) return LOCAL_STT_PROVIDER
-  return "openrouter"
-}
-
 export const LLM_TASKS = [
   "tutorial",
   "evaluation",

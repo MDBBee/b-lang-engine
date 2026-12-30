@@ -20,8 +20,6 @@ export const YKI_TOPICS = [
   "media",
 ] as const
 
-export type YkiTopic = (typeof YKI_TOPICS)[number]
-
 const GENRES = "news report, advertisement, public notice, opinion piece or interview"
 
 const COMMON_RULES = [

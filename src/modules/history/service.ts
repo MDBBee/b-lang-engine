@@ -14,7 +14,7 @@ import {
   taxiSetSharedWith,
   testSessionUsable,
 } from "../shares/access.js"
-import { forgetUnusedAudio } from "../tests/audio-cleanup.js"
+import { forgetUnusedAudio } from "../tests/audio.service.js"
 
 export type HistorySource = "all" | "mine" | "public" | "private"
 

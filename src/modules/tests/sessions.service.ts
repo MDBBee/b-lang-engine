@@ -1,9 +1,8 @@
-import { eq, and, desc, getTableColumns, or, sql } from "drizzle-orm"
+import { eq, and, desc, getTableColumns, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { contentShares, lectures, testSessions, testQuestions } from "../../core/database/schema.js"
 import { playbackUrl, storeFinnishAudio, testAudioKeyFor } from "../../core/tts/cache.js"
-import { ensureAudioKey, warmListeningAudio } from "./audio-warm.js"
-import { forgetUnusedAudio } from "./audio-cleanup.js"
+import { ensureAudioKey, warmListeningAudio, forgetUnusedAudio } from "./audio.service.js"
 import { verifyLectureAccess } from "../lectures/service.js"
 import { ttsVoiceFor } from "../settings/service.js"
 import {

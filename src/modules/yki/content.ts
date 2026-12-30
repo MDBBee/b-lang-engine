@@ -51,11 +51,6 @@ const storedShortAnswer = z.object({
   points: z.number().int().min(1).max(2),
 })
 
-export type StoredItem =
-  | z.infer<typeof storedTrueFalse>
-  | z.infer<typeof storedMultipleChoice>
-  | z.infer<typeof storedShortAnswer>
-
 const ITEM_SCHEMAS = {
   true_false: { model: modelTrueFalse, stored: storedTrueFalse },
   multiple_choice: { model: modelMultipleChoice, stored: storedMultipleChoice },

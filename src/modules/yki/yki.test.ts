@@ -8,7 +8,7 @@ import {
 } from "./blueprint.js"
 import { contentSchemaFor, finishContent, itemCountsFor, modelSchemaFor } from "./content.js"
 import { publicTask, type TaskSnapshot } from "./public-task.js"
-import { scoreClosedItems } from "./scoring.js"
+import { scoreClosedItems } from "./grading.js"
 import { YkiError } from "./errors.js"
 
 const ID_A = "11111111-1111-4111-8111-111111111111"

@@ -34,8 +34,6 @@ export const UPLOAD_ACTIVITY = "upload-mb" as const
 
 export const USER_LIMIT_ACTIVITIES = [...LIMIT_ACTIVITIES, UPLOAD_ACTIVITY] as const
 
-export type UserLimitActivity = (typeof USER_LIMIT_ACTIVITIES)[number]
-
 export const DEFAULT_MAX_UPLOAD_MB = 50
 
 export const MAX_UPLOAD_MB_CEILING = 200

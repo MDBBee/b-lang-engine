@@ -1,13 +1,13 @@
-import { eq } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { testQuestions } from "../../core/database/schema.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
-import { storeFinnishAudio, testAudioKeyFor } from "../../core/tts/cache.js"
+import { storeFinnishAudio, testAudioKeyFor, isTestOwnedAudio } from "../../core/tts/cache.js"
 import type { Voice } from "../../core/tts/voice.js"
 import { ttsVoiceFor } from "../settings/service.js"
-import { forgetUnusedAudio } from "./audio-cleanup.js"
 import { comprehensionParagraphs, isComprehensionSkill, isHeardSkill } from "./validation.js"
+import { forgetFile } from "../../core/storage/s3.js"
 
 export type AudioQuestion = {
   id: string
@@ -89,4 +89,22 @@ export function warmListeningAudio(input: {
       error: error instanceof Error ? error.message : String(error),
     })
   })
+}
+
+export async function forgetUnusedAudio(keys: (string | null | undefined)[]): Promise<void> {
+  const candidates = [
+    ...new Set(keys.filter((key): key is string => !!key && isTestOwnedAudio(key))),
+  ]
+  if (candidates.length === 0) return
+
+  const stillNamed = await db
+    .select({ audioKey: testQuestions.audioKey })
+    .from(testQuestions)
+    .where(inArray(testQuestions.audioKey, candidates))
+  const used = new Set(stillNamed.map((row) => row.audioKey))
+
+  for (const key of candidates) {
+    if (used.has(key)) continue
+    await forgetFile(key, "listening audio")
+  }
 }

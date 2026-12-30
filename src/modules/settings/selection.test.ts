@@ -31,8 +31,8 @@ vi.mock("../../core/settings-cache.js", () => ({
 }))
 
 const { forgetModelCatalogue } = await import("../../core/llm/catalogue.js")
-const { getSttChoice, getUserSettings, savedChatModel, tierDefaults, updateUserSettings } =
-  await import("./service.js")
+const { getSttChoice, getUserSettings, savedChatModel, tierDefaults } = await import("./service.js")
+const { updateUserSettings } = await import("./update.service.js")
 
 const model = (value: string, application: string, open: string[] = []) => ({
   value,

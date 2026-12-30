@@ -15,7 +15,11 @@ import {
   saveAnswers,
 } from "../src/modules/tests/sessions.service.js"
 import { setTestShared } from "../src/modules/tests/sharing.service.js"
-import { AttemptService } from "../src/modules/taxi-exam/services/attempt.service.js"
+import {
+  startTaxiExamAttempt,
+  updateTaxiExamAttempt,
+} from "../src/modules/taxi-exam/services/attempt.service.js"
+import { getTaxiExamSet, getTaxiExamSets } from "../src/modules/taxi-exam/services/sets.service.js"
 import { getUserHistory } from "../src/modules/history/service.js"
 
 const SHARER_EMAIL = "maxdbee.ub@gmail.com"
@@ -26,7 +30,6 @@ const TAXI_SET = "23048c36-f4da-4245-b9d8-3e2412cf5a38"
 
 const [sharer] = await db.select().from(user).where(eq(user.email, SHARER_EMAIL)).limit(1)
 const [recipient] = await db.select().from(user).where(eq(user.email, RECIPIENT_EMAIL)).limit(1)
-const attempts = new AttemptService()
 const created: string[] = []
 let copyId: string | null = null
 let taxiAttemptId: string | null = null
@@ -158,13 +161,13 @@ try {
     taxi.result.openId === TAXI_SET,
     `openId=${taxi.result.openId}`,
   )
-  const sharedSet = await attempts.getTaxiExamSet(TAXI_SET, recipient.id)
+  const sharedSet = await getTaxiExamSet(TAXI_SET, recipient.id)
   check("the recipient reads the original set", sharedSet.id === TAXI_SET)
   check(
     "the set list marks it shared",
-    (await attempts.getTaxiExamSets(recipient.id)).find((s) => s.id === TAXI_SET)?.shared === true,
+    (await getTaxiExamSets(recipient.id)).find((s) => s.id === TAXI_SET)?.sharedWithMe === true,
   )
-  const attempt = await attempts.startTaxiExamAttempt(TAXI_SET, recipient.id, 0)
+  const attempt = await startTaxiExamAttempt(TAXI_SET, recipient.id, 0)
   taxiAttemptId = attempt.id
   check(
     "the recipient can attempt it",
@@ -175,18 +178,16 @@ try {
     "revoke reports revoked",
     (await shares.revokeShare(sharer.id, taxi.offer.id)) === "revoked",
   )
-  await refuses("a revoked set cannot be read", () =>
-    attempts.getTaxiExamSet(TAXI_SET, recipient.id),
-  )
+  await refuses("a revoked set cannot be read", () => getTaxiExamSet(TAXI_SET, recipient.id))
   await refuses("a revoked set cannot be answered", () =>
-    attempts.updateTaxiExamAttempt(taxiAttemptId!, recipient.id, {
+    updateTaxiExamAttempt(taxiAttemptId!, recipient.id, {
       action: "position",
       currentQuestionIndex: 1,
     }),
   )
   check(
     "a revoked set is not listed",
-    !(await attempts.getTaxiExamSets(recipient.id)).some((s) => s.id === TAXI_SET),
+    !(await getTaxiExamSets(recipient.id)).some((s) => s.id === TAXI_SET),
   )
   check(
     "its attempt is not in the history",

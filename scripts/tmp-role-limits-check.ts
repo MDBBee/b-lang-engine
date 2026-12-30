@@ -9,11 +9,8 @@ import {
   assertWithinLimit,
   recordUsage,
 } from "../src/modules/limits/service.js"
-import {
-  getUserSettings,
-  updateUserSettings,
-  ADMIN_TIER_ID,
-} from "../src/modules/settings/service.js"
+import { getUserSettings, ADMIN_TIER_ID } from "../src/modules/settings/service.js"
+import { updateUserSettings } from "../src/modules/settings/update.service.js"
 import { updateSettingsSchema } from "../src/modules/settings/validation.js"
 import { offeredTo, getModelsForTask } from "../src/core/llm/catalogue.js"
 

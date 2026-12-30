@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { getPromptBuilder, buildMixedPrompt } from "./prompts.js"
+import { getPromptBuilder, buildMixedPrompt } from "./test-prompts.js"
 import { SUBTESTS } from "../../modules/tests/validation.js"
 
 function outputExample(prompt: string): string {

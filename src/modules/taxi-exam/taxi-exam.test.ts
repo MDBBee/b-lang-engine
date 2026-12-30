@@ -20,8 +20,7 @@ import {
 } from "./services/knowledge-base.service.js"
 import { TAXI_EXAM_SECTIONS, type TaxiExamQuestion } from "./questions.js"
 import { mergeQuestionEdit } from "./services/bank.service.js"
-import { stemKey } from "./services/question-uniqueness.service.js"
-import { questionTail, tailKey } from "./services/question-tail.service.js"
+import { stemKey, questionTail, tailKey } from "./services/question-uniqueness.service.js"
 
 const kb = { searchPassages, resolveSources, verifyEvidence }
 

@@ -6,8 +6,6 @@ export const generateYkiSchema = z.object({
   model: z.string().min(1),
 })
 
-export type GenerateYkiInput = z.infer<typeof generateYkiSchema>
-
 export const bankQuerySchema = z.object({
   level: z.enum(YKI_LEVELS).optional(),
   part: z.enum(YKI_PARTS).optional(),

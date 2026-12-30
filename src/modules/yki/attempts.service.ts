@@ -16,11 +16,11 @@ import {
   type YkiLevel,
   type YkiPart,
   type YkiTaskType,
+  drawTasks,
 } from "./blueprint.js"
-import { drawTasks } from "./draw.js"
 import { YkiError } from "./errors.js"
 import { publicTask, type TaskSnapshot } from "./public-task.js"
-import { scoreClosedItems } from "./scoring.js"
+import { scoreClosedItems } from "./grading.js"
 
 const GRACE_MS = 30 * 1000
 

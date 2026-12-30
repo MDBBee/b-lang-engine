@@ -2,6 +2,7 @@ import { Router, Response, NextFunction } from "express"
 import { requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { regenerateTutorialSchema, updateTutorialSchema } from "./validation.js"
+import * as generation from "./generation.service.js"
 import * as service from "./service.js"
 import { streamTutorialTranslation } from "./translation.service.js"
 
@@ -21,14 +22,14 @@ router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
 
 router.get("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string
-  const run = service.liveRun(lectureId, req.user!.id)
+  const run = generation.liveRun(lectureId, req.user!.id)
 
   if (!run) {
     res.status(204).send()
     return
   }
 
-  service.attachToRun(run, res)
+  generation.attachToRun(run, res)
 })
 
 router.post(
@@ -40,7 +41,7 @@ router.post(
       const lectureId = req.params.id as string
       const options = regenerateTutorialSchema.parse(req.body ?? {})
 
-      await service.generateTutorialWithFallback(
+      await generation.generateTutorialWithFallback(
         lectureId,
         req.user!.id,
         res,
@@ -58,7 +59,7 @@ router.post(
 router.delete("/stream", requireAuth, (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string
 
-  if (!service.cancelRun(lectureId, req.user!.id)) {
+  if (!generation.cancelRun(lectureId, req.user!.id)) {
     res.status(404).json({ error: "No generation is running", code: "TUTORIAL_RUN_NOT_FOUND" })
     return
   }
