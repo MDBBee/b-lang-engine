@@ -6,8 +6,6 @@ import {
   progressSummary,
   session,
   taxiExamAttempts,
-  taxiExamQuestionBank,
-  ykiTasks,
   taxiExamSets,
   testQuestions,
   testSessions,
@@ -19,6 +17,7 @@ import { forgetFile } from "../../core/storage/s3.js"
 import { forgetSettingsRows } from "../../core/settings-cache.js"
 import { userLectureObjectKeys } from "../lectures/service.js"
 import { forgetUnusedAudio } from "../tests/audio.service.js"
+import { handOverPublicContent } from "./public-content.js"
 import type { BlockUserInput, UpdateUserInput } from "./validation.js"
 import type { UserRole } from "../../core/auth/roles.js"
 
@@ -332,19 +331,7 @@ export async function deleteUser(actorId: string, targetId: string): Promise<voi
     .where(and(eq(testSessions.userId, targetId), eq(testSessions.isDefault, false)))
 
   await db.transaction(async (tx) => {
-    await tx
-      .update(taxiExamQuestionBank)
-      .set({ createdBy: actorId })
-      .where(eq(taxiExamQuestionBank.createdBy, targetId))
-    await tx.update(ykiTasks).set({ createdBy: actorId }).where(eq(ykiTasks.createdBy, targetId))
-    await tx
-      .update(lectures)
-      .set({ userId: actorId })
-      .where(and(eq(lectures.userId, targetId), eq(lectures.isDefault, true)))
-    await tx
-      .update(testSessions)
-      .set({ userId: actorId })
-      .where(and(eq(testSessions.userId, targetId), eq(testSessions.isDefault, true)))
+    await handOverPublicContent(tx, targetId, actorId)
 
     await tx.delete(appSettings).where(eq(appSettings.userId, targetId))
     await tx.delete(progressSummary).where(eq(progressSummary.userId, targetId))
