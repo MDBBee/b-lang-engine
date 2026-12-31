@@ -233,7 +233,11 @@ export async function overview(userId: string) {
   }
 }
 
-async function latestExam(userId: string, level: YkiLevel): Promise<AttemptRow[]> {
+export async function attemptsOfExam(examId: string): Promise<AttemptRow[]> {
+  return db.select().from(ykiAttempts).where(eq(ykiAttempts.examId, examId))
+}
+
+export async function latestExam(userId: string, level: YkiLevel): Promise<AttemptRow[]> {
   const [latest] = await db
     .select({ examId: ykiAttempts.examId })
     .from(ykiAttempts)
@@ -248,10 +252,15 @@ async function latestExam(userId: string, level: YkiLevel): Promise<AttemptRow[]
     .limit(1)
 
   if (!latest?.examId) return []
-  return db.select().from(ykiAttempts).where(eq(ykiAttempts.examId, latest.examId))
+  return attemptsOfExam(latest.examId)
 }
 
-async function startPart(userId: string, level: YkiLevel, part: YkiPart, examId: string) {
+export function deadlineFor(part: YkiPart): Date | null {
+  const minutes = BLUEPRINT[part].minutes
+  return minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000)
+}
+
+async function drawNewTasks(userId: string, level: YkiLevel, part: YkiPart) {
   const pool = await availablePool(level, part)
   const seen = await seenTaskIds(userId, level, part)
   const { drawn, short } = drawTasks(part, pool, seen)
@@ -259,18 +268,36 @@ async function startPart(userId: string, level: YkiLevel, part: YkiPart, examId:
   if (short.length > 0) {
     throw new YkiError("This exam is not ready yet.", "YKI_BANK_INSUFFICIENT", 409)
   }
+  return drawn
+}
 
-  const minutes = BLUEPRINT[part].minutes
+async function tasksOfPart(examId: string, part: YkiPart) {
+  const source = (await attemptsOfExam(examId)).find((row) => row.part === part)
+  return source ? snapshotOf(source) : notFound()
+}
+
+export async function startPart(
+  userId: string,
+  level: YkiLevel,
+  part: YkiPart,
+  examId: string,
+  retakeOf: string | null = null,
+) {
+  const tasks = retakeOf
+    ? await tasksOfPart(retakeOf, part)
+    : await drawNewTasks(userId, level, part)
+
   const [created] = await db
     .insert(ykiAttempts)
     .values({
       userId,
       examId,
+      retakeOf,
       level,
       part,
-      tasks: drawn,
+      tasks,
       answers: {},
-      deadlineAt: minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000),
+      deadlineAt: deadlineFor(part),
     })
     .onConflictDoNothing()
     .returning()
@@ -293,7 +320,10 @@ export async function startOrContinueExam(userId: string, level: YkiLevel): Prom
     const closed = await submitAttempt(live.id, userId)
     if (!part) return closed
   }
-  if (taken.length > 0 && part) return startPart(userId, level, part, taken[0]!.examId!)
+  if (taken.length > 0 && part) {
+    const { examId, retakeOf } = taken[0]!
+    return startPart(userId, level, part, examId!, retakeOf)
+  }
 
   await assertWithinLimit(userId, "yki-exam")
 
@@ -305,27 +335,6 @@ export async function startOrContinueExam(userId: string, level: YkiLevel): Prom
   const created = await startPart(userId, level, YKI_PARTS[0], randomUUID())
   await recordUsage(userId, "yki-exam")
   return created
-}
-
-export async function retakePart(id: string, userId: string): Promise<AttemptRow> {
-  const source = await attemptFor(id, userId)
-  if (source.status === "in_progress") {
-    throw new YkiError("Hand this part in before you retake it.", "YKI_ATTEMPT_OPEN", 409)
-  }
-
-  const minutes = BLUEPRINT[source.part as YkiPart].minutes
-  const [created] = await db
-    .insert(ykiAttempts)
-    .values({
-      userId,
-      level: source.level,
-      part: source.part,
-      tasks: source.tasks,
-      answers: {},
-      deadlineAt: minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000),
-    })
-    .returning()
-  return created!
 }
 
 function answerKeysOf(tasks: TaskSnapshot[]): Set<string> {

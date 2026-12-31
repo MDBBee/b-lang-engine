@@ -537,6 +537,7 @@ export const ykiAttempts = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     examId: uuid("exam_id"),
+    retakeOf: uuid("retake_of"),
     level: text().notNull(),
     part: text().notNull(),
     status: text().notNull().default("in_progress"),

@@ -32,7 +32,6 @@ import {
   attemptAudioUrl,
   attemptFor,
   overview,
-  retakePart,
   saveAnswers,
   serializeAttempt,
   startOrContinueExam,
@@ -41,6 +40,7 @@ import {
 import { YkiError } from "./errors.js"
 import { gradeAttempt } from "./grading.service.js"
 import { generateExam, plannedTasks } from "./generation.service.js"
+import { retakeExam, retakePart } from "./retake.service.js"
 import { getNews, refreshNews } from "./news.service.js"
 import {
   audioParamsSchema,
@@ -197,6 +197,11 @@ router.post("/attempts/:id/submit", pro, async (req: AuthRequest, res: Response)
 
 router.post("/attempts/:id/retake", pro, async (req: AuthRequest, res: Response) => {
   const attempt = await retakePart(req.params.id as string, req.user!.id)
+  res.status(201).json({ attempt: await serializeAttempt(attempt) })
+})
+
+router.post("/attempts/:id/retake-exam", pro, async (req: AuthRequest, res: Response) => {
+  const attempt = await retakeExam(req.params.id as string, req.user!.id)
   res.status(201).json({ attempt: await serializeAttempt(attempt) })
 })
 

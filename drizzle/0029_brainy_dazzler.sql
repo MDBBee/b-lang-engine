@@ -1,0 +1,1 @@
+ALTER TABLE "yki_attempts" ADD COLUMN "retake_of" uuid;
