@@ -51,15 +51,38 @@ export async function attemptFor(id: string, userId: string): Promise<AttemptRow
   return row ?? notFound()
 }
 
+export function partScore(result: unknown) {
+  const scored = (result ?? {}) as {
+    percentage?: number
+    closed?: { total: number; percentage: number }
+    overall?: { estimatedLevel: string }
+  }
+  const closed = scored.closed?.total ? scored.closed.percentage : null
+  return {
+    percentage: scored.percentage ?? closed,
+    estimatedLevel: scored.overall?.estimatedLevel ?? null,
+  }
+}
+
 async function examParts(examId: string, userId: string) {
   const rows = await db
-    .select({ id: ykiAttempts.id, part: ykiAttempts.part, status: ykiAttempts.status })
+    .select({
+      id: ykiAttempts.id,
+      part: ykiAttempts.part,
+      status: ykiAttempts.status,
+      result: ykiAttempts.result,
+    })
     .from(ykiAttempts)
     .where(and(eq(ykiAttempts.examId, examId), eq(ykiAttempts.userId, userId)))
 
   return YKI_PARTS.map((part) => {
     const row = rows.find((candidate) => candidate.part === part)
-    return { part, attemptId: row?.id ?? null, status: row?.status ?? null }
+    return {
+      part,
+      attemptId: row?.id ?? null,
+      status: row?.status ?? null,
+      ...partScore(row?.result),
+    }
   })
 }
 
@@ -282,6 +305,27 @@ export async function startOrContinueExam(userId: string, level: YkiLevel): Prom
   const created = await startPart(userId, level, YKI_PARTS[0], randomUUID())
   await recordUsage(userId, "yki-exam")
   return created
+}
+
+export async function retakePart(id: string, userId: string): Promise<AttemptRow> {
+  const source = await attemptFor(id, userId)
+  if (source.status === "in_progress") {
+    throw new YkiError("Hand this part in before you retake it.", "YKI_ATTEMPT_OPEN", 409)
+  }
+
+  const minutes = BLUEPRINT[source.part as YkiPart].minutes
+  const [created] = await db
+    .insert(ykiAttempts)
+    .values({
+      userId,
+      level: source.level,
+      part: source.part,
+      tasks: source.tasks,
+      answers: {},
+      deadlineAt: minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000),
+    })
+    .returning()
+  return created!
 }
 
 function answerKeysOf(tasks: TaskSnapshot[]): Set<string> {

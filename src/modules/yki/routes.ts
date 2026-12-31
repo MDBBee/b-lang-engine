@@ -32,6 +32,7 @@ import {
   attemptAudioUrl,
   attemptFor,
   overview,
+  retakePart,
   saveAnswers,
   serializeAttempt,
   startOrContinueExam,
@@ -192,6 +193,11 @@ router.patch("/attempts/:id", pro, async (req: AuthRequest, res: Response) => {
 router.post("/attempts/:id/submit", pro, async (req: AuthRequest, res: Response) => {
   const attempt = await submitAttempt(req.params.id as string, req.user!.id)
   res.json({ attempt: await serializeAttempt(attempt) })
+})
+
+router.post("/attempts/:id/retake", pro, async (req: AuthRequest, res: Response) => {
+  const attempt = await retakePart(req.params.id as string, req.user!.id)
+  res.status(201).json({ attempt: await serializeAttempt(attempt) })
 })
 
 router.get("/attempts/:id/audio/:taskId/:index", pro, async (req: AuthRequest, res: Response) => {
