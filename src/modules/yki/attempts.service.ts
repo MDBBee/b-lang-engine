@@ -8,6 +8,7 @@ import {
   BLUEPRINT,
   LEVEL_CEFR,
   LEVEL_LABELS,
+  fullExams,
   needsAudio,
   nextPart,
   tasksPerAttempt,
@@ -138,20 +139,20 @@ async function readinessFor(level: YkiLevel) {
     .groupBy(ykiTasks.part, ykiTasks.taskType)
 
   return YKI_PARTS.map((part) => BLUEPRINT[part]).map((blueprint) => {
-    const ready = blueprint.tasks.every((entry) => {
+    const exams = fullExams(blueprint.part, (taskType) => {
       const row = rows.find(
-        (candidate) => candidate.part === blueprint.part && candidate.taskType === entry.taskType,
+        (candidate) => candidate.part === blueprint.part && candidate.taskType === taskType,
       )
-      if (!row) return false
-      const usable = needsAudio(blueprint.part, entry.taskType) ? row.usable : row.total
-      return usable >= entry.count
+      if (!row) return 0
+      return needsAudio(blueprint.part, taskType) ? row.usable : row.total
     })
 
     return {
       part: blueprint.part,
       minutes: blueprint.minutes,
       taskCount: tasksPerAttempt(blueprint.part),
-      ready,
+      exams,
+      ready: exams > 0,
     }
   })
 }
@@ -188,6 +189,7 @@ export async function overview(userId: string) {
         label: LEVEL_LABELS[level],
         cefr: LEVEL_CEFR[level],
         parts,
+        exams: Math.min(...parts.map((part) => part.exams)),
         ready: parts.every((part) => part.ready),
         openExam: latest && handedIn < YKI_PARTS.length ? { handedIn } : null,
       }

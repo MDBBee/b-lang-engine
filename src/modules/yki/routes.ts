@@ -90,13 +90,13 @@ router.post("/generate", admin, async (req: AuthRequest, res: Response) => {
   const rejection = await taxiExamModelRejection(input.model)
   if (rejection) throw new YkiError(rejection, "UNSUPPORTED_MODEL", 400)
 
-  const total = plannedTasks(input.level).length
+  const total = plannedTasks(input.level).length * input.exams
 
   const job = await enqueueJob(
     {
       userId,
       type: "yki-generate",
-      label: `YKI exam, ${LEVEL_LABELS[input.level]}: ${total} tasks`,
+      label: `YKI, ${LEVEL_LABELS[input.level]}: ${input.exams} ${input.exams === 1 ? "exam" : "exams"}, ${total} tasks`,
       total,
     },
     async ({ onProgress, signal }) => generateExam(userId, input, { onProgress, signal }),

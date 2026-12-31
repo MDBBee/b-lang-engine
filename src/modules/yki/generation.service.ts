@@ -62,6 +62,7 @@ export type GenerationSummary = {
 
 type TaskOutcome =
   | { status: "saved"; id: string; title: string }
+  | { status: "duplicate"; reason: string; title: string }
   | { status: "unusable" | "provider_failed"; reason: string }
 
 async function recentTitles(level: YkiLevel, part: YkiPart): Promise<string[]> {
@@ -150,26 +151,27 @@ async function generateTask(
 
   return inserted
     ? { status: "saved", id: inserted.id, title }
-    : { status: "unusable", reason: `A task called "${title}" already exists.` }
+    : { status: "duplicate", title, reason: `A task called "${title}" already exists.` }
 }
 
 export async function generateExam(
   userId: string,
-  input: { level: YkiLevel; model: string },
+  input: { level: YkiLevel; model: string; exams: number },
   options: {
     onProgress?: (done: number) => void
     signal?: AbortSignal
   } = {},
 ): Promise<GenerationSummary> {
-  const { level, model } = input
+  const { level, model, exams } = input
   const planned = plannedTasks(level)
+  const total = planned.length * exams
   const titles = new Map<YkiPart, string[]>()
   for (const part of YKI_PARTS) titles.set(part, await recentTitles(level, part))
 
   const summary: GenerationSummary = {
     level,
     model,
-    total: planned.length,
+    total,
     saved: 0,
     failed: 0,
     audioFailed: 0,
@@ -177,19 +179,23 @@ export async function generateExam(
     failures: [],
   }
 
-  for (const [index, task] of planned.entries()) {
+  for (let index = 0; index < total; index += 1) {
+    const task = planned[index % planned.length]!
     const avoidTitles = titles.get(task.part)!
     const item = `${PART_LABELS[task.part]}, ${TASK_TYPE_LABELS[task.taskType]}`
     let outcome: TaskOutcome | null = null
 
     for (let tries = 0; tries < MAX_TRIES && !options.signal?.aborted; tries += 1) {
       outcome = await generateTask(userId, level, model, task, avoidTitles)
-      if (outcome.status !== "unusable") break
+      if ("title" in outcome) {
+        avoidTitles.unshift(outcome.title)
+        avoidTitles.splice(AVOID_TITLE_COUNT)
+      }
+      if (outcome.status === "saved" || outcome.status === "provider_failed") break
     }
 
     if (outcome?.status === "saved") {
       summary.saved += 1
-      avoidTitles.unshift(outcome.title)
       if (needsAudio(task.part, task.taskType)) {
         const reason = await tryTaskAudio(outcome.id, userId)
         if (reason) {

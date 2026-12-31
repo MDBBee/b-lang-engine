@@ -4,6 +4,7 @@ import { YKI_LEVELS, YKI_PARTS, YKI_TASK_TYPES } from "./blueprint.js"
 export const generateYkiSchema = z.object({
   level: z.enum(YKI_LEVELS),
   model: z.string().min(1),
+  exams: z.number().int().min(1).default(1),
 })
 
 export const bankQuerySchema = z.object({

@@ -115,6 +115,12 @@ export function tasksPerAttempt(part: YkiPart): number {
   return BLUEPRINT[part].tasks.reduce((sum, entry) => sum + entry.count, 0)
 }
 
+export function fullExams(part: YkiPart, usable: (taskType: YkiTaskType) => number): number {
+  return Math.min(
+    ...BLUEPRINT[part].tasks.map((entry) => Math.floor(usable(entry.taskType) / entry.count)),
+  )
+}
+
 export function nextPart(taken: readonly string[]): YkiPart | null {
   return YKI_PARTS.find((part) => !taken.includes(part)) ?? null
 }

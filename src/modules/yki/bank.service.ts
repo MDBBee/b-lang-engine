@@ -6,6 +6,7 @@ import { spokenTexts, tryTaskAudio } from "./audio.service.js"
 import {
   BLUEPRINT,
   cefrBelongsToLevel,
+  fullExams,
   needsAudio,
   taskTypesFor,
   YKI_PARTS,
@@ -98,15 +99,21 @@ export async function bankSummary(level: YkiLevel) {
       }
     })
 
+    const exams = fullExams(blueprint.part, (taskType) => {
+      const entry = entries.find((candidate) => candidate.taskType === taskType)!
+      return entry.available - entry.missingAudio
+    })
+
     return {
       part: blueprint.part,
       minutes: blueprint.minutes,
       tasks: entries,
-      ready: entries.every((entry) => entry.available - entry.missingAudio >= entry.needed),
+      exams,
+      ready: exams > 0,
     }
   })
 
-  return { level, parts: byPart }
+  return { level, exams: Math.min(...byPart.map((part) => part.exams)), parts: byPart }
 }
 
 export async function getTask(id: string) {

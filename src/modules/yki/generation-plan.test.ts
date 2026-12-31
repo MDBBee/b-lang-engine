@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { fullExams } from "./blueprint.js"
 import { plannedTasks, titleKey } from "./generation.service.js"
 
 describe("titleKey", () => {
@@ -20,6 +21,17 @@ describe("titleKey", () => {
 
   it("matches two titles that differ only in punctuation and case", () => {
     expect(titleKey("Töissä kaupungilla")).toBe(titleKey("TÖISSÄ, KAUPUNGILLA."))
+  })
+})
+
+describe("fullExams", () => {
+  it("counts only exams that every task type can fill", () => {
+    const counts: Record<string, number> = { true_false: 20, multiple_choice: 30, short_answer: 8 }
+    expect(fullExams("reading", (taskType) => counts[taskType] ?? 0)).toBe(2)
+  })
+
+  it("counts nothing when a task type is missing", () => {
+    expect(fullExams("writing", (taskType) => (taskType === "opinion_text" ? 0 : 5))).toBe(0)
   })
 })
 
