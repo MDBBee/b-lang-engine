@@ -15,6 +15,7 @@ import type { Subtest, TestDifficulty } from "../../core/llm/test-prompts.js"
 import { getUserSettings, translationModels, thinkingFor } from "../settings/service.js"
 import type { ThinkingEffort } from "../settings/service.js"
 import { testSessionRevoked } from "../shares/access.js"
+import { spendAllowance } from "../limits/service.js"
 import { TestError } from "./errors.js"
 import { isHeardSkill } from "./validation.js"
 
@@ -86,6 +87,8 @@ export async function reviewQuestion(testId: string, questionId: string, userId:
       409,
     )
   }
+
+  await spendAllowance(userId, "review")
 
   const skill = (question.subtest as Subtest | null) ?? (test.subtest as Subtest)
   const operation = "tests.review_question"

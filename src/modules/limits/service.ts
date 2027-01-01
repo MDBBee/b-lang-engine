@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, lt, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { appSettings, roleLimits, user, userLimits, userUsage } from "../../core/database/schema.js"
 import {
@@ -136,6 +136,12 @@ function usageRead(
       return { used: row.ykiExamCount, since: row.ykiExamWindowStart }
     case "yki-grading":
       return { used: row.ykiGradingCount, since: row.ykiGradingWindowStart }
+    case "chat":
+      return { used: row.chatCount, since: row.chatWindowStart }
+    case "review":
+      return { used: row.reviewCount, since: row.reviewWindowStart }
+    case "upload":
+      return { used: row.uploadCount, since: row.uploadWindowStart }
   }
 }
 
@@ -151,6 +157,12 @@ function usageWindowColumn(activity: LimitActivity) {
       return userUsage.ykiExamWindowStart
     case "yki-grading":
       return userUsage.ykiGradingWindowStart
+    case "chat":
+      return userUsage.chatWindowStart
+    case "review":
+      return userUsage.reviewWindowStart
+    case "upload":
+      return userUsage.uploadWindowStart
   }
 }
 
@@ -166,6 +178,12 @@ function usageReset(activity: LimitActivity, since: Date) {
       return { ykiExamCount: 0, ykiExamWindowStart: since }
     case "yki-grading":
       return { ykiGradingCount: 0, ykiGradingWindowStart: since }
+    case "chat":
+      return { chatCount: 0, chatWindowStart: since }
+    case "review":
+      return { reviewCount: 0, reviewWindowStart: since }
+    case "upload":
+      return { uploadCount: 0, uploadWindowStart: since }
   }
 }
 
@@ -181,6 +199,12 @@ function usageIncrement(activity: LimitActivity) {
       return { ykiExamCount: sql`${userUsage.ykiExamCount} + 1` }
     case "yki-grading":
       return { ykiGradingCount: sql`${userUsage.ykiGradingCount} + 1` }
+    case "chat":
+      return { chatCount: sql`${userUsage.chatCount} + 1` }
+    case "review":
+      return { reviewCount: sql`${userUsage.reviewCount} + 1` }
+    case "upload":
+      return { uploadCount: sql`${userUsage.uploadCount} + 1` }
   }
 }
 
@@ -248,15 +272,19 @@ export async function limitState(
   }
 }
 
+function limitReached(activity: LimitActivity, maxCount: number, window: LimitWindow) {
+  return new LimitError(
+    `${ACTIVITY_LABELS[activity]} are limited to ${maxCount} ${WINDOW_LABELS[window]} on your account.`,
+    "ROLE_LIMIT_REACHED",
+    429,
+  )
+}
+
 export async function assertWithinLimit(userId: string, activity: LimitActivity): Promise<void> {
   const state = await limitState(userId, activity)
   if (!state || state.remaining > 0) return
 
-  throw new LimitError(
-    `${ACTIVITY_LABELS[state.activity]} are limited to ${state.maxCount} ${WINDOW_LABELS[state.window]} on your account.`,
-    "ROLE_LIMIT_REACHED",
-    429,
-  )
+  throw limitReached(state.activity, state.maxCount, state.window)
 }
 
 export async function recordUsage(userId: string, activity: LimitActivity): Promise<void> {
@@ -269,6 +297,32 @@ export async function recordUsage(userId: string, activity: LimitActivity): Prom
   await currentUsage(userId, activity, window)
 
   await db.update(userUsage).set(usageIncrement(activity)).where(eq(userUsage.userId, userId))
+}
+
+export async function spendAllowance(
+  userId: string,
+  activity: "chat" | "review" | "upload",
+): Promise<void> {
+  const role = await roleOf(userId)
+  if (role === "admin") return
+
+  const limit = await limitFor(userId, role, activity)
+  const window = (limit?.window as LimitWindow | undefined) ?? DEFAULT_WINDOW
+
+  await currentUsage(userId, activity, window)
+
+  const spent = await db
+    .update(userUsage)
+    .set(usageIncrement(activity))
+    .where(
+      and(
+        eq(userUsage.userId, userId),
+        limit ? lt(userUsage[`${activity}Count`], limit.maxCount) : undefined,
+      ),
+    )
+    .returning({ id: userUsage.id })
+
+  if (limit && spent.length === 0) throw limitReached(activity, limit.maxCount, window)
 }
 
 export async function uploadCapMbFor(userId: string): Promise<number> {

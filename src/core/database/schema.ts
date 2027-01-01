@@ -667,11 +667,17 @@ export const userUsage = pgTable("user_usage", {
   taxiExamCount: integer().notNull().default(0),
   ykiExamCount: integer().notNull().default(0),
   ykiGradingCount: integer().notNull().default(0),
+  chatCount: integer().notNull().default(0),
+  reviewCount: integer().notNull().default(0),
+  uploadCount: integer().notNull().default(0),
   lectureWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   testWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   taxiExamWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   ykiExamWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   ykiGradingWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  chatWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  reviewWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  uploadWindowStart: timestamp({ withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp({ withTimezone: true })
     .defaultNow()

@@ -54,7 +54,7 @@ export function rateLimitModelCalls() {
     if (!rateLimitEnabled) return next()
 
     const userId = req.user?.id
-    if (!userId) return next()
+    if (!userId || req.user?.role === "admin") return next()
 
     const limit = env.RATE_LIMIT_PER_MINUTE
     const { allowed, remaining, resetAt } = consume(userId, limit)

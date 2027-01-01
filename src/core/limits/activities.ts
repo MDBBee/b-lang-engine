@@ -1,4 +1,13 @@
-export const LIMIT_ACTIVITIES = ["lecture", "test", "taxi-exam", "yki-exam", "yki-grading"] as const
+export const LIMIT_ACTIVITIES = [
+  "lecture",
+  "test",
+  "taxi-exam",
+  "yki-exam",
+  "yki-grading",
+  "chat",
+  "review",
+  "upload",
+] as const
 
 export type LimitActivity = (typeof LIMIT_ACTIVITIES)[number]
 
@@ -12,6 +21,9 @@ export const ACTIVITY_LABELS: Record<LimitActivity, string> = {
   "taxi-exam": "Taxi exams started",
   "yki-exam": "YKI exams started",
   "yki-grading": "YKI AI gradings",
+  chat: "Chat messages",
+  review: "Answer reviews",
+  upload: "File uploads",
 }
 
 export const WINDOW_LABELS: Record<LimitWindow, string> = {

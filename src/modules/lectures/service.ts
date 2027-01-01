@@ -187,6 +187,10 @@ export async function speakLectureVocabulary(
   return { url: await playbackUrl(key) }
 }
 
+export async function countLectureFiles(lectureId: string) {
+  return db.$count(lectureFiles, eq(lectureFiles.lectureId, lectureId))
+}
+
 export async function createFileRecord(
   lectureId: string,
   title: string,

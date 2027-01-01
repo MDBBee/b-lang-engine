@@ -1,7 +1,12 @@
 import { Router, Response } from "express"
 import { z } from "zod"
 import { requireAdmin, requireAuth, type AuthRequest } from "../../core/auth/middleware.js"
-import { createLectureSchema, signUploadSchema, confirmUploadSchema } from "./validation.js"
+import {
+  MAX_FILES_PER_LECTURE,
+  createLectureSchema,
+  signUploadSchema,
+  confirmUploadSchema,
+} from "./validation.js"
 import * as extraction from "./extraction.service.js"
 import * as service from "./service.js"
 import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
@@ -14,7 +19,7 @@ import {
   MAX_SCENARIO_PAGES,
   MIN_SCENARIO_PAGES,
 } from "./scenarios.js"
-import { assertUploadWithinCap } from "../limits/service.js"
+import { assertUploadWithinCap, spendAllowance } from "../limits/service.js"
 import { rateLimitModelCalls } from "../../core/http/rate-limit.js"
 import { speakSchema } from "../tts/validation.js"
 
@@ -92,34 +97,52 @@ router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   res.status(204).send()
 })
 
-router.post("/:id/files/sign", requireAuth, async (req: AuthRequest, res: Response) => {
-  const lectureId = req.params.id as string
-  const owned = await service.verifyLectureOwnership(req.user!.id, lectureId)
-  if (!owned) {
-    res.status(404).json({ error: "Lecture not found", code: "LECTURE_NOT_FOUND" })
-    return
-  }
+router.post(
+  "/:id/files/sign",
+  requireAuth,
+  rateLimitModelCalls(),
+  async (req: AuthRequest, res: Response) => {
+    const lectureId = req.params.id as string
+    const owned = await service.verifyLectureOwnership(req.user!.id, lectureId)
+    if (!owned) {
+      res.status(404).json({ error: "Lecture not found", code: "LECTURE_NOT_FOUND" })
+      return
+    }
 
-  const input = signUploadSchema.parse(req.body)
+    const input = signUploadSchema.parse(req.body)
 
-  await assertUploadWithinCap(req.user!.id, input.size)
+    await assertUploadWithinCap(req.user!.id, input.size)
 
-  const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
-  const fileRecord = await service.createFileRecord(
-    lectureId,
-    input.originalName,
-    storageKey,
-    input.pageCount,
-  )
+    if (
+      req.user!.role !== "admin" &&
+      (await service.countLectureFiles(lectureId)) >= MAX_FILES_PER_LECTURE
+    ) {
+      res.status(409).json({
+        error: `A lecture can hold up to ${MAX_FILES_PER_LECTURE} files.`,
+        code: "TOO_MANY_FILES",
+      })
+      return
+    }
 
-  const uploadUrl = await getUploadUrl(storageKey, input.contentType, input.size, 600)
+    await spendAllowance(req.user!.id, "upload")
 
-  res.json({
-    uploadUrl,
-    fileId: fileRecord.id,
-    storageKey,
-  })
-})
+    const storageKey = service.generateStorageKey(req.user!.id, lectureId, input.originalName)
+    const fileRecord = await service.createFileRecord(
+      lectureId,
+      input.originalName,
+      storageKey,
+      input.pageCount,
+    )
+
+    const uploadUrl = await getUploadUrl(storageKey, input.contentType, input.size, 600)
+
+    res.json({
+      uploadUrl,
+      fileId: fileRecord.id,
+      storageKey,
+    })
+  },
+)
 
 router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Response) => {
   const lectureId = req.params.id as string

@@ -29,6 +29,7 @@ import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/ch
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
+import { spendAllowance } from "../limits/service.js"
 import { getUserSettings, savedChatModel, thinkingFor } from "../settings/service.js"
 
 export class ChatbotError extends Error {
@@ -183,6 +184,8 @@ export async function streamChatMessage(
     title: tool.title,
     description: tool.description,
   }))
+
+  await spendAllowance(user.id, "chat")
 
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")

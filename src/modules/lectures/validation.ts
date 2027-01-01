@@ -20,6 +20,8 @@ export const ALLOWED_CONTENT_TYPES = new Set([
 
 export const MAX_FILE_SIZE = MAX_UPLOAD_MB_CEILING * MB
 
+export const MAX_FILES_PER_LECTURE = 20
+
 export const createLectureSchema = z
   .object({
     name: z.string().trim().min(1).max(200),

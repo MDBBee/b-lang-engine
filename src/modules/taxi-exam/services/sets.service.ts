@@ -61,8 +61,10 @@ export async function getTaxiExamSets(userId: string) {
     .where(eq(taxiExamAttempts.userId, userId))
     .orderBy(desc(taxiExamAttempts.startedAt))
 
+  const openSetIds = new Set(sets.map((set) => set.id))
   for (const attempt of attempts) {
     if (
+      openSetIds.has(attempt.setId) &&
       attempt.status === "in_progress" &&
       attempt.deadlineAt &&
       attempt.deadlineAt <= new Date()

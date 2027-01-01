@@ -211,6 +211,13 @@
       "when": 1798681097256,
       "tag": "0029_brainy_dazzler",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798689503598,
+      "tag": "0030_careful_spiral",
+      "breakpoints": true
     }
   ]
 }

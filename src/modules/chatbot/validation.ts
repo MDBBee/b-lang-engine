@@ -1,6 +1,8 @@
 import { z } from "zod"
 import { CHAT_LANGUAGES } from "../../core/llm/chatbot-prompts.js"
 
+const MAX_CONTEXT_CHARACTERS = 100_000
+
 export const sendMessageSchema = z.object({
   content: z.string().min(1, "Message is required").max(10000, "Message too long"),
   history: z
@@ -25,6 +27,11 @@ export const sendMessageSchema = z.object({
       }),
     )
     .max(50)
+    .refine(
+      (items) =>
+        items.reduce((total, item) => total + item.body.length, 0) <= MAX_CONTEXT_CHARACTERS,
+      "Too much is attached to this chat. Remove an item and try again.",
+    )
     .optional(),
 })
 

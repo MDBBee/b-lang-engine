@@ -156,6 +156,7 @@ router.post(
 router.post(
   "/:id/questions/:questionId/review",
   requireAuth,
+  rateLimitModelCalls(),
   async (req: AuthRequest, res: Response) => {
     const result = await reviewQuestion(
       req.params.id as string,

@@ -146,7 +146,6 @@ export async function shareContent(
     toUserId: recipient.id,
     note,
     status: "pending",
-    copyId: null,
     respondedAt: null,
     sharerSeenAt: null,
   }
@@ -303,13 +302,17 @@ export async function markAnswersSeen(userId: string, shareIds?: string[]) {
 
 export async function revokeShare(userId: string, shareId: string) {
   const [share] = await db
-    .select({ id: contentShares.id, status: contentShares.status })
+    .select({
+      id: contentShares.id,
+      status: contentShares.status,
+      copyId: contentShares.copyId,
+    })
     .from(contentShares)
     .where(and(eq(contentShares.id, shareId), eq(contentShares.fromUserId, userId)))
     .limit(1)
   if (!share) return null
 
-  if (share.status !== "accepted") {
+  if (share.status !== "accepted" && !share.copyId) {
     await db.delete(contentShares).where(eq(contentShares.id, shareId))
     return "withdrawn" as const
   }
