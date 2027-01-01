@@ -1,4 +1,5 @@
 import type { Response } from "express"
+import { keepAlive } from "../../core/http/keep-alive.js"
 import { cancelJob } from "../../core/jobs/queue.js"
 
 export type TestRunStage = "collecting" | "generating" | "saving"
@@ -53,6 +54,7 @@ export function attach(run: TestRun, res: Response): void {
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
+  keepAlive(res)
   res.setHeader("X-Accel-Buffering", "no")
   res.flushHeaders()
 

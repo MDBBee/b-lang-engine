@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { Response } from "express"
+import { keepAlive } from "../../core/http/keep-alive.js"
 import { z } from "zod"
 import { zodResponseFormat } from "openai/helpers/zod"
 import { eq } from "drizzle-orm"
@@ -133,6 +134,7 @@ export async function streamTutorialTranslation(
     res.setHeader("Content-Type", "text/event-stream")
     res.setHeader("Cache-Control", "no-cache")
     res.setHeader("Connection", "keep-alive")
+    keepAlive(res)
     res.flushHeaders()
   }
   const send = (event: string, payload: unknown) =>

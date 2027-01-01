@@ -1,5 +1,6 @@
 import { eq, and } from "drizzle-orm"
 import type { Response } from "express"
+import { keepAlive } from "../../core/http/keep-alive.js"
 import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
@@ -159,6 +160,7 @@ export async function evaluateTestStream(
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
+  keepAlive(res)
 
   const models = await generationModels(userId, "evaluation")
 

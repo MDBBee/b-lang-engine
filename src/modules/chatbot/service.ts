@@ -28,6 +28,7 @@ import { executeTool } from "../../core/tools/runners.js"
 import { buildChatbotSystemPrompt, type ChatbotContext } from "../../core/llm/chatbot-prompts.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import type { Response } from "express"
+import { keepAlive } from "../../core/http/keep-alive.js"
 import type { ExecuteToolInput, SendMessageInput } from "./validation.js"
 import { spendAllowance } from "../limits/service.js"
 import { getUserSettings, savedChatModel, thinkingFor } from "../settings/service.js"
@@ -190,6 +191,7 @@ export async function streamChatMessage(
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
+  keepAlive(res)
 
   const send = (event: string, payload: unknown) =>
     res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
