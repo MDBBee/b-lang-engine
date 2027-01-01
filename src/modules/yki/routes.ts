@@ -174,8 +174,8 @@ router.get("/overview", pro, async (req: AuthRequest, res: Response) => {
 })
 
 router.post("/exams", pro, async (req: AuthRequest, res: Response) => {
-  const { level } = startExamSchema.parse(req.body)
-  const attempt = await startOrContinueExam(req.user!.id, level)
+  const { level, allowRepeats } = startExamSchema.parse(req.body)
+  const attempt = await startOrContinueExam(req.user!.id, level, allowRepeats)
   res.status(201).json({ attempt: await serializeAttempt(attempt) })
 })
 

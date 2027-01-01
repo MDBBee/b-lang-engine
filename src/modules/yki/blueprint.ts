@@ -1,3 +1,5 @@
+import { splitByHistory, type QuestionHistory } from "../../core/exam-repeats.js"
+
 export const YKI_LEVELS = ["basic", "intermediate", "advanced"] as const
 
 export type YkiLevel = (typeof YKI_LEVELS)[number]
@@ -149,7 +151,7 @@ function shuffled<T>(items: T[], random: () => number): T[] {
 export function drawTasks<T extends DrawCandidate>(
   part: YkiPart,
   pool: T[],
-  seenIds: Set<string>,
+  history: QuestionHistory,
   random: () => number = Math.random,
 ): DrawResult<T> {
   const drawn: T[] = []
@@ -157,15 +159,12 @@ export function drawTasks<T extends DrawCandidate>(
 
   for (const entry of BLUEPRINT[part].tasks) {
     const matching = pool.filter((task) => task.taskType === entry.taskType)
-    const unseen = shuffled(
-      matching.filter((task) => !seenIds.has(task.id)),
-      random,
+    const { fresh, unfinished, finished } = splitByHistory(
+      shuffled(matching, random),
+      (task) => task.id,
+      history,
     )
-    const seen = shuffled(
-      matching.filter((task) => seenIds.has(task.id)),
-      random,
-    )
-    const picked = [...unseen, ...seen].slice(0, entry.count)
+    const picked = [...fresh, ...unfinished, ...finished].slice(0, entry.count)
 
     if (picked.length < entry.count) short.push(entry.taskType)
     drawn.push(...picked)

@@ -176,6 +176,7 @@ export const startBankExamSchema = z
     difficulty: z.enum(["any", "normal", "hard"]).default("any"),
     timeLimitMinutes: z.number().int().min(0).max(60).default(45),
     allowPartial: z.boolean().default(false),
+    repeats: z.enum(["ask", "allow", "never"]).default("ask"),
   })
   .superRefine((input, context) => {
     if (!input.sectionCounts) return

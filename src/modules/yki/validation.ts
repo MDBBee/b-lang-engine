@@ -59,6 +59,7 @@ export const saveAnswersSchema = z.object({
 
 export const startExamSchema = z.object({
   level: z.enum(YKI_LEVELS),
+  allowRepeats: z.boolean().default(false),
 })
 
 export const audioParamsSchema = z.object({

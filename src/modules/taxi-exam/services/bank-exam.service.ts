@@ -1,5 +1,6 @@
-import { and, count, desc, eq, inArray } from "drizzle-orm"
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm"
 import { db } from "../../../core/database/index.js"
+import { repeatMessage, splitByHistory, type QuestionHistory } from "../../../core/exam-repeats.js"
 import { nameTag } from "../../../core/name-tag.js"
 import {
   lockBank,
@@ -9,7 +10,11 @@ import {
   tailKey,
   takenTails,
 } from "./question-uniqueness.service.js"
-import { taxiExamQuestionBank, taxiExamSets } from "../../../core/database/schema.js"
+import {
+  taxiExamAttempts,
+  taxiExamQuestionBank,
+  taxiExamSets,
+} from "../../../core/database/schema.js"
 import type { TaxiExamDifficulty, TaxiExamQuestion, TaxiExamSectionId } from "../questions.js"
 import { TAXI_EXAM_SECTIONS } from "../questions.js"
 import { resolveSectionCounts } from "./allocation.service.js"
@@ -160,6 +165,27 @@ export async function getTaxiExamBankAvailability() {
   })
 }
 
+async function questionHistory(userId: string): Promise<QuestionHistory> {
+  const rows = await db
+    .select({
+      questionIds: sql<string[]>`jsonb_path_query_array(${taxiExamSets.questions}, '$[*].id')`,
+      answers: taxiExamAttempts.answers,
+    })
+    .from(taxiExamAttempts)
+    .innerJoin(taxiExamSets, eq(taxiExamSets.id, taxiExamAttempts.setId))
+    .where(eq(taxiExamAttempts.userId, userId))
+
+  const history: QuestionHistory = new Map()
+  for (const row of rows) {
+    const answers = row.answers as Record<string, { optionId?: string | null; skipped?: boolean }>
+    for (const id of row.questionIds) {
+      const answered = Boolean(answers[id]?.optionId) && !answers[id]?.skipped
+      history.set(id, answered || history.get(id) === true)
+    }
+  }
+  return history
+}
+
 export async function createBankExam(
   userId: string,
   input: {
@@ -168,6 +194,7 @@ export async function createBankExam(
     difficulty: "any" | "normal" | "hard"
     timeLimitMinutes: number
     allowPartial: boolean
+    repeats: "ask" | "allow" | "never"
   },
 ) {
   const counts = resolveSectionCounts(input.totalQuestions, input.sectionCounts)
@@ -197,7 +224,9 @@ export async function createBankExam(
     return { ok: false as const, shortfall, requestedTotal: input.totalQuestions }
   }
 
+  const history = await questionHistory(userId)
   const questions: TaxiExamQuestion[] = []
+  const tally = { requested: 0, fresh: 0, unfinished: 0 }
   for (const section of TAXI_EXAM_SECTIONS) {
     const needed = counts[section.id]
     if (!needed) continue
@@ -215,7 +244,19 @@ export async function createBankExam(
       .orderBy(desc(taxiExamQuestionBank.acceptedAt))
     const pool = rows.map((row) => row.question as TaxiExamQuestion)
     shuffle(pool)
-    questions.push(...pool.slice(0, needed))
+    const { fresh, unfinished, finished } = splitByHistory(pool, (item) => item.id, history)
+    tally.requested += Math.min(needed, pool.length)
+    tally.fresh += Math.min(needed, fresh.length)
+    tally.unfinished += unfinished.length
+    const candidates = input.repeats === "never" ? fresh : [...fresh, ...unfinished, ...finished]
+    questions.push(...candidates.slice(0, needed))
+  }
+
+  if (input.repeats === "ask" && tally.fresh < tally.requested) {
+    return {
+      ok: false as const,
+      repeats: { message: repeatMessage(tally, "question"), fresh: tally.fresh },
+    }
   }
 
   if (!questions.length) {

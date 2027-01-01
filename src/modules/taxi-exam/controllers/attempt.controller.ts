@@ -40,6 +40,13 @@ export async function startBankExam(req: AuthRequest, res: Response) {
     })
   }
   const result = await createBankExam(req.user!.id, input.data)
+  if (!result.ok && result.repeats) {
+    return res.status(409).json({
+      error: result.repeats.message,
+      code: "QUESTION_BANK_REPEATS",
+      fresh: result.repeats.fresh,
+    })
+  }
   if (!result.ok) {
     return res.status(409).json({
       error: "The question bank does not hold enough approved questions for this exam.",

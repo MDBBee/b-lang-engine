@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm"
 import { db } from "../../core/database/index.js"
 import { ykiAttempts, ykiTasks } from "../../core/database/schema.js"
+import { repeatMessage, splitByHistory, type QuestionHistory } from "../../core/exam-repeats.js"
 import { playbackUrl } from "../../core/tts/cache.js"
 import { appMaxRecordingSeconds, assertWithinLimit, recordUsage } from "../limits/service.js"
 import {
@@ -132,19 +133,62 @@ async function availablePool(level: YkiLevel, part: YkiPart) {
     })
 }
 
-async function seenTaskIds(userId: string, level: YkiLevel, part: YkiPart): Promise<Set<string>> {
+export function hasAnswer(value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (typeof value === "string") return value.trim().length > 0
+  if (typeof value !== "object") return true
+  const { text, transcript } = value as { text?: string; transcript?: string }
+  return Boolean((text ?? transcript)?.trim())
+}
+
+function fullyAnswered(task: TaskSnapshot, answers: Record<string, unknown>): boolean {
+  const keys = [...answerKeysOf([task])]
+  const wanted = task.taskType === "dialogue" ? keys.filter((key) => key !== task.id) : keys
+  return wanted.every((key) => hasAnswer(answers[key]))
+}
+
+async function taskHistory(
+  userId: string,
+  level: YkiLevel,
+  part: YkiPart,
+): Promise<QuestionHistory> {
   const rows = await db
-    .select({ tasks: ykiAttempts.tasks })
+    .select({ tasks: ykiAttempts.tasks, answers: ykiAttempts.answers })
     .from(ykiAttempts)
     .where(
       and(eq(ykiAttempts.userId, userId), eq(ykiAttempts.level, level), eq(ykiAttempts.part, part)),
     )
 
-  const ids = new Set<string>()
+  const history: QuestionHistory = new Map()
   for (const row of rows) {
-    for (const task of row.tasks as TaskSnapshot[]) ids.add(task.id)
+    const answers = row.answers as Record<string, unknown>
+    for (const task of row.tasks as TaskSnapshot[]) {
+      history.set(task.id, fullyAnswered(task, answers) || history.get(task.id) === true)
+    }
   }
-  return ids
+  return history
+}
+
+async function assertEnoughNewTasks(userId: string, level: YkiLevel): Promise<void> {
+  const tally = { requested: 0, fresh: 0, unfinished: 0 }
+  await Promise.all(
+    YKI_PARTS.map(async (part) => {
+      const [pool, history] = await Promise.all([
+        availablePool(level, part),
+        taskHistory(userId, level, part),
+      ])
+      for (const entry of BLUEPRINT[part].tasks) {
+        const matching = pool.filter((task) => task.taskType === entry.taskType)
+        const { fresh, unfinished } = splitByHistory(matching, (task) => task.id, history)
+        tally.requested += entry.count
+        tally.fresh += Math.min(entry.count, fresh.length)
+        tally.unfinished += unfinished.length
+      }
+    }),
+  )
+  if (tally.fresh < tally.requested) {
+    throw new YkiError(repeatMessage(tally, "task"), "YKI_REPEATS", 409)
+  }
 }
 
 async function readinessFor(level: YkiLevel) {
@@ -262,8 +306,8 @@ export function deadlineFor(part: YkiPart): Date | null {
 
 async function drawNewTasks(userId: string, level: YkiLevel, part: YkiPart) {
   const pool = await availablePool(level, part)
-  const seen = await seenTaskIds(userId, level, part)
-  const { drawn, short } = drawTasks(part, pool, seen)
+  const history = await taskHistory(userId, level, part)
+  const { drawn, short } = drawTasks(part, pool, history)
 
   if (short.length > 0) {
     throw new YkiError("This exam is not ready yet.", "YKI_BANK_INSUFFICIENT", 409)
@@ -310,7 +354,11 @@ export async function startPart(
   return existing ?? notFound()
 }
 
-export async function startOrContinueExam(userId: string, level: YkiLevel): Promise<AttemptRow> {
+export async function startOrContinueExam(
+  userId: string,
+  level: YkiLevel,
+  allowRepeats: boolean,
+): Promise<AttemptRow> {
   const taken = await latestExam(userId, level)
   const part = nextPart(taken.map((row) => row.part))
   const live = taken.find((row) => row.status === "in_progress")
@@ -331,6 +379,8 @@ export async function startOrContinueExam(userId: string, level: YkiLevel): Prom
   if (!parts.every((entry) => entry.ready)) {
     throw new YkiError("This exam is not ready yet.", "YKI_BANK_INSUFFICIENT", 409)
   }
+
+  if (!allowRepeats) await assertEnoughNewTasks(userId, level)
 
   const created = await startPart(userId, level, YKI_PARTS[0], randomUUID())
   await recordUsage(userId, "yki-exam")
