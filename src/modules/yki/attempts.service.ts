@@ -24,8 +24,6 @@ import { YkiError } from "./errors.js"
 import { publicTask, type TaskSnapshot } from "./public-task.js"
 import { scoreClosedItems } from "./grading.js"
 
-const GRACE_MS = 30 * 1000
-
 const RECENT_EXAMS = 10
 
 export type AttemptRow = typeof ykiAttempts.$inferSelect
@@ -36,11 +34,6 @@ function notFound(): never {
 
 function snapshotOf(attempt: AttemptRow): TaskSnapshot[] {
   return attempt.tasks as TaskSnapshot[]
-}
-
-function expired(attempt: AttemptRow): boolean {
-  if (!attempt.deadlineAt) return false
-  return Date.now() > attempt.deadlineAt.getTime() + GRACE_MS
 }
 
 export async function attemptFor(id: string, userId: string): Promise<AttemptRow> {
@@ -99,7 +92,6 @@ export async function serializeAttempt(attempt: AttemptRow) {
     status: attempt.status,
     minutes: BLUEPRINT[attempt.part as YkiPart].minutes,
     startedAt: attempt.startedAt,
-    deadlineAt: attempt.deadlineAt,
     submittedAt: attempt.submittedAt,
     maxRecordingSeconds: await appMaxRecordingSeconds(),
     examParts: attempt.examId ? await examParts(attempt.examId, attempt.userId) : null,
@@ -299,11 +291,6 @@ export async function latestExam(userId: string, level: YkiLevel): Promise<Attem
   return attemptsOfExam(latest.examId)
 }
 
-export function deadlineFor(part: YkiPart): Date | null {
-  const minutes = BLUEPRINT[part].minutes
-  return minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000)
-}
-
 async function drawNewTasks(userId: string, level: YkiLevel, part: YkiPart) {
   const pool = await availablePool(level, part)
   const history = await taskHistory(userId, level, part)
@@ -341,7 +328,6 @@ export async function startPart(
       part,
       tasks,
       answers: {},
-      deadlineAt: deadlineFor(part),
     })
     .onConflictDoNothing()
     .returning()
@@ -363,11 +349,7 @@ export async function startOrContinueExam(
   const part = nextPart(taken.map((row) => row.part))
   const live = taken.find((row) => row.status === "in_progress")
 
-  if (live && !expired(live)) return live
-  if (live) {
-    const closed = await submitAttempt(live.id, userId)
-    if (!part) return closed
-  }
+  if (live) return live
   if (taken.length > 0 && part) {
     const { examId, retakeOf } = taken[0]!
     return startPart(userId, level, part, examId!, retakeOf)
@@ -417,10 +399,6 @@ export async function saveAnswers(id: string, userId: string, patch: Record<stri
 
   if (attempt.status !== "in_progress") {
     throw new YkiError("That attempt has already been handed in.", "YKI_ATTEMPT_CLOSED", 409)
-  }
-
-  if (expired(attempt)) {
-    throw new YkiError("Your time for this part is up.", "YKI_TIME_UP", 409)
   }
 
   const allowed = answerKeysOf(snapshotOf(attempt))

@@ -4,12 +4,11 @@ import { ykiAttempts } from "../../core/database/schema.js"
 import {
   attemptFor,
   attemptsOfExam,
-  deadlineFor,
   latestExam,
   startPart,
   type AttemptRow,
 } from "./attempts.service.js"
-import { YKI_PARTS, type YkiLevel, type YkiPart } from "./blueprint.js"
+import { YKI_PARTS, type YkiLevel } from "./blueprint.js"
 import { YkiError } from "./errors.js"
 
 export function examFinished(taken: { status: string }[]): boolean {
@@ -30,7 +29,6 @@ export async function retakePart(id: string, userId: string): Promise<AttemptRow
       part: source.part,
       tasks: source.tasks,
       answers: {},
-      deadlineAt: deadlineFor(source.part as YkiPart),
     })
     .returning()
   return created!
