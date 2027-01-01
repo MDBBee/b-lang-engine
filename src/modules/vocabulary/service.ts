@@ -9,6 +9,7 @@ import {
   type BreakdownDepth,
 } from "./breakdown.js"
 import { generationModels, thinkingFor } from "../settings/service.js"
+import { isModelFailure } from "../../core/llm/failure.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
 
@@ -194,6 +195,26 @@ export async function updateVocabulary(
   return getVocabulary(existing.id, userId)
 }
 
+export async function mayOverwriteBreakdown(
+  id: string,
+  userId: string,
+  depth: BreakdownDepth,
+  force: boolean,
+  role: string | null | undefined,
+): Promise<boolean> {
+  if (!force || role === "pro" || role === "admin") return force
+
+  const { shared } = await getEntryWithWord(id, userId)
+  if (shared[depth === "deep" ? "deepBreakdown" : "shallowBreakdown"]) {
+    throw new VocabularyError(
+      "Only Pro accounts can regenerate a breakdown that already exists.",
+      "PRO_REQUIRED",
+      403,
+    )
+  }
+  return false
+}
+
 export async function saveVocabularyBreakdown(
   id: string,
   userId: string,
@@ -252,6 +273,7 @@ export async function saveVocabularyBreakdown(
       models: models.length,
       error: lastError instanceof Error ? lastError.message : String(lastError),
     })
+    if (isModelFailure(lastError)) throw lastError
     throw new VocabularyError(
       "No model could write a breakdown for this word. Please try again.",
       "BREAKDOWN_FAILED",

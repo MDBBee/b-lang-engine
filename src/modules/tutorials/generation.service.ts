@@ -3,6 +3,7 @@ import { db } from "../../core/database/index.js"
 import { lectures, tutorials } from "../../core/database/schema.js"
 import { createLLMClient, LLMError } from "../../core/llm/client.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
+import { describeModelFailure, publicReason } from "../../core/llm/failure.js"
 import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { generationModels, thinkingFor } from "../settings/service.js"
@@ -78,7 +79,7 @@ export async function generateTutorialWithFallback(
   } catch (error) {
     runs.failRun(run, {
       code: "TUTORIAL_NOT_QUEUED",
-      message: error instanceof Error ? error.message : "Could not start the generation",
+      message: publicReason(error),
       retryable: true,
     })
     throw error
@@ -121,7 +122,7 @@ async function driveTutorialRun(
 
     runs.failRun(run, {
       code: error instanceof TutorialError ? error.code : "TUTORIAL_GENERATION_FAILED",
-      message: error instanceof Error ? error.message : "Tutorial generation failed",
+      message: publicReason(error),
       retryable: true,
     })
     logDevelopmentEvent("tutorial.run_failed", {
@@ -145,7 +146,7 @@ async function driveTutorialRun(
 }
 
 async function noteGenerationFailure(lectureId: string, error: unknown): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = publicReason(error)
   try {
     await db
       .update(lectures)
@@ -293,7 +294,9 @@ async function runModels(
 
   runs.failRun(run, {
     code: isRateLimitError(lastError) ? "TUTORIAL_RATE_LIMITED" : "TUTORIAL_GENERATION_FAILED",
-    message: "All models failed",
+    message: lastError
+      ? describeModelFailure(run.model ?? "The selected AI model", lastError).message
+      : "No model is available to write this lesson.",
     retryable: true,
   })
 }

@@ -4,6 +4,7 @@ import { keepAlive } from "../../core/http/keep-alive.js"
 import { db } from "../../core/database/index.js"
 import { testSessions, testQuestions } from "../../core/database/schema.js"
 import { createLLMClient } from "../../core/llm/client.js"
+import { describeModelFailure } from "../../core/llm/failure.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { logDevelopmentEvent, logLLMResponse } from "../../core/logging.js"
 import { isRateLimitError } from "../../core/llm/models.js"
@@ -177,6 +178,7 @@ export async function evaluateTestStream(
 
     const effort = await thinkingFor(userId, "generate")
     let feedback = ""
+    let failure = "No model is available to evaluate this answer."
     const skill = (question.subtest as Subtest | null) ?? (test.subtest as Subtest)
 
     for (const model of models) {
@@ -200,20 +202,21 @@ export async function evaluateTestStream(
 
         break
       } catch (error) {
+        failure = describeModelFailure(model, error).message
         if (isRateLimitError(error)) {
           res.write(
             `event: warning\ndata: ${JSON.stringify({
-              message: `Model ${model} rate limited, trying next...`,
+              message: failure,
             })}\n\n`,
           )
           continue
         }
-        return failStream(res, error instanceof Error ? error.message : "Evaluation failed")
+        return failStream(res, failure)
       }
     }
 
     if (!feedback) {
-      return failStream(res, "Every model failed to evaluate this answer.")
+      return failStream(res, failure)
     }
   }
 

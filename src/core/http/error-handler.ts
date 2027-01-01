@@ -1,6 +1,17 @@
 import type { NextFunction, Request, Response } from "express"
 import { ZodError } from "zod"
+import { describeModelFailure, INTERNAL_MESSAGE, isModelFailure } from "../llm/failure.js"
 import { StorageError } from "../storage/s3.js"
+
+const MODEL_ERROR_CODES = new Set([
+  "BREAKDOWN_FAILED",
+  "REVIEW_FAILED",
+  "TRANSCRIBE_FAILED",
+  "TRANSLATION_FAILED",
+  "TTS_PROVIDER_FAILED",
+  "YKI_GRADING_INCOMPLETE",
+  "YKI_MODEL_FAILED",
+])
 
 export function errorHandler() {
   return (err: Error, req: Request, res: Response, _next: NextFunction) => {
@@ -29,6 +40,13 @@ export function errorHandler() {
       return
     }
 
+    if (isModelFailure(err)) {
+      const { status, code, message } = describeModelFailure("The selected AI model", err)
+      console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err)
+      res.status(status).json({ error: message, code })
+      return
+    }
+
     const anyErr = err as Error & { status?: unknown; statusCode?: unknown; code?: string }
     const code = anyErr.code ?? "INTERNAL_ERROR"
 
@@ -37,7 +55,9 @@ export function errorHandler() {
 
     if (status >= 500) {
       console.error(`[${req.method} ${req.originalUrl}] ${code}:`, err)
-      res.status(status).json({ error: FIVE_HUNDRED_MESSAGE, code })
+      res
+        .status(status)
+        .json({ error: MODEL_ERROR_CODES.has(code) ? err.message : INTERNAL_MESSAGE, code })
       return
     }
 
@@ -47,8 +67,6 @@ export function errorHandler() {
     })
   }
 }
-
-const FIVE_HUNDRED_MESSAGE = "Something went wrong on our side. Please try again."
 
 function httpStatus(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599

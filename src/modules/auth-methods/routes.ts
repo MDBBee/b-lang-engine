@@ -7,7 +7,7 @@ import { consume } from "../../core/http/rate-limit.js"
 
 const router = Router()
 
-const LOOKUPS_PER_MINUTE = 20
+const LOOKUPS_PER_MINUTE = 5
 
 class AuthMethodsError extends Error {
   constructor(

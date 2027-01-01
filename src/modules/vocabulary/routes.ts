@@ -15,6 +15,7 @@ import {
   createVocabulary,
   getUserVocabulary,
   getVocabulary,
+  mayOverwriteBreakdown,
   updateVocabulary,
   deleteVocabulary,
   reviewVocabulary,
@@ -83,7 +84,8 @@ router.post(
   async (req: AuthRequest, res: Response) => {
     const id = req.params.id as string
     const userId = req.user!.id
-    const { depth, force } = generateBreakdownSchema.parse(req.body)
+    const { depth, force: wanted } = generateBreakdownSchema.parse(req.body)
+    const force = await mayOverwriteBreakdown(id, userId, depth, wanted, req.user!.role)
     const entry = await saveVocabularyBreakdown(id, userId, depth, force)
     res.json({ vocabulary: entry })
   },
@@ -96,7 +98,8 @@ router.post(
   async (req: AuthRequest, res: Response) => {
     const id = req.params.id as string
     const userId = req.user!.id
-    const { depth, force } = generateBreakdownSchema.parse(req.body)
+    const { depth, force: wanted } = generateBreakdownSchema.parse(req.body)
+    const force = await mayOverwriteBreakdown(id, userId, depth, wanted, req.user!.role)
     const entry = await getVocabulary(id, userId)
 
     const job = await enqueueJob(

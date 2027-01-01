@@ -3,6 +3,7 @@ import { eq, inArray, desc } from "drizzle-orm"
 import { db } from "../database/index.js"
 import { jobs, user } from "../database/schema.js"
 import { env } from "../config.js"
+import { publicReason } from "../llm/failure.js"
 import { logDevelopmentEvent } from "../logging.js"
 import { jobReport, type JobReport } from "./report.js"
 
@@ -154,7 +155,7 @@ export async function enqueueJob(
           .update(jobs)
           .set({
             status: cancelled ? "cancelled" : "failed",
-            error: cancelled ? null : message,
+            error: cancelled ? null : publicReason(error),
             finishedAt: new Date(),
           })
           .where(eq(jobs.id, jobId))

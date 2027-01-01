@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Request, Response } from "express"
 import { ZodError, z } from "zod"
+import { APIError } from "openai"
 import { errorHandler } from "./error-handler.js"
 import { StorageError } from "../storage/s3.js"
 
@@ -73,6 +74,24 @@ describe("errorHandler", () => {
     expect(status).toBe(502)
     expect(body.code).toBe("UPSTREAM")
     expect(body.error).not.toContain("ECONNREFUSED")
+  })
+
+  it("tells the user when the model is rate limited", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const err = APIError.generate(429, {}, "Too many requests", new Headers())
+    const { status, body } = run(err)
+    expect(status).toBe(429)
+    expect(body.code).toBe("MODEL_RATE_LIMITED")
+    expect(body.error).toContain("429")
+  })
+
+  it("keeps a 5xx message that explains a model failure", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const err = Object.assign(new Error("The model returned no translation."), {
+      status: 502,
+      code: "TRANSLATION_FAILED",
+    })
+    expect(run(err).body.error).toBe("The model returned no translation.")
   })
 
   it("keeps a 4xx message, which is written for the caller", () => {

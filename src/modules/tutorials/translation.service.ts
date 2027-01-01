@@ -8,6 +8,7 @@ import { db } from "../../core/database/index.js"
 import { lectures, tutorials, tutorialTranslations } from "../../core/database/schema.js"
 import { splitMarkdownBlocks } from "../../core/markdown/blocks.js"
 import { logDevelopmentEvent } from "../../core/logging.js"
+import { describeModelFailure, isModelFailure, publicReason } from "../../core/llm/failure.js"
 import { LLMClientFactory } from "../../core/llm/factory.js"
 import { TRANSLATION_READINGS_RULE } from "../../core/llm/test-prompts.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
@@ -203,7 +204,7 @@ data: ${JSON.stringify(payload)}
           if (error instanceof LLMError && error.code === "QUOTA_EXCEEDED") throw error
 
           requestFailed = true
-          failureReason = error instanceof Error ? error.message : String(error)
+          failureReason = describeModelFailure(model, error).message
           logDevelopmentEvent("tutorial.translate_batch_failed", {
             attempt,
             blocks: pending.length,
@@ -239,7 +240,9 @@ data: ${JSON.stringify(payload)}
       }
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not translate this lesson."
+    const message = isModelFailure(error)
+      ? describeModelFailure("The translation model", error).message
+      : publicReason(error)
     const code = error instanceof TutorialError ? error.code : "TRANSLATION_FAILED"
     send("error", { message, code })
     res.end()

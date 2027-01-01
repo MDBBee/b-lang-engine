@@ -1,4 +1,5 @@
 import type { Response } from "express"
+import { describeModelFailure, isModelFailure, publicReason } from "../../core/llm/failure.js"
 import * as runs from "./generation-runs.js"
 import { TestError } from "./errors.js"
 import { generateTest } from "./generation.service.js"
@@ -34,7 +35,7 @@ export async function streamTestGeneration(
   } catch (error) {
     runs.failRun(run, {
       code: "TEST_NOT_QUEUED",
-      message: error instanceof Error ? error.message : "Could not start the generation.",
+      message: publicReason(error),
     })
     throw error
   }
@@ -72,10 +73,9 @@ async function driveTestRun(
 
     runs.failRun(run, {
       code: error instanceof TestError ? error.code : "TEST_GENERATION_FAILED",
-      message:
-        error instanceof Error
-          ? error.message
-          : "The test could not be generated. Please try again.",
+      message: isModelFailure(error)
+        ? describeModelFailure(run.model ?? "The selected AI model", error).message
+        : publicReason(error),
     })
     throw error
   }

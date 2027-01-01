@@ -4,8 +4,9 @@ import { db } from "../../core/database/index.js"
 import { lectures, lectureFiles } from "../../core/database/schema.js"
 import { lectureSharedWith } from "../shares/access.js"
 import { LLMError } from "../../core/llm/client.js"
-import { isLocalProvider, isRateLimitError } from "../../core/llm/models.js"
-import { isQuotaError, LLMClientFactory } from "../../core/llm/factory.js"
+import { isLocalProvider } from "../../core/llm/models.js"
+import { describeModelFailure } from "../../core/llm/failure.js"
+import { LLMClientFactory } from "../../core/llm/factory.js"
 import {
   apiKeyFor,
   getModelList,
@@ -415,29 +416,6 @@ export async function streamChatMessage(
     const { code, message } = describeModelFailure(model, failure)
     send("error", { code, message })
     res.end()
-  }
-}
-
-function describeModelFailure(model: string, error: Error): { code: string; message: string } {
-  if (isQuotaError(error)) {
-    return {
-      code: "CHATBOT_QUOTA_EXCEEDED",
-      message:
-        `${model} is a free model and its usage allowance is used up for now. ` +
-        `Switch to a paid model, or another free one, in Settings.`,
-    }
-  }
-  if (isRateLimitError(error)) {
-    return {
-      code: "CHATBOT_RATE_LIMITED",
-      message:
-        `${model} is rate limited and did not answer after retrying. ` +
-        `Wait a moment, or switch model in Settings.`,
-    }
-  }
-  return {
-    code: "CHATBOT_STREAM_FAILED",
-    message: `${model} could not answer: ${error.message}`,
   }
 }
 
