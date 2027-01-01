@@ -9,6 +9,7 @@ import { isRateLimitError } from "../../core/llm/models.js"
 import { apiKeyFor } from "../../core/llm/catalogue.js"
 import { buildEvaluationSystemPrompt, buildEvaluationPrompt } from "../../core/llm/test-prompts.js"
 import type { EvaluationReference, Subtest, TestDifficulty } from "../../core/llm/test-prompts.js"
+import { spendAllowance } from "../limits/service.js"
 import { addXP, recordActivity, updateSkillLevel } from "../progress/service.js"
 import { generationModels, thinkingFor } from "../settings/service.js"
 import type { ThinkingEffort } from "../settings/service.js"
@@ -152,6 +153,8 @@ export async function evaluateTestStream(
   if (questions.length === 0) {
     throw new TestError("No evaluable questions", "TEST_NO_EVALUABLE_QUESTIONS", 400)
   }
+
+  await spendAllowance(userId, "review")
 
   res.setHeader("Content-Type", "text/event-stream")
   res.setHeader("Cache-Control", "no-cache")

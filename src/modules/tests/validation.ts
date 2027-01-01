@@ -86,13 +86,18 @@ export const createTestSchema = z
 
 export type CreateTestInput = z.infer<typeof createTestSchema>
 
+const MAX_ANSWER_CHARS = 5000
+
 export const saveAnswersSchema = z.object({
   answers: z
     .array(
       z.union([
         z.object({
           questionId: z.uuid("Invalid question ID"),
-          answer: z.string().min(1, "Answer cannot be empty"),
+          answer: z
+            .string()
+            .min(1, "Answer cannot be empty")
+            .max(MAX_ANSWER_CHARS, `An answer can be up to ${MAX_ANSWER_CHARS} characters.`),
         }),
         z.object({
           questionId: z.uuid("Invalid question ID"),
@@ -100,7 +105,8 @@ export const saveAnswersSchema = z.object({
         }),
       ]),
     )
-    .min(1, "At least one answer or skip is required"),
+    .min(1, "At least one answer or skip is required")
+    .max(100),
 })
 
 export const questionAudioSchema = z.object({

@@ -133,7 +133,7 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
   const files = await db.select().from(lectureFiles).where(eq(lectureFiles.lectureId, lectureId))
 
   const filesWithImages = await Promise.all(
-    files.map(async (file) => {
+    files.map(async ({ fileUrls: _fileUrls, ...file }) => {
       const images = await db
         .select()
         .from(lectureImages)
@@ -152,7 +152,11 @@ export async function getLectureWithFiles(userId: string, lectureId: string) {
     }),
   )
 
-  return { ...lecture, files: filesWithImages }
+  return {
+    ...lecture,
+    generationError: lecture.userId === userId ? lecture.generationError : null,
+    files: filesWithImages,
+  }
 }
 
 export async function verifyLectureOwnership(userId: string, lectureId: string) {
@@ -218,10 +222,10 @@ export async function getFileRecord(lectureId: string, fileId: string) {
   return file
 }
 
-export async function completeFileRecord(fileId: string, fileUrl: string) {
+export async function completeFileRecord(fileId: string) {
   const [file] = await db
     .update(lectureFiles)
-    .set({ status: "completed", fileUrls: [fileUrl] })
+    .set({ status: "completed" })
     .where(and(eq(lectureFiles.id, fileId), eq(lectureFiles.status, "uploading")))
     .returning()
   return file ?? null

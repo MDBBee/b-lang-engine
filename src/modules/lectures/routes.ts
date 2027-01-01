@@ -9,7 +9,7 @@ import {
 } from "./validation.js"
 import * as extraction from "./extraction.service.js"
 import * as service from "./service.js"
-import { getUploadUrl, objectExists, getFileUrl } from "../../core/storage/s3.js"
+import { getUploadUrl, objectExists } from "../../core/storage/s3.js"
 import { enqueueJob } from "../../core/jobs/queue.js"
 import {
   CUSTOM_SCENARIO,
@@ -166,8 +166,7 @@ router.post("/:id/files/confirm", requireAuth, async (req: AuthRequest, res: Res
     return
   }
 
-  const fileUrl = await getFileUrl(fileRecord.storageKey, 3600 * 24 * 7)
-  const completedFile = await service.completeFileRecord(fileId, fileUrl)
+  const completedFile = await service.completeFileRecord(fileId)
 
   if (!completedFile) {
     res.json(fileRecord)

@@ -52,6 +52,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
+    revokeSessionsOnPasswordReset: true,
 
     async sendResetPassword({ user, token }) {
       const link = new URL("/reset-password", frontendOrigin)
