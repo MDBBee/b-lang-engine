@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { fullExams } from "./blueprint.js"
-import { plannedTasks, titleKey } from "./generation.service.js"
+import { missingTasks, plannedTasks, titleKey } from "./generation.service.js"
 
 describe("titleKey", () => {
   it("lowercases the title", () => {
@@ -62,5 +62,32 @@ describe("plannedTasks", () => {
   it("shares the tasks between both CEFR tags of the level", () => {
     expect(planned.filter((task) => task.cefr === "A1")).toHaveLength(14)
     expect(planned.filter((task) => task.cefr === "A2")).toHaveLength(14)
+  })
+})
+
+describe("missingTasks", () => {
+  const bank = (available: number, needed = 2) => [
+    { part: "reading" as const, tasks: [{ taskType: "true_false" as const, needed, available }] },
+    {
+      part: "writing" as const,
+      tasks: [{ taskType: "opinion_text" as const, needed: 1, available: 1 }],
+    },
+  ]
+
+  it("plans only what the open set lacks", () => {
+    const missing = missingTasks("basic", bank(1))
+    expect(missing).toHaveLength(1)
+    expect(missing[0]).toMatchObject({ part: "reading", taskType: "true_false" })
+  })
+
+  it("plans nothing when the set is full", () => {
+    expect(missingTasks("basic", bank(2))).toEqual([])
+  })
+
+  it("fills every task type up to the set already started", () => {
+    expect(missingTasks("basic", bank(3)).map((task) => task.taskType)).toEqual([
+      "true_false",
+      "opinion_text",
+    ])
   })
 })

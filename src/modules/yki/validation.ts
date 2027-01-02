@@ -5,6 +5,7 @@ export const generateYkiSchema = z.object({
   level: z.enum(YKI_LEVELS),
   model: z.string().min(1),
   exams: z.number().int().min(1).default(1),
+  completeSet: z.boolean().default(false),
 })
 
 export const bankQuerySchema = z.object({

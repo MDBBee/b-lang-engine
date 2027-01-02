@@ -39,7 +39,7 @@ import {
 } from "./attempts.service.js"
 import { YkiError } from "./errors.js"
 import { gradeAttempt } from "./grading.service.js"
-import { generateExam, plannedTasks } from "./generation.service.js"
+import { generateExam, missingTasks, plannedTasks } from "./generation.service.js"
 import { retakeExam, retakePart } from "./retake.service.js"
 import { getNews, refreshNews } from "./news.service.js"
 import {
@@ -85,22 +85,32 @@ router.get("/options", admin, async (req: AuthRequest, res: Response) => {
 })
 
 router.post("/generate", admin, async (req: AuthRequest, res: Response) => {
-  const input = generateYkiSchema.parse(req.body)
+  const { completeSet, ...input } = generateYkiSchema.parse(req.body)
   const userId = req.user!.id
 
   const rejection = await taxiExamModelRejection(input.model)
   if (rejection) throw new YkiError(rejection, "UNSUPPORTED_MODEL", 400)
 
-  const total = plannedTasks(input.level).length * input.exams
+  const exams = completeSet ? 1 : input.exams
+  const planned = completeSet
+    ? missingTasks(input.level, (await bankSummary(input.level)).parts)
+    : plannedTasks(input.level)
+  if (planned.length === 0) {
+    throw new YkiError("This set already has all its tasks.", "YKI_SET_COMPLETE", 409)
+  }
+
+  const total = planned.length * exams
+  const work = completeSet ? "completing the set" : `${exams} ${exams === 1 ? "exam" : "exams"}`
 
   const job = await enqueueJob(
     {
       userId,
       type: "yki-generate",
-      label: `YKI, ${LEVEL_LABELS[input.level]}: ${input.exams} ${input.exams === 1 ? "exam" : "exams"}, ${total} tasks`,
+      label: `YKI, ${LEVEL_LABELS[input.level]}: ${work}, ${total} tasks`,
       total,
     },
-    async ({ onProgress, signal }) => generateExam(userId, input, { onProgress, signal }),
+    async ({ onProgress, signal }) =>
+      generateExam(userId, { ...input, exams, planned }, { onProgress, signal }),
   )
 
   logDevelopmentEvent("yki.generation.queued", { userId, jobId: job.id, total })

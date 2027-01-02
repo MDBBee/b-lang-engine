@@ -49,6 +49,28 @@ export function plannedTasks(level: YkiLevel): PlannedTask[] {
   ).map((task, index) => ({ ...task, cefr: tags[index % tags.length]! }))
 }
 
+export function missingTasks(
+  level: YkiLevel,
+  parts: {
+    part: YkiPart
+    tasks: { taskType: YkiTaskType; needed: number; available: number }[]
+  }[],
+): PlannedTask[] {
+  const entries = parts.flatMap(({ part, tasks }) => tasks.map((task) => ({ part, ...task })))
+  const sets = Math.max(1, ...entries.map((entry) => Math.ceil(entry.available / entry.needed)))
+  const planned = plannedTasks(level)
+
+  return entries.flatMap((entry) => {
+    const matching = planned.filter(
+      (task) => task.part === entry.part && task.taskType === entry.taskType,
+    )
+    return Array.from(
+      { length: entry.needed * sets - entry.available },
+      (_, index) => matching[index % matching.length]!,
+    )
+  })
+}
+
 export type GenerationSummary = {
   level: YkiLevel
   model: string
@@ -156,14 +178,13 @@ async function generateTask(
 
 export async function generateExam(
   userId: string,
-  input: { level: YkiLevel; model: string; exams: number },
+  input: { level: YkiLevel; model: string; exams: number; planned: PlannedTask[] },
   options: {
     onProgress?: (done: number) => void
     signal?: AbortSignal
   } = {},
 ): Promise<GenerationSummary> {
-  const { level, model, exams } = input
-  const planned = plannedTasks(level)
+  const { level, model, exams, planned } = input
   const total = planned.length * exams
   const titles = new Map<YkiPart, string[]>()
   for (const part of YKI_PARTS) titles.set(part, await recentTitles(level, part))
